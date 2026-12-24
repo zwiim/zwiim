@@ -3101,8 +3101,6 @@ pub struct SessionSetOptionsParams {
     #[serde(default)]
     pub effort: Option<String>,
     #[serde(default)]
-    pub mode: Option<crate::session_options::Mode>,
-    #[serde(default)]
     pub mode_id: Option<String>,
     #[serde(default)]
     pub plan: Option<bool>,
@@ -3118,7 +3116,6 @@ pub async fn session_set_options(
     let request = crate::session_options::OptionsRequest {
         model: p.model,
         effort: p.effort,
-        mode: p.mode,
         mode_id: p.mode_id,
         plan: p.plan,
         fast: p.fast,

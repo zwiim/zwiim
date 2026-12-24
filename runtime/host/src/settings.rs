@@ -510,7 +510,6 @@ pub fn fill_start(
     OptionsRequest {
         model,
         effort,
-        mode: request.mode,
         mode_id: request.mode_id.clone().or_else(|| defaults.mode_id.clone()),
         plan: request.plan,
         fast: request.fast,
@@ -566,7 +565,7 @@ fn migrated_mode(legacy: &str, modes: &ModesOption) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_options::{Mode, ModeOption, ModeValue, OptionValue};
+    use crate::session_options::{ModeValue, ModesOption, OptionValue};
 
     fn choice(current: &str, values: &[&str]) -> ChoiceOption {
         ChoiceOption {
@@ -586,11 +585,6 @@ mod tests {
         let options = SessionOptions {
             model: Some(choice("opus", &["opus", "haiku"])),
             effort: Some(choice("high", &["low", "high"])),
-            mode: Some(ModeOption {
-                current: Mode::Normal,
-                label: String::new(),
-                available: vec![Mode::Normal, Mode::Plan],
-            }),
             modes: Some(ModesOption {
                 current: "default".to_string(),
                 values: [("default", "standard"), ("plan", "plan"), ("bypassPermissions", "full_access")]

@@ -4,12 +4,14 @@
 //! Zwiim keeps no model catalog of its own. `model` and `effort` pass the
 //! agent's own values and labels through (the ACP `model` and `thought_level`
 //! config-option categories). `modes` is the agent's own mode list (its `mode`
-//! config-option category), by native id, label and description, each value
-//! carrying the agent's `_meta.kind` tag (`standard`, `plan`, `auto_review`,
-//! `full_access`, …) as-is. `plan` is Codex's separate `collaboration_mode`
-//! plan switch. `mode` is the generic `normal` / `plan` / `unattended` switch,
-//! removed in revision 70. `fast` passes through the agent's boolean `fast`
-//! option (Claude's fast mode), which only some models offer.
+//! config-option category, else its ACP session modes), by native id, label
+//! and description, each value carrying the agent's `_meta.kind` tag
+//! (`standard`, `plan`, `auto_review`, `full_access`, …) as-is. Host rules key
+//! on that kind: a new or idle session starts out of plan and full access, a
+//! new Claude chat starts on Manual, plan approval moves to full access, and
+//! git refuses changes while planning. `plan` is Codex's separate
+//! `collaboration_mode` plan switch. `fast` passes through the agent's boolean
+//! `fast` option (Claude's fast mode), which only some models offer.
 //!
 //! Chosen native values are persisted per session in `app_metadata` and handed
 //! back to the agent as preferred values whenever the session's agent is
@@ -71,25 +73,6 @@ pub struct ChoiceOption {
     pub values: Vec<OptionValue>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    /// The agent's normal, approval-based operation.
-    Normal,
-    /// The agent plans before it edits.
-    Plan,
-    /// The agent runs tools without asking (its native full-access mode).
-    Unattended,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModeOption {
-    pub current: Mode,
-    /// The agent's own name for the native mode in effect.
-    pub label: String,
-    pub available: Vec<Mode>,
-}
-
 /// One of the agent's own modes. `kind` is the agent's `_meta.kind` tag
 /// (`standard`, `plan`, `auto_review`, `full_access`, …) passed through as-is,
 /// `None` when the agent sends none.
@@ -114,7 +97,6 @@ pub struct ModesOption {
 pub struct SessionOptions {
     pub model: Option<ChoiceOption>,
     pub effort: Option<ChoiceOption>,
-    pub mode: Option<ModeOption>,
     /// The agent's own modes, by their native ids.
     pub modes: Option<ModesOption>,
     /// Whether Codex's separate plan switch is on; `None` without one.
@@ -138,8 +120,6 @@ pub struct OptionsRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
-    #[serde(default)]
-    pub mode: Option<Mode>,
     /// One of the agent's own modes, by its native id.
     #[serde(default)]
     pub mode_id: Option<String>,
@@ -154,7 +134,6 @@ impl OptionsRequest {
     pub fn is_empty(&self) -> bool {
         self.model.is_none()
             && self.effort.is_none()
-            && self.mode.is_none()
             && self.mode_id.is_none()
             && self.plan.is_none()
             && self.fast.is_none()
@@ -293,25 +272,6 @@ impl<'a> Native<'a> {
         self.collaboration.as_ref().is_some_and(|c| c.current() == PLAN)
     }
 
-    fn plan_available(&self) -> bool {
-        self.collaboration.is_some() || self.mode.as_ref().is_some_and(|m| m.by_kind(PLAN).is_some())
-    }
-
-    fn unattended_available(&self) -> bool {
-        self.mode.as_ref().is_some_and(|m| m.by_kind(FULL_ACCESS).is_some())
-    }
-
-    fn current_mode(&self) -> Mode {
-        if self.in_collaboration_plan() {
-            return Mode::Plan;
-        }
-        match self.mode.as_ref().and_then(|m| m.current_kind()) {
-            Some(PLAN) => Mode::Plan,
-            Some(FULL_ACCESS) => Mode::Unattended,
-            _ => Mode::Normal,
-        }
-    }
-
     /// The native mode a session starts on, or returns to from plan or full
     /// access: the remembered one while the agent still offers it as a normal
     /// mode, else Codex's `workspace-write`, else the agent's first `standard`
@@ -430,33 +390,9 @@ pub fn is_planning(options: &[SessionConfigOptionInfo]) -> bool {
 /// The generic options for an agent's native config options.
 pub fn project(options: &[SessionConfigOptionInfo]) -> SessionOptions {
     let native = Native::of(options);
-    let mut available = vec![Mode::Normal];
-    if native.plan_available() {
-        available.push(Mode::Plan);
-    }
-    if native.unattended_available() {
-        available.push(Mode::Unattended);
-    }
-    let mode = (available.len() > 1).then(|| {
-        let current = native.current_mode();
-        let label_from = match (&native.collaboration, current) {
-            (Some(c), Mode::Plan) if native.in_collaboration_plan() => Some(c),
-            _ => native.mode.as_ref(),
-        };
-        let label = label_from
-            .and_then(|s| s.find(s.current()))
-            .map(|v| v.name.clone())
-            .unwrap_or_default();
-        ModeOption {
-            current,
-            label,
-            available,
-        }
-    });
     SessionOptions {
         model: native.model.as_ref().map(Select::choice),
         effort: native.effort.as_ref().map(Select::choice),
-        mode,
         modes: native.mode.as_ref().and_then(Select::modes),
         plan: native.collaboration.as_ref().map(|c| c.current() == PLAN),
         fast: native.fast.as_ref().map(|t| t.current),
@@ -476,7 +412,6 @@ pub fn option_unavailable(option: &str, value: &str) -> ZwiimError {
 pub fn resolve(
     options: &[SessionConfigOptionInfo],
     request: &OptionsRequest,
-    remembered_normal: Option<&str>,
 ) -> Result<Vec<(String, String)>, ZwiimError> {
     let native = Native::of(options);
     let mut sets = Sets::default();
@@ -509,32 +444,6 @@ pub fn resolve(
         (Some(true), None) => return Err(option_unavailable("plan", encoded(true))),
         (None, _) => {}
     }
-    let Some(mode) = request.mode else {
-        return Ok(sets.0);
-    };
-    let unavailable = || option_unavailable("mode", mode_name(mode));
-    match mode {
-        Mode::Normal => {
-            sets.leave_collaboration_plan(&native);
-            sets.to_normal(&native, remembered_normal).ok_or_else(unavailable)?;
-        }
-        Mode::Plan => match (&native.mode, &native.collaboration) {
-            (Some(m), _) if m.by_kind(PLAN).is_some() => {
-                sets.push(m, &m.by_kind(PLAN).expect("checked").value);
-            }
-            (_, Some(c)) => {
-                sets.to_normal(&native, remembered_normal).ok_or_else(unavailable)?;
-                sets.push(c, PLAN);
-            }
-            _ => return Err(unavailable()),
-        },
-        Mode::Unattended => {
-            let m = native.mode.as_ref().ok_or_else(unavailable)?;
-            let value = m.by_kind(FULL_ACCESS).ok_or_else(unavailable)?;
-            sets.leave_collaboration_plan(&native);
-            sets.push(m, &value.value);
-        }
-    }
     Ok(sets.0)
 }
 
@@ -560,25 +469,6 @@ impl Sets {
                 self.push(c, &other.value);
             }
         }
-    }
-
-    /// Return the permission mode to a normal value; `None` when it has to
-    /// move and no normal value exists.
-    fn to_normal(&mut self, native: &Native<'_>, remembered: Option<&str>) -> Option<()> {
-        if let Some(m) = native.mode.as_ref() {
-            if !is_normal_kind(m.current_kind()) {
-                self.push(m, native.start_value(remembered)?);
-            }
-        }
-        Some(())
-    }
-}
-
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Normal => "normal",
-        Mode::Plan => "plan",
-        Mode::Unattended => "unattended",
     }
 }
 
@@ -1085,13 +975,13 @@ pub async fn change(
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
-        return apply_live(connections, &connection_id, &state, &options, request, stored.normal_mode.as_deref()).await;
+        return apply_live(connections, &connection_id, &state, &options, request).await;
     }
     // Effort is resolved against the requested model's own.
     let options = idle_view(db, &row.agent_type, &stored, request.model.as_deref())
         .await
         .ok_or_else(|| option_unavailable_any(request))?;
-    let sets = resolve(&options, request, stored.normal_mode.as_deref())?;
+    let sets = resolve(&options, request)?;
     let mut next = stored;
     for (config_id, value) in sets {
         next.values.insert(config_id, value);
@@ -1156,8 +1046,6 @@ fn option_unavailable_any(request: &OptionsRequest) -> ZwiimError {
         option_unavailable("model", model)
     } else if let Some(effort) = &request.effort {
         option_unavailable("effort", effort)
-    } else if let Some(mode) = request.mode {
-        option_unavailable("mode", mode_name(mode))
     } else if let Some(id) = &request.mode_id {
         option_unavailable("mode", id)
     } else if let Some(on) = request.plan {
@@ -1214,7 +1102,7 @@ pub async fn preferred_for_start(
             select.current_value.clear();
         }
     }
-    let mut values: BTreeMap<String, String> = resolve(&catalog, request, None)?.into_iter().collect();
+    let mut values: BTreeMap<String, String> = resolve(&catalog, request)?.into_iter().collect();
     // A boolean has no empty value to clear: send a requested one either way.
     if let (Some(on), Some(fast)) = (request.fast, Native::of(&catalog).fast) {
         values.insert(fast.id.to_string(), encoded(on).to_string());
@@ -1222,7 +1110,7 @@ pub async fn preferred_for_start(
     // A Claude chat asked for no mode is set from the mode it really starts
     // in (`ask_first_start`), which only the live agent knows: the cached
     // catalog holds the last chat's. Checked here, applied after spawn.
-    if agent == AgentType::ClaudeCode && request.mode.is_none() && request.mode_id.is_none() {
+    if agent == AgentType::ClaudeCode && request.mode_id.is_none() {
         return Ok(None);
     }
     Ok(Some(values))
@@ -1237,7 +1125,7 @@ fn ask_first_start(
     options: &[SessionConfigOptionInfo],
     request: &OptionsRequest,
 ) -> Option<(String, String)> {
-    if agent != AgentType::ClaudeCode || request.mode.is_some() || request.mode_id.is_some() {
+    if agent != AgentType::ClaudeCode || request.mode_id.is_some() {
         return None;
     }
     let native = Native::of(options);
@@ -1308,7 +1196,7 @@ pub async fn apply_on_start(
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     // Settles before the first prompt, so it runs with the options in effect.
-    apply_live(connections, connection_id, &state, &options, request, None).await?;
+    apply_live(connections, connection_id, &state, &options, request).await?;
     let agent = state.read().await.agent_type;
     let now = native_of(&*state.read().await);
     match ask_first_start(agent, &now, request) {
@@ -1326,13 +1214,12 @@ async fn apply_live(
     state: &tokio::sync::RwLock<crate::acp::SessionState>,
     options: &[SessionConfigOptionInfo],
     request: &OptionsRequest,
-    remembered_normal: Option<&str>,
 ) -> Result<(), ZwiimError> {
     let rest = OptionsRequest {
         fast: None,
         ..request.clone()
     };
-    set_all(connections, connection_id, state, &resolve(options, &rest, remembered_normal)?).await?;
+    set_all(connections, connection_id, state, &resolve(options, &rest)?).await?;
     let Some(on) = request.fast else {
         return Ok(());
     };
@@ -1341,7 +1228,7 @@ async fn apply_live(
         fast: Some(on),
         ..Default::default()
     };
-    set_all(connections, connection_id, state, &resolve(&now, &fast, None)?).await
+    set_all(connections, connection_id, state, &resolve(&now, &fast)?).await
 }
 
 async fn set_all(
@@ -1562,15 +1449,15 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(
-            resolve(&claude("default"), &by_id("acceptEdits"), None).unwrap(),
+            resolve(&claude("default"), &by_id("acceptEdits")).unwrap(),
             sets(&[("mode", "acceptEdits")])
         );
-        assert!(resolve(&claude("auto"), &by_id("auto"), None).unwrap().is_empty());
-        let err = resolve(&claude("default"), &by_id("yolo"), None).unwrap_err();
+        assert!(resolve(&claude("auto"), &by_id("auto")).unwrap().is_empty());
+        let err = resolve(&claude("default"), &by_id("yolo")).unwrap_err();
         assert_eq!(err.code, "option_unavailable");
         // Full access leaves Codex's plan switch alone.
         assert_eq!(
-            resolve(&codex("agent", "plan"), &by_id("agent-full-access"), None).unwrap(),
+            resolve(&codex("agent", "plan"), &by_id("agent-full-access")).unwrap(),
             sets(&[("mode", "agent-full-access")])
         );
     }
@@ -1582,15 +1469,15 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(
-            resolve(&codex("agent", "default"), &plan(true), None).unwrap(),
+            resolve(&codex("agent", "default"), &plan(true)).unwrap(),
             sets(&[("collaboration_mode", "plan")])
         );
         assert_eq!(
-            resolve(&codex("agent", "plan"), &plan(false), None).unwrap(),
+            resolve(&codex("agent", "plan"), &plan(false)).unwrap(),
             sets(&[("collaboration_mode", "default")])
         );
-        assert!(resolve(&claude("default"), &plan(false), None).unwrap().is_empty());
-        assert_eq!(resolve(&claude("default"), &plan(true), None).unwrap_err().code, "option_unavailable");
+        assert!(resolve(&claude("default"), &plan(false)).unwrap().is_empty());
+        assert_eq!(resolve(&claude("default"), &plan(true)).unwrap_err().code, "option_unavailable");
     }
 
     #[tokio::test]
@@ -1639,7 +1526,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         assert_eq!(
-            resolve(&native_options(None, Some(&gemini("default"))), &by_id, None).unwrap(),
+            resolve(&native_options(None, Some(&gemini("default"))), &by_id).unwrap(),
             sets(&[(ACP_MODE_ID, "autoEdit")])
         );
     }
@@ -1858,13 +1745,6 @@ pub(crate) mod tests {
         ]
     }
 
-    fn req(mode: Mode) -> OptionsRequest {
-        OptionsRequest {
-            mode: Some(mode),
-            ..Default::default()
-        }
-    }
-
     fn sets(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
@@ -1875,14 +1755,6 @@ pub(crate) mod tests {
         assert_eq!(p.model.as_ref().unwrap().current, "opus[1m]");
         assert_eq!(p.model.as_ref().unwrap().values[1].label, "Haiku 4.5");
         assert_eq!(p.effort.as_ref().unwrap().current, "high");
-        let mode = p.mode.unwrap();
-        assert_eq!(mode.current, Mode::Normal);
-        assert_eq!(mode.label, "Manual");
-        assert_eq!(mode.available, vec![Mode::Normal, Mode::Plan, Mode::Unattended]);
-        assert_eq!(project(&claude("bypassPermissions")).mode.unwrap().current, Mode::Unattended);
-        assert_eq!(project(&claude("plan")).mode.unwrap().current, Mode::Plan);
-        // Auto-review is the agent's own normal operation, not unattended.
-        assert_eq!(project(&claude("auto")).mode.unwrap().current, Mode::Normal);
     }
 
     /// claude-agent-acp 0.101.0 starts in `auto`; a new Claude chat asked for
@@ -1895,12 +1767,12 @@ pub(crate) mod tests {
         assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &none), set(&[("mode", "default")]));
         assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("default"), &none), None);
         assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("acceptEdits"), &none), None);
-        for mode in [Mode::Normal, Mode::Plan, Mode::Unattended] {
+        for mode in ["default", "plan", "bypassPermissions"] {
             let asked = OptionsRequest {
-                mode: Some(mode),
+                mode_id: Some(mode.into()),
                 ..Default::default()
             };
-            assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &asked), None, "{mode:?}");
+            assert_eq!(ask_first_start(AgentType::ClaudeCode, &claude("auto"), &asked), None, "{mode}");
         }
         assert_eq!(ask_first_start(AgentType::Codex, &codex("agent", "default"), &none), None);
     }
@@ -1915,79 +1787,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn projects_codex_plan_from_collaboration_mode() {
-        let p = project(&codex("agent", "plan"));
-        let mode = p.mode.unwrap();
-        assert_eq!(mode.current, Mode::Plan);
-        assert_eq!(mode.label, "Plan");
-        assert!(p.effort.is_none());
-        assert_eq!(project(&codex("agent", "default")).mode.unwrap().current, Mode::Normal);
-    }
-
-    #[test]
-    fn unattended_is_offered_only_with_a_full_access_value() {
-        let mut options = claude("default");
-        drop_full_access(&mut options);
-        let mode = project(&options).mode.unwrap();
-        assert_eq!(mode.available, vec![Mode::Normal, Mode::Plan]);
-        assert_eq!(
-            resolve(&options, &req(Mode::Unattended), None).unwrap_err().code,
-            "option_unavailable"
-        );
-    }
-
-    #[test]
     fn no_mode_without_a_choice() {
         let options = vec![select("model", "model", "m", vec![value("m", "M", None)])];
-        assert!(project(&options).mode.is_none());
-        assert!(resolve(&options, &req(Mode::Plan), None).is_err());
-    }
-
-    #[test]
-    fn resolves_claude_modes() {
-        assert_eq!(resolve(&claude("default"), &req(Mode::Plan), None).unwrap(), sets(&[("mode", "plan")]));
-        assert_eq!(
-            resolve(&claude("default"), &req(Mode::Unattended), None).unwrap(),
-            sets(&[("mode", "bypassPermissions")])
-        );
-        // Plan off returns to the remembered normal mode…
-        assert_eq!(
-            resolve(&claude("plan"), &req(Mode::Normal), Some("acceptEdits")).unwrap(),
-            sets(&[("mode", "acceptEdits")])
-        );
-        // …or the agent's first standard mode.
-        assert_eq!(
-            resolve(&claude("bypassPermissions"), &req(Mode::Normal), None).unwrap(),
-            sets(&[("mode", "default")])
-        );
-        // Already normal: nothing to send.
-        assert!(resolve(&claude("acceptEdits"), &req(Mode::Normal), None).unwrap().is_empty());
-    }
-
-    #[test]
-    fn resolves_codex_modes() {
-        assert_eq!(
-            resolve(&codex("agent", "default"), &req(Mode::Plan), None).unwrap(),
-            sets(&[("collaboration_mode", "plan")])
-        );
-        assert_eq!(
-            resolve(&codex("agent-full-access", "default"), &req(Mode::Plan), Some("agent")).unwrap(),
-            sets(&[("mode", "agent"), ("collaboration_mode", "plan")])
-        );
-        assert_eq!(
-            resolve(&codex("agent", "plan"), &req(Mode::Unattended), None).unwrap(),
-            sets(&[("collaboration_mode", "default"), ("mode", "agent-full-access")])
-        );
-        assert_eq!(
-            resolve(&codex("agent", "plan"), &req(Mode::Normal), None).unwrap(),
-            sets(&[("collaboration_mode", "default")])
-        );
-        // Leaving full access without a remembered mode lands on "Workspace
-        // access", never on 2.x's real read-only sandbox listed before it.
-        assert_eq!(
-            resolve(&codex("agent-full-access", "default"), &req(Mode::Normal), None).unwrap(),
-            sets(&[("mode", "workspace-write")])
-        );
+        assert!(project(&options).modes.is_none());
+        let plan = OptionsRequest {
+            mode_id: Some("plan".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&options, &plan).unwrap_err().code, "option_unavailable");
+        let empty = vec![select("mode", "mode", "", vec![])];
+        assert!(project(&empty).modes.is_none());
     }
 
     #[test]
@@ -1996,20 +1805,20 @@ pub(crate) mod tests {
             model: Some("bogus".into()),
             ..Default::default()
         };
-        let err = resolve(&claude("default"), &bad_model, None).unwrap_err();
+        let err = resolve(&claude("default"), &bad_model).unwrap_err();
         assert_eq!(err.code, "option_unavailable");
         let effort = OptionsRequest {
             effort: Some("low".into()),
             ..Default::default()
         };
-        assert!(resolve(&codex("agent", "default"), &effort, None).is_err());
+        assert!(resolve(&codex("agent", "default"), &effort).is_err());
         let both = OptionsRequest {
             model: Some("haiku".into()),
             effort: Some("low".into()),
             ..Default::default()
         };
         assert_eq!(
-            resolve(&claude("default"), &both, None).unwrap(),
+            resolve(&claude("default"), &both).unwrap(),
             sets(&[("model", "haiku"), ("effort", "low")])
         );
     }
@@ -2019,14 +1828,12 @@ pub(crate) mod tests {
         // The catalog was last advertised by a session running unattended.
         let catalog = claude("bypassPermissions");
         let fresh = Stored::default();
-        assert_eq!(project(&idle_options(catalog.clone(), &fresh)).mode.unwrap().current, Mode::Normal);
         assert_eq!(project(&idle_options(catalog.clone(), &fresh)).modes.unwrap().current, "default");
         // Its own stored mode still wins.
         let own = Stored {
             values: [("mode".to_string(), "plan".to_string())].into(),
             normal_mode: None,
         };
-        assert_eq!(project(&idle_options(catalog.clone(), &own)).mode.unwrap().current, Mode::Plan);
         assert_eq!(project(&idle_options(catalog, &own)).modes.unwrap().current, "plan");
     }
 
@@ -2085,11 +1892,11 @@ pub(crate) mod tests {
         assert_eq!(project(&with_fast(claude("default"), true)).fast, Some(true));
         assert_eq!(project(&codex("agent", "default")).fast, None);
 
-        assert_eq!(resolve(&claude("default"), &fast(true), None).unwrap(), sets(&[("fast", "true")]));
-        assert!(resolve(&claude("default"), &fast(false), None).unwrap().is_empty());
+        assert_eq!(resolve(&claude("default"), &fast(true)).unwrap(), sets(&[("fast", "true")]));
+        assert!(resolve(&claude("default"), &fast(false)).unwrap().is_empty());
         // Off is what an agent without fast mode runs already; on is refused.
-        assert!(resolve(&codex("agent", "default"), &fast(false), None).unwrap().is_empty());
-        let err = resolve(&codex("agent", "default"), &fast(true), None).unwrap_err();
+        assert!(resolve(&codex("agent", "default"), &fast(false)).unwrap().is_empty());
+        let err = resolve(&codex("agent", "default"), &fast(true)).unwrap_err();
         assert_eq!(err.details.unwrap()["option"], "fast");
     }
 
@@ -2127,7 +1934,7 @@ pub(crate) mod tests {
                 }
             }
             assert_eq!(
-                resolve(&fresh, &request, None).unwrap(),
+                resolve(&fresh, &request).unwrap(),
                 sets(&[("model", "opus[1m]"), ("effort", effort)])
             );
         }
@@ -2169,7 +1976,7 @@ pub(crate) mod tests {
         let start = |model: &str, effort: Option<&str>| OptionsRequest {
             model: Some(model.into()),
             effort: effort.map(str::to_string),
-            mode: Some(Mode::Normal),
+            mode_id: Some("default".into()),
             ..Default::default()
         };
         remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
@@ -2224,7 +2031,7 @@ pub(crate) mod tests {
         let start = |model: &str, fast: bool| OptionsRequest {
             model: Some(model.into()),
             fast: Some(fast),
-            mode: Some(Mode::Normal),
+            mode_id: Some("default".into()),
             ..Default::default()
         };
         remember_agent_report(&db.conn, "claude_code", &with_fast(claude("default"), true)).await;

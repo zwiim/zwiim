@@ -6,6 +6,32 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. The mobile app shares
 the version; its store build numbers are listed under Compatibility.
 
+## [Unreleased]
+
+### Added
+- None.
+
+### Changed
+- None.
+
+### Fixed
+- None.
+
+### Security
+- None.
+
+### Compatibility
+- Protocol revision 70: session modes are the agent's own (`modes`, `mode_id`). Apps from before revision 70 lose the mode picker against this Host until updated; a new app on an older Host shows no mode picker.
+
+### Provider changes
+- None.
+
+### Migration notes
+- A Host-wide default mode moves once to Claude Code's and Codex's own default (Auto → their full-access mode, Plan → Claude Code's Plan).
+
+### Known limitations
+- None.
+
 ## [0.2.6]
 
 ### Added

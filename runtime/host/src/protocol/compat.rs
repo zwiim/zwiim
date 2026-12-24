@@ -127,7 +127,8 @@ use serde::{Deserialize, Serialize};
 /// `{values}` (a value sets a key, `null` clears it), refuses an unknown key
 /// or a wrong value with `invalid_input`, and returns what `settings.get`
 /// does. The keys are `defaults.agent`, `defaults.mode` and
-/// `defaults.<agent>.model` / `.effort` for Claude Code and Codex. Each
+/// `defaults.<agent>.model` / `.effort` for Claude Code and Codex
+/// (revision 70: `defaults.mode` is replaced by `defaults.<agent>.mode`). Each
 /// `agent.list` entry gains `default` (it is the default agent) and
 /// `defaults {model, effort, mode}` (the defaults it offers), and its
 /// `options` and `effort_by_model` show them current. `session.start` starts
@@ -1068,7 +1069,15 @@ use serde::{Deserialize, Serialize};
 /// client can offer a new chat. Older clients show its message. A prompt
 /// refused for a reached usage or spend limit ends the turn the same way,
 /// with `turn_failed_usage_limit` and the agent's own message.
-pub const PROTOCOL_REVISION: u32 = 69;
+///
+/// 70 (native modes): `SessionOptions.modes` lists the agent's own modes
+/// (`value`, `label`, `description`, `kind` = the agent's `_meta.kind` or
+/// null) and replaces `mode`. `SessionOptions.plan` is Codex's plan switch.
+/// `OptionsRequest.mode_id` / `plan` set them. The old `mode` field is refused
+/// as an unknown field. `agent.list` defaults carry `mode_id`. Settings
+/// `defaults.claude_code.mode` / `defaults.codex.mode` replace
+/// `defaults.mode`. Capability `session.native_modes`.
+pub const PROTOCOL_REVISION: u32 = 70;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1156,6 +1165,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.import",
     "settings.delegation",
     "device.pair_approval",
+    "session.native_modes",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1544,6 +1554,12 @@ mod tests {
     fn the_browser_downloads_list_is_revision_68() {
         // `browser.downloads.list`.
         const _: () = assert!(PROTOCOL_REVISION >= 68);
+    }
+
+    #[test]
+    fn native_modes_are_revision_70() {
+        assert!(CAPABILITIES.contains(&"session.native_modes"));
+        const _: () = assert!(PROTOCOL_REVISION >= 70);
     }
 
     #[test]

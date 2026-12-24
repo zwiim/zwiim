@@ -256,7 +256,6 @@ pub(crate) async fn carried_options(
     let mut carried = OptionsRequest {
         model: current.model.map(|m| m.current),
         effort: current.effort.map(|e| e.current),
-        mode: None,
         mode_id: current.modes.map(|m| m.current),
         plan: current.plan,
         fast: current.fast,

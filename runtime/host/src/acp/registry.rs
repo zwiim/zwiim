@@ -1211,9 +1211,9 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // `config_option_rejects_value`. What Zwiim adapts:
             //
             // (a) 0.101.0 (#1533) starts a session in `auto` (Claude decides
-            // what to ask), which Zwiim's Normal also covers. A new chat asked
-            // for no mode starts on Manual, as before
-            // (`session_options::ask_first_start`).
+            // what to ask). A new chat asked for no mode starts on the agent's
+            // first `standard` value, Manual (`session_options::ask_first_start`);
+            // clients see Claude's own modes by id.
             //
             // (b) 0.109.1 (#1674) titles an MCP tool call `<server>: <tool>`;
             // `claude_tool_frames` puts `mcp__<server>__<tool>` back, which

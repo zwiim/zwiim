@@ -2204,7 +2204,7 @@ pub(crate) mod tests {
         let v = project_envelope("s", None, &env(AcpEvent::NativeOptions { options }))
             .unwrap();
         assert_eq!(v.kind, "session.options");
-        assert_eq!(v.payload["options"]["mode"]["current"], "unattended");
+        assert!(v.payload["options"].get("mode").is_none());
         assert_eq!(v.payload["options"]["model"], Value::Null);
         assert_eq!(v.payload["options"]["modes"]["values"][1]["kind"], "full_access");
     }
