@@ -54,6 +54,7 @@ const OPTIONS: SessionOptions = {
   effort: { current: "medium", values: ["low", "medium", "high"].map((v) => ({ value: v, label: v, description: null })) },
   modes: {
     current: "default",
+    ask_first: "default",
     values: [
       { value: "default", label: "Manual", description: null, kind: "standard" },
       { value: "plan", label: "Plan", description: null, kind: "plan" },
@@ -64,6 +65,7 @@ const OPTIONS: SessionOptions = {
 const CLAUDE_MODES = OPTIONS.modes!;
 const GEMINI_MODES: ModesOption = {
   current: "yolo",
+  ask_first: "default",
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 

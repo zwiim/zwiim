@@ -595,6 +595,7 @@ mod tests {
                         kind: Some(kind.to_string()),
                     })
                     .into(),
+                ask_first: Some("default".to_string()),
             }),
             plan: None,
             fast: None,

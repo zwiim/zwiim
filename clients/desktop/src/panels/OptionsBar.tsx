@@ -1,5 +1,5 @@
 import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck } from "lucide-react";
-import { currentMode, isFullAccess, MODE_KIND, modeOfKind, type ModesOption, type OptionsRequest } from "@zwiim/sdk";
+import { askFirstMode, currentMode, isFullAccess, MODE_KIND, type ModesOption, type OptionsRequest } from "@zwiim/sdk";
 import { cn } from "@/lib/utils";
 
 /** A mode's icon, by the agent's own kind: plan, full access, or anything else (untagged too). */
@@ -66,7 +66,7 @@ export function FullAccessBanner({
 }) {
   if (!isFullAccess(modes)) return null;
   const label = currentMode(modes)?.label ?? "";
-  const ask = modeOfKind(modes, MODE_KIND.standard);
+  const ask = askFirstMode(modes);
   return (
     <div
       className="border-brand/30 bg-brand-soft text-brand flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"

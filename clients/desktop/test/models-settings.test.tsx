@@ -33,6 +33,7 @@ const choice = (current: string, values: string[]) => ({
 
 const CLAUDE_MODES = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: null, kind: "standard" },
     { value: "plan", label: "Plan", description: null, kind: "plan" },
@@ -41,6 +42,7 @@ const CLAUDE_MODES = {
 };
 const CODEX_MODES = {
   current: "workspace-write",
+  ask_first: "workspace-write",
   values: [
     { value: "read-only", label: "Read-only", description: null, kind: "standard" },
     { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },

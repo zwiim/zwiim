@@ -1230,6 +1230,12 @@ export interface ModeValue {
 export interface ModesOption {
   current: string;
   values: ModeValue[];
+  /**
+   * The mode that asks before acting, by id: where "Ask first again" and
+   * leaving plan go (Codex's Workspace access, not its read-only sandbox).
+   * Null when the agent has none.
+   */
+  ask_first: string | null;
 }
 
 /** What a session can choose; an option the agent does not offer is null. */

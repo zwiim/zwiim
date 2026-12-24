@@ -89,6 +89,10 @@ pub struct ModeValue {
 pub struct ModesOption {
     pub current: String,
     pub values: Vec<ModeValue>,
+    /// The mode that asks before acting, which "Ask first again" and leaving
+    /// plan go to: Codex's Workspace access, else the agent's first
+    /// `standard` mode, else its first that is neither plan nor full access.
+    pub ask_first: Option<String>,
 }
 
 /// What a client may choose for a session. An option the agent does not
@@ -199,6 +203,7 @@ impl<'a> Select<'a> {
         (!values.is_empty()).then(|| ModesOption {
             current: self.current().to_string(),
             values,
+            ask_first: None,
         })
     }
 }
@@ -404,7 +409,10 @@ pub fn project(options: &[SessionConfigOptionInfo]) -> SessionOptions {
     SessionOptions {
         model: native.model.as_ref().map(Select::choice),
         effort: native.effort.as_ref().map(Select::choice),
-        modes: native.mode.as_ref().and_then(Select::modes),
+        modes: native.mode.as_ref().and_then(Select::modes).map(|modes| ModesOption {
+            ask_first: native.start_value(None).map(str::to_string),
+            ..modes
+        }),
         plan: native.collaboration.as_ref().map(|c| c.current() == PLAN),
         fast: native.fast.as_ref().map(|t| t.current),
         can_rewind_chat: None,
@@ -1442,6 +1450,18 @@ pub(crate) mod tests {
         assert_eq!(read_only.plan, Some(true));
         assert_eq!(project(&codex("agent", "default")).plan, Some(false));
         assert_eq!(project(&claude("default")).plan, None);
+    }
+
+    /// codex-acp 2.x lists its real read-only sandbox first: asking first
+    /// means Workspace access there, Manual for Claude.
+    #[test]
+    fn names_the_mode_that_asks_first() {
+        assert_eq!(project(&codex("agent-full-access", "default")).modes.unwrap().ask_first.as_deref(), Some("workspace-write"));
+        assert_eq!(project(&claude("bypassPermissions")).modes.unwrap().ask_first.as_deref(), Some("default"));
+        let untagged = native_options(None, Some(&gemini("yolo")));
+        assert_eq!(project(&untagged).modes.unwrap().ask_first.as_deref(), Some("default"));
+        let wire = serde_json::to_value(project(&claude("default")).modes.unwrap()).unwrap();
+        assert_eq!(wire["ask_first"], "default");
     }
 
     #[test]

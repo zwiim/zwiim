@@ -19,6 +19,7 @@ afterEach(cleanup);
 
 const CLAUDE_MODES: ModesOption = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: "Asks before edits", kind: "standard" },
     { value: "plan", label: "Plan", description: "Plans, edits nothing", kind: "plan" },
@@ -27,6 +28,7 @@ const CLAUDE_MODES: ModesOption = {
 };
 const GEMINI_MODES: ModesOption = {
   current: "yolo",
+  ask_first: "default",
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 
@@ -53,6 +55,7 @@ const codexOptions = (): SessionOptions => ({
   effort: { current: "medium", values: [{ value: "medium", label: "Medium", description: null }, { value: "high", label: "High", description: null }] },
   modes: {
     current: "workspace-write",
+    ask_first: "workspace-write",
     values: [
       { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
       { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
@@ -106,6 +109,22 @@ describe("full access banner", () => {
     );
     fireEvent.click(screen.getByText("Ask first again"));
     expect(onChange).toHaveBeenCalledWith({ mode_id: "default" });
+  });
+
+  it("asks first again in the mode the Host names, not the first standard one", () => {
+    const onChange = vi.fn();
+    const codex: ModesOption = {
+      current: "agent-full-access",
+      ask_first: "workspace-write",
+      values: [
+        { value: "read-only", label: "Read-only", description: null, kind: "standard" },
+        { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
+        { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
+      ],
+    };
+    render(<FullAccessBanner modes={codex} disabled={false} onChange={onChange} />);
+    fireEvent.click(screen.getByText("Ask first again"));
+    expect(onChange).toHaveBeenCalledWith({ mode_id: "workspace-write" });
   });
 
   it("says nothing for a mode the agent did not tag full access", () => {

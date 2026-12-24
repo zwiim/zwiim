@@ -40,6 +40,7 @@ const claudeModels = choice("sonnet", [
 
 const CLAUDE_MODES: ModesOption = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: "Asks before edits", kind: "standard" },
     { value: "plan", label: "Plan", description: "Plans, edits nothing", kind: "plan" },
@@ -67,6 +68,7 @@ const AGENTS: AgentSummary[] = [
       effort: choice("medium", CODEX_EFFORT),
       modes: {
         current: "workspace-write",
+        ask_first: "workspace-write",
         values: [
           { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
           { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },

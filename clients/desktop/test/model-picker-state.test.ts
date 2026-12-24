@@ -5,6 +5,7 @@ import { contextText, matchRange, modelRows, newChatFor, searchGroups, settingRo
 
 const CLAUDE_MODES: ModesOption = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: null, kind: "standard" },
     { value: "plan", label: "Plan", description: null, kind: "plan" },

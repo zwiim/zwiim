@@ -3,7 +3,7 @@ import { HostController } from "../src/client/controller";
 import { hostOwnedDetails, optionUnavailableDetails, ZwiimClientError } from "../src/client/errors";
 import { HostClient } from "../src/client/host-client";
 import type { Compatibility } from "../src/client/compat";
-import { currentMode, effortFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
+import { askFirstMode, currentMode, effortFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
 import { initialSessionView, reduceSession } from "../src/state/session";
 import { MODE_KIND, type AgentSummary, type ModesOption, type SessionOptions, type SessionSnapshot } from "../src/types/protocol";
 import { FakeTransport, flush } from "./fakes";
@@ -13,6 +13,7 @@ const opts = (mode: string, model = "sonnet"): SessionOptions => ({
   effort: null,
   modes: {
     current: mode,
+    ask_first: "default",
     values: [
       { value: "default", label: "Manual", description: null, kind: "standard" },
       { value: "plan", label: "Plan", description: null, kind: "plan" },
@@ -326,6 +327,7 @@ describe("controller: agents, options, ownership", () => {
 
 const CLAUDE_MODES: ModesOption = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: null, kind: "standard" },
     { value: "plan", label: "Plan", description: null, kind: "plan" },
@@ -334,6 +336,7 @@ const CLAUDE_MODES: ModesOption = {
 };
 const GEMINI_MODES: ModesOption = {
   current: "yolo",
+  ask_first: "default",
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 70, capabilities });
@@ -365,5 +368,16 @@ describe("native modes", () => {
     expect(modeOfKind(CLAUDE_MODES, MODE_KIND.standard)?.value).toBe("default");
     expect(modeOfKind(GEMINI_MODES, MODE_KIND.standard)).toBeNull();
     expect(currentMode(GEMINI_MODES)?.value).toBe("yolo");
+  });
+
+  it("names the mode that asks first as the Host does", () => {
+    const codex: ModesOption = {
+      current: "agent-full-access",
+      ask_first: "workspace-write",
+      values: ["read-only", "workspace-write", "agent-full-access"].map((v) => ({ value: v, label: v, description: null, kind: v === "agent-full-access" ? "full_access" : "standard" })),
+    };
+    expect(askFirstMode(codex)?.value).toBe("workspace-write");
+    expect(askFirstMode({ ...codex, ask_first: null })).toBeNull();
+    expect(askFirstMode(null)).toBeNull();
   });
 });

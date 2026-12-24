@@ -3,7 +3,7 @@
 // from a phone starts the same way as one started here.
 
 import { useEffect } from "react";
-import { effortFor, MODE_KIND, modeOfKind, type AgentSummary, type AgentType, type HostSettingKey } from "@zwiim/sdk";
+import { askFirstMode, effortFor, type AgentSummary, type AgentType, type HostSettingKey } from "@zwiim/sdk";
 import { useController, useHost, useOnline } from "@/lib/host-context";
 import { LoadError, useHostSettings, type HostValues } from "@/settings/host-settings";
 import { SelectRow, SettingGroup, SettingRow } from "@/settings/rows";
@@ -139,7 +139,7 @@ function AgentDefaultsRows({
   const shownEffort = efforts(model);
   const modes = summary.options.modes ?? null;
   // Unset shows as the agent's first ask-first mode where a new chat starts there.
-  const startMode = asksFirst ? (modeOfKind(modes, MODE_KIND.standard)?.value ?? null) : null;
+  const startMode = asksFirst ? (askFirstMode(modes)?.value ?? null) : null;
   const unset = startMode ?? UNSET;
   const shownMode = mode && modes?.values.some((v) => v.value === mode) ? mode : unset;
   return (

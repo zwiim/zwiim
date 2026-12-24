@@ -38,6 +38,11 @@ export function currentMode(modes: ModesOption | null): ModeValue | null {
   return modes?.values.find((v) => v.value === modes.current) ?? null;
 }
 
+/** The mode that asks before acting (`modes.ask_first`); null when the agent has none. */
+export function askFirstMode(modes: ModesOption | null): ModeValue | null {
+  return modes?.values.find((v) => v.value === modes.ask_first) ?? null;
+}
+
 /** The agent's first mode tagged `kind`; null when none is. */
 export function modeOfKind(modes: ModesOption | null, kind: string): ModeValue | null {
   return modes?.values.find((v) => v.kind === kind) ?? null;

@@ -26,6 +26,7 @@ const choice = (current: string, ...values: [string, string][]) => ({
 
 const CLAUDE_MODES: ModesOption = {
   current: "default",
+  ask_first: "default",
   values: [
     { value: "default", label: "Manual", description: null, kind: "standard" },
     { value: "plan", label: "Plan", description: null, kind: "plan" },
@@ -34,6 +35,7 @@ const CLAUDE_MODES: ModesOption = {
 };
 const GEMINI_MODES: ModesOption = {
   current: "yolo",
+  ask_first: "default",
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 

@@ -1072,7 +1072,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// 70 (native modes): `SessionOptions.modes` lists the agent's own modes
 /// (`value`, `label`, `description`, `kind` = the agent's `_meta.kind` or
-/// null) and replaces `mode`. `SessionOptions.plan` is Codex's plan switch.
+/// null) and replaces `mode`; `modes.ask_first` names the mode that asks
+/// before acting (where "Ask first again" and leaving plan go), null without
+/// one. `SessionOptions.plan` is Codex's plan switch.
 /// `OptionsRequest.mode_id` / `plan` set them. The old `mode` field is refused
 /// as an unknown field. `agent.list` defaults carry `mode_id`. Settings
 /// `defaults.claude_code.mode` / `defaults.codex.mode` replace
