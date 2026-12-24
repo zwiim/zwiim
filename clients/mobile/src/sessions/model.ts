@@ -16,6 +16,7 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
+import type { SessionsView } from "../platform/capabilities";
 import type { DotState } from "../ui/components";
 import { COPY, MS_PER_SECOND, notConnectedText, PLACE_GONE, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
@@ -173,10 +174,21 @@ export function sessionItem(
   return summary ? toItem(summary, state.sessions[session_id], workspaceNames(state.workspaces), seenAt) : null;
 }
 
-/** Every session the host lists, once, by the section it belongs in. */
+/** Whether a session belongs to the Sessions tab's view: a chat to Chats, any other to Workspaces. */
+export const inView = (item: Pick<SessionItem, "free">, view: SessionsView): boolean => item.free === (view === "chats");
+
+/** How many of `needsYou` wait in `view`: the badge on the segment that is not shown. */
+export const waitingIn = (needsYou: readonly SessionItem[], view: SessionsView): number =>
+  needsYou.filter((i) => inView(i, view)).length;
+
+/**
+ * Every session the host lists, once, by the section it belongs in; with `view`, only those the Sessions tab
+ * shows in it (the Workspaces view and the Chats view each have all three sections).
+ */
 export function sessionSections(
   state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "freeSessions" | "sessions">,
   seenAt: (request_id: string) => number | null = () => null,
+  view?: SessionsView,
 ): SessionSections {
   if (state.workspaces === null) return { loaded: false, needsYou: [], working: [], recent: [], more: 0 };
   const names = workspaceNames(state.workspaces);
@@ -184,7 +196,7 @@ export function sessionSections(
   for (const list of [...Object.values(state.sessionsByWorkspace), state.freeSessions]) {
     for (const s of list) items.set(s.session_id, toItem(s, state.sessions[s.session_id], names, seenAt));
   }
-  const all = [...items.values()];
+  const all = [...items.values()].filter((i) => !view || inView(i, view));
   const newest = (a: SessionItem, b: SessionItem) => b.updatedAt - a.updatedAt;
   const needsYou = all
     .filter((i) => i.state === "needs_you")

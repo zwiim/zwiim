@@ -16,6 +16,7 @@ import {
   respondError,
   sessionItem,
   sessionSections,
+  waitingIn,
   sessionState,
   togglePick,
 } from "../src/sessions/model";
@@ -231,6 +232,59 @@ describe("sessionSections", () => {
     expect(by.there).toMatchObject({ workspace: "moved to zwiim · fix-auth", movedTo: { session_id: "there-new", workspace_id: "w2" } });
     expect(by.lost).toMatchObject({ workspace: "moved to a worktree", movedTo: { session_id: "lost-new" } });
     expect(by.plain).toMatchObject({ workspace: "no workspace", movedTo: null });
+  });
+
+  describe("by the Sessions tab's view", () => {
+    const chat = (id: string, over: Partial<SessionSummary> = {}) => summary(id, { workspace_id: null, ...over });
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: {
+        w1: [summary("ask-w", { live: true }), summary("busy-w", { live: true, status: "in_progress" }), summary("old-w", { updated_at: iso(1) })],
+      },
+      freeSessions: [
+        chat("ask-c1", { live: true }),
+        chat("ask-c2", { live: true }),
+        chat("busy-c", { live: true, status: "in_progress" }),
+        chat("old-c", { updated_at: iso(2) }),
+      ],
+      sessions: {
+        "ask-w": view({ pendingRequest: bash }),
+        "ask-c1": view({ pendingRequest: { ...plan } }),
+        "ask-c2": view({ pendingRequest: { ...question } }),
+        "busy-w": view({ agentStatus: "prompting" }),
+        "busy-c": view({ agentStatus: "prompting" }),
+      },
+    };
+    const ids = (items: { session_id: string }[]) => items.map((i) => i.session_id);
+
+    it("lists workspace sessions and chats apart, each in all three sections", () => {
+      const w = sessionSections(state, undefined, "workspaces");
+      expect([ids(w.needsYou), ids(w.working), ids(w.recent)]).toEqual([["ask-w"], ["busy-w"], ["old-w"]]);
+      const c = sessionSections(state, undefined, "chats");
+      expect([ids(c.needsYou).sort(), ids(c.working), ids(c.recent)]).toEqual([["ask-c1", "ask-c2"], ["busy-c"], ["old-c"]]);
+    });
+
+    it("lists every session when no view is given", () => {
+      const all = sessionSections(state);
+      expect(all.needsYou).toHaveLength(3);
+      expect(all.working).toHaveLength(2);
+      expect(all.recent).toHaveLength(2);
+    });
+
+    it("caps RECENT within a view, so chats do not crowd out workspace sessions", () => {
+      const many = Array.from({ length: RECENT_LIMIT + 2 }, (_, i) => chat(`c${i}`, { updated_at: iso(i) }));
+      const s = sessionSections({ ...state, freeSessions: many, sessions: {} }, undefined, "workspaces");
+      expect(ids(s.recent).sort()).toEqual(["ask-w", "old-w"]);
+      expect(s.more).toBe(0);
+      expect(sessionSections({ ...state, freeSessions: many, sessions: {} }, undefined, "chats").more).toBe(2);
+    });
+
+    it("counts what waits in each view, for the badge on the segment not shown", () => {
+      const waiting = sessionSections(state).needsYou;
+      expect(waitingIn(waiting, "chats")).toBe(2);
+      expect(waitingIn(waiting, "workspaces")).toBe(1);
+      expect(waitingIn([], "chats")).toBe(0);
+    });
   });
 
   it("counts a chat once, however it is listed", () => {
