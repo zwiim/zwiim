@@ -124,6 +124,22 @@ pub async fn add_folder_with_parent(
     add_folder_inner(conn, path, ParentWrite::Set(parent_id)).await
 }
 
+/// Whether soft-deleted Folder `row` is an archived worktree (as opposed to a
+/// root the person removed, which opening again revives). Only restoring
+/// brings an archived worktree back; opening its path never does.
+pub(crate) fn is_archived_worktree(row: &folder::Model) -> bool {
+    row.deleted_at.is_some() && row.parent_id.is_some()
+}
+
+fn refuse_archived_worktree(row: &folder::Model) -> Result<(), DbError> {
+    match is_archived_worktree(row) {
+        true => Err(DbError::Validation(
+            "This worktree was archived; it can't be opened again".to_string(),
+        )),
+        false => Ok(()),
+    }
+}
+
 async fn add_folder_inner(
     conn: &DatabaseConnection,
     path: &str,
@@ -141,6 +157,7 @@ async fn add_folder_inner(
         .await?;
 
     let model = if let Some(row) = existing {
+        refuse_archived_worktree(&row)?;
         let mut active = row.into_active_model();
         active.name = Set(name);
         active.last_opened_at = Set(now);
@@ -231,6 +248,7 @@ pub async fn ensure_folder_for_path(
         if row.deleted_at.is_none() {
             return Ok(to_entry(row));
         }
+        refuse_archived_worktree(&row)?;
         let mut active = row.into_active_model();
         active.deleted_at = Set(None);
         active.is_open = Set(false);

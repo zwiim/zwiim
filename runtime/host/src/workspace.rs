@@ -121,7 +121,7 @@ fn db_err(e: sea_orm::DbErr) -> AppCommandError {
 /// Whether soft-deleted Folder `row` is a removed worktree workspace (as
 /// opposed to a root the legacy surface hid, which simply stops resolving).
 fn is_removed_worktree(row: &folder::Model) -> bool {
-    row.deleted_at.is_some() && row.parent_id.is_some()
+    crate::db::service::folder_service::is_archived_worktree(row)
 }
 
 /// Refuse Folder `row` when it is a removed worktree workspace.

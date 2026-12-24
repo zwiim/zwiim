@@ -8010,6 +8010,55 @@ mod tests {
     /// `deleted_at` is the one field that must be cleared: both cwd lookups
     /// filter on it, so leaving a soft-deleted row deleted would break the very
     /// resume the row is created for. Reviving it must still not open it.
+    /// An archived worktree: a worktree row under a root, soft-deleted.
+    async fn archived_worktree(db: &AppDatabase, path: &str) -> i32 {
+        let root = open_folder_core(db, format!("{path}-root")).await.expect("open root");
+        let wt = open_worktree_folder_core(db, path.into(), root.id)
+            .await
+            .expect("open worktree");
+        folder_service::soft_delete_folder(&db.conn, wt.id)
+            .await
+            .expect("archive");
+        wt.id
+    }
+
+    #[tokio::test]
+    async fn opening_an_archived_worktree_path_never_revives_it() {
+        let db = fresh_in_memory_db().await;
+        let path = "/tmp/zwiim-archived-open";
+        let id = archived_worktree(&db, path).await;
+
+        assert!(folder_service::add_folder(&db.conn, path).await.is_err());
+        assert!(folder_service::add_folder_with_parent(&db.conn, path, None)
+            .await
+            .is_err());
+        assert!(folder_service::ensure_folder_for_path(&db.conn, path)
+            .await
+            .is_err());
+        assert!(
+            folder_service::get_folder_by_id(&db.conn, id)
+                .await
+                .expect("by id")
+                .is_none(),
+            "the archived worktree stays archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn reopening_a_removed_root_still_revives_it() {
+        let db = fresh_in_memory_db().await;
+        let opened = open_folder_core(&db, "/tmp/zwiim-removed-root".into())
+            .await
+            .expect("open root");
+        folder_service::soft_delete_folder(&db.conn, opened.id)
+            .await
+            .expect("remove");
+        let reopened = open_folder_core(&db, "/tmp/zwiim-removed-root".into())
+            .await
+            .expect("reopen");
+        assert_eq!(reopened.id, opened.id);
+    }
+
     #[tokio::test]
     async fn ensure_folder_for_path_revives_a_soft_deleted_row_but_leaves_it_closed() {
         let db = fresh_in_memory_db().await;
