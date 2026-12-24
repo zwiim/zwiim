@@ -1438,7 +1438,7 @@ export interface AgentDefaults {
 
 /**
  * The Host's settings, shared by every device. Keys: `defaults.agent`,
- * `defaults.mode`, `defaults.claude_code.model` / `.effort`,
+ * `defaults.claude_code.model` / `.effort`,
  * `defaults.codex.model` / `.effort`, from revision 70 (capability
  * `session.native_modes`) `defaults.claude_code.mode` / `defaults.codex.mode`
  * (one of the agent's own modes, by native id), and from revision 17 (capability
@@ -1472,7 +1472,6 @@ export interface AgentDefaults {
  */
 export type HostSettingKey =
   | "defaults.agent"
-  | "defaults.mode"
   | "defaults.claude_code.model"
   | "defaults.claude_code.effort"
   | "defaults.codex.model"

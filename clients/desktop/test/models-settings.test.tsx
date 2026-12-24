@@ -31,6 +31,23 @@ const choice = (current: string, values: string[]) => ({
   values: values.map((v) => ({ value: v, label: v.toUpperCase(), description: null })),
 });
 
+const CLAUDE_MODES = {
+  current: "default",
+  values: [
+    { value: "default", label: "Manual", description: null, kind: "standard" },
+    { value: "plan", label: "Plan", description: null, kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
+const CODEX_MODES = {
+  current: "workspace-write",
+  values: [
+    { value: "read-only", label: "Read-only", description: null, kind: "standard" },
+    { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
+    { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
+  ],
+};
+
 const claude = {
   agent: "claude_code",
   name: "Claude Code",
@@ -38,11 +55,12 @@ const claude = {
   reason: null,
   support: "supported",
   adapter: null,
-  options: { model: choice("opus", ["opus", "haiku"]), effort: choice("medium", ["low", "medium"]), mode: null },
+  options: { model: choice("opus", ["opus", "haiku"]), effort: choice("medium", ["low", "medium"]), mode: null, modes: CLAUDE_MODES },
   effort_by_model: { opus: choice("medium", ["low", "medium"]), haiku: null },
   commands: null,
 };
 const codex = { ...claude, agent: "codex", name: "Codex", available: false, reason: "not_installed", options: null, effort_by_model: {} };
+const codexReady = { ...codex, available: true, reason: null, options: { ...claude.options, modes: CODEX_MODES } };
 
 /** A Host keeping `values`; `settings.update` merges into them as the Host would. */
 function host(values: Record<string, string | null> = {}) {
@@ -84,19 +102,38 @@ describe("models settings", () => {
     // Codex cannot run on this host: nothing to choose from.
     expect(dialog.getByText("Set up Codex to choose")).toBeTruthy();
 
-    const mode = within(dialog.getByRole("radiogroup", { name: "Mode" }));
-    expect(mode.getByRole("radio", { name: "Auto" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(mode.getByRole("radio", { name: "Plan" }));
+    // No Host-wide mode: each agent starts in one of its own.
+    expect(dialog.queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+    const mode = () => dialog.getByLabelText("Claude Code mode") as HTMLSelectElement;
+    // Unset, a new Claude Code chat starts on Manual, so that is what it shows.
+    expect(mode().value).toBe("default");
+    expect([...mode().options].map((o) => o.textContent)).toEqual(["Manual", "Plan", "Bypass permissions"]);
+    fireEvent.change(mode(), { target: { value: "bypassPermissions" } });
     await tick();
-    expect(updates(t)).toEqual([{ "defaults.mode": "plan" }]);
-    expect(mode.getByRole("radio", { name: "Plan" }).getAttribute("aria-checked")).toBe("true");
-    // Auto is the host's default, so choosing it keeps the mode unset.
-    fireEvent.click(mode.getByRole("radio", { name: "Auto" }));
+    expect(updates(t)).toEqual([{ "defaults.claude_code.mode": "bypassPermissions" }]);
+    expect(mode().value).toBe("bypassPermissions");
+    // Manual is where it starts anyway, so choosing it again clears the setting.
+    fireEvent.change(mode(), { target: { value: "default" } });
     await tick();
-    expect(updates(t).at(-1)).toEqual({ "defaults.mode": null });
+    expect(updates(t).at(-1)).toEqual({ "defaults.claude_code.mode": null });
     // New chats read the defaults from the agent list, so it is read again.
     expect(t.calls.filter((x) => x.op === "agent.list").length).toBeGreaterThan(1);
     expect(screen.getByTestId("settings-saved").textContent).toBe("Saved");
+    c.dispose();
+  });
+
+  it("offers Codex's own modes, its own start first", async () => {
+    const t = host({ "defaults.codex.mode": "read-only" });
+    t.handlers["agent.list"] = () => [claude, codexReady];
+    const c = await mount(t);
+    const dialog = openSettings("Agents & models");
+    await tick();
+    const mode = dialog.getByLabelText("Codex mode") as HTMLSelectElement;
+    expect([...mode.options].map((o) => o.textContent)).toEqual(["Agent's default", "Read-only", "Workspace access", "Full access"]);
+    expect(mode.value).toBe("read-only");
+    fireEvent.change(mode, { target: { value: "" } });
+    await tick();
+    expect(updates(t)).toEqual([{ "defaults.codex.mode": null }]);
     c.dispose();
   });
 
