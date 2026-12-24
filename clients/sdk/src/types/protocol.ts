@@ -778,10 +778,10 @@ export interface WorkspaceInfo {
   /** A removed worktree, kept listed while it still holds sessions or its checkout. */
   removed: boolean;
   /**
-   * A removed worktree that was hidden (revision 69): its checkout stays on
-   * the host and it is listed even without sessions.
+   * A removed worktree that was hidden: its checkout stays on the host and it
+   * is listed even without sessions. Absent before revision 69.
    */
-  checkout_kept: boolean;
+  checkout_kept?: boolean;
   /**
    * Roots only: "~" or "~/Projects/zwiim" when inside the host user's home;
    * null for worktrees and roots outside home. Presentation only.
