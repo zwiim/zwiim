@@ -12,7 +12,7 @@
 // workspace, its files going to a draft.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { randomUUID } from "expo-crypto";
@@ -49,12 +49,13 @@ import {
   type StartPicks,
   type StartTarget,
 } from "../sessions/start";
+import { filterChoices, noModelMatch } from "../sessions/controls";
 import { currentHost } from "../services";
 import { ChoiceList, Field, type Choice } from "../ui/choices";
 import { Button, ScreenHeader, Sheet, T } from "../ui/components";
 import { Paperclip } from "../ui/icons";
 import { AttachSheet, PendingFiles } from "../ui/session";
-import { radius, space, type } from "../ui/tokens";
+import { radius, SHEET_LIST_MAX, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { worktreeError } from "../host/workspace";
 import { useHostName } from "./HostFrame";
@@ -80,6 +81,8 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const [picks, setPicks] = useState<StartPicks>({});
   const [prompt, setPrompt] = useState("");
   const [picking, setPicking] = useState<Picking>(null);
+  const [modelQuery, setModelQuery] = useState("");
+  const { height } = useWindowDimensions();
   const [confirmUnattended, setConfirmUnattended] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -228,7 +231,11 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     sheet = {
       title: picking === "model" ? "Model" : "Effort",
       current: choiceValue(option, picks[picking]),
-      items: option.values.map((v) => ({ value: v.value, label: v.label, detail: v.description })),
+      items: (picking === "model" ? filterChoices(option.values, modelQuery) : option.values).map((v) => ({
+        value: v.value,
+        label: v.label,
+        detail: v.description,
+      })),
       choose: (v) => setPicks((p) => ({ ...p, [picking]: v })),
     };
   } else if (picking === "mode" && options?.mode) {
@@ -244,6 +251,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   }
   const closeSheet = () => {
     setPicking(null);
+    setModelQuery("");
     setConfirmUnattended(false);
   };
   const canClone = useCanClone();
@@ -443,7 +451,29 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
         ) : sheet ? (
           <>
             <T variant="title">{sheet.title}</T>
+            {picking === "model" ? (
+              <TextInput
+                value={modelQuery}
+                onChangeText={setModelQuery}
+                placeholder={COPY.searchModels}
+                placeholderTextColor={theme.faint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                returnKeyType="search"
+                style={[type.body, styles.search, { color: theme.fg, backgroundColor: theme.surface }]}
+                accessibilityLabel={COPY.searchModels}
+                testID="new-model-search"
+              />
+            ) : null}
+            {picking === "model" && sheet.items.length === 0 ? (
+              <T color={theme.mut} testID="new-model-empty">
+                {noModelMatch(modelQuery)}
+              </T>
+            ) : null}
             <ChoiceList
+              // A long list scrolls inside the sheet instead of running past a small screen.
+              style={{ maxHeight: Math.round(height * SHEET_LIST_MAX) }}
               items={sheet.items}
               current={sheet.current}
               onChoose={(value) => {
@@ -467,4 +497,5 @@ const styles = StyleSheet.create({
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth },
   confirm: { flexDirection: "row", gap: space.sm, justifyContent: "flex-end" },
   attach: { alignItems: "flex-start" },
+  search: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
 });

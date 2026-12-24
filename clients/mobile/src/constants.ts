@@ -47,6 +47,7 @@ export const COPY = {
   retry: "Retry",
   reviewAll: "Review all",
   searchWorkspaces: "Search workspaces",
+  searchModels: "Search models",
   send: "Send",
   share: "Share",
   showLess: "Show less",

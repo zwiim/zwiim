@@ -198,6 +198,9 @@ export const SCRIM = "rgba(0,0,0,0.45)";
 /** The smallest tap target, in points: buttons, rows and fields are at least this tall, icon buttons this wide. */
 export const TAP = 44;
 
+/** A picker list's tallest share of the screen, so its sheet keeps the title and search on a small phone. */
+export const SHEET_LIST_MAX = 0.6;
+
 /** Room added above and below a text link in a header, so it is as easy to hit as a TAP-high row. */
 export const HIT_SLOP_LINK = { top: 11, bottom: 11 } as const;
 

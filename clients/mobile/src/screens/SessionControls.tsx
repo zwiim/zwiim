@@ -22,6 +22,7 @@ import {
   optionsError,
   type ContextRow,
   type OptionChange,
+  noModelMatch,
 } from "../sessions/controls";
 import { agentLock, heatLook, levelAt, modeSegments, showAllLabel, visibleModels } from "../sessions/picker";
 import { agentNote, choiceLabel, offeredAgents } from "../sessions/start";
@@ -352,14 +353,14 @@ export function SessionOptionsSheet({
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
-                  placeholder={agent ? `Search ${agent} models` : "Search models"}
+                  placeholder={agent ? `Search ${agent} models` : COPY.searchModels}
                   placeholderTextColor={theme.faint}
                   autoCapitalize="none"
                   autoCorrect={false}
                   spellCheck={false}
                   returnKeyType="search"
                   style={[type.body, styles.searchInput, { color: theme.fg }]}
-                  accessibilityLabel="Search models"
+                  accessibilityLabel={COPY.searchModels}
                   testID="options-model-search"
                 />
                 {query ? (
@@ -407,7 +408,7 @@ export function SessionOptionsSheet({
               })
             ) : (
               <T variant="callout" color={theme.mut} testID="options-model-empty">
-                No models match "{query.trim()}"
+                {noModelMatch(query)}
               </T>
             )}
           </View>
