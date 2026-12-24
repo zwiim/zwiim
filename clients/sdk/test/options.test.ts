@@ -3,7 +3,7 @@ import { HostController } from "../src/client/controller";
 import { hostOwnedDetails, optionUnavailableDetails, ZwiimClientError } from "../src/client/errors";
 import { HostClient } from "../src/client/host-client";
 import type { Compatibility } from "../src/client/compat";
-import { askFirstMode, currentMode, effortFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
+import { askFirstMode, currentMode, effortFor, speedFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
 import { initialSessionView, reduceSession } from "../src/state/session";
 import { MODE_KIND, type AgentSummary, type ModesOption, type SessionOptions, type SessionSnapshot } from "../src/types/protocol";
 import { FakeTransport, flush } from "./fakes";
@@ -340,6 +340,37 @@ const GEMINI_MODES: ModesOption = {
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 70, capabilities });
+
+describe("speed", () => {
+  const SPEED = { current: "off", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
+
+  it("follows the agent's own speed in option events", () => {
+    const v = reduceSession(initialSessionView("s1"), {
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: { model: null, effort: null, speed: SPEED } } },
+    });
+    expect(v.options?.speed?.values.map((x) => x.label)).toEqual(["Standard", "Fast"]);
+  });
+
+  it("offers each model's own speeds, the agent-wide ones for a model not run here", () => {
+    const agent = {
+      agent: "codex",
+      name: "Codex",
+      available: true,
+      reason: null,
+      support: "supported",
+      adapter: null,
+      options: { model: null, effort: null, speed: SPEED },
+      effort_by_model: {},
+      speed_by_model: { "gpt-5.5": SPEED, mini: null },
+      commands: null,
+    } as AgentSummary;
+    expect(speedFor(agent, "gpt-5.5")).toEqual(SPEED);
+    expect(speedFor(agent, "mini")).toBeNull();
+    expect(speedFor(agent, "new")).toEqual(SPEED);
+    expect(speedFor({ ...agent, speed_by_model: undefined, options: { model: null, effort: null } }, "x")).toBeNull();
+  });
+});
 
 describe("native modes", () => {
   it("follows option events with the agent's own modes", () => {

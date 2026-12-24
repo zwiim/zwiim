@@ -1243,6 +1243,12 @@ export interface SessionOptions {
   model: ChoiceOption | null;
   effort: ChoiceOption | null;
   /**
+   * The agent's own speed choice for the current model, under its names
+   * (codex-acp's Standard / Fast / Ultrafast); null when the model offers none,
+   * absent before revision 70. Claude's fast mode is `fast`, not this.
+   */
+  speed?: ChoiceOption | null;
+  /**
    * The agent's own modes, by native id; null when it offers none, absent
    * before revision 70. Capability `session.native_modes`.
    */
@@ -1266,6 +1272,8 @@ export interface SessionOptions {
 export interface OptionsRequest {
   model?: string;
   effort?: string;
+  /** One of the agent's own speeds, by value. From revision 70. */
+  speed?: string;
   /** One of the agent's own modes, by native id. Capability `session.native_modes`. */
   mode_id?: string;
   /** Codex's plan switch. Capability `session.native_modes`. */
@@ -1341,6 +1349,11 @@ export interface AgentSummary {
    * offers it, by model value. See `fastFor`. Capability `session.fast`.
    */
   fast_by_model?: Record<string, boolean>;
+  /**
+   * The speeds a new session can choose on each model that has run here;
+   * null for a model that offers none. Absent before revision 70.
+   */
+  speed_by_model?: Record<string, ChoiceOption | null>;
   /** The slash commands it offered in its last session here; null before its first. */
   commands: SessionCommand[] | null;
   /** It is the agent new sessions start with (`defaults.agent`). Capability `settings`. */
