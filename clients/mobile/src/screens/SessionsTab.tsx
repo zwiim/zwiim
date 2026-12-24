@@ -177,6 +177,7 @@ export function SessionsTab() {
             visible={shown !== null}
             onClose={() => setReviewing(null)}
             session_id={sheetItem.session_id}
+            free={sheetItem.free}
             request={sheetItem.request}
             hostName={name}
           />

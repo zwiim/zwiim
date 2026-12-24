@@ -1133,6 +1133,7 @@ const Live = memo(function Live({
           visible={reviewing && connected}
           onClose={() => setReviewing(false)}
           session_id={session_id}
+          free={item.free}
           request={request}
           hostName={hostName}
         />
