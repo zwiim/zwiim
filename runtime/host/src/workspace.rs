@@ -134,6 +134,23 @@ fn is_hidden_worktree(row: &folder::Model) -> bool {
     is_removed_worktree(row) && Path::new(&row.path).join(".git").symlink_metadata().is_ok()
 }
 
+/// Whether checkout `path` is a hidden worktree's, however it is spelled.
+pub(crate) async fn is_hidden_worktree_path(conn: &DatabaseConnection, path: &str) -> bool {
+    let canonical = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+    let wanted = canonical(path);
+    let Ok(rows) = folder::Entity::find()
+        .filter(folder::Column::Kind.eq(FolderKind::Regular))
+        .filter(folder::Column::DeletedAt.is_not_null())
+        .filter(folder::Column::ParentId.is_not_null())
+        .all(conn)
+        .await
+    else {
+        return false;
+    };
+    rows.iter()
+        .any(|row| is_hidden_worktree(row) && canonical(&row.path) == wanted)
+}
+
 /// Refuse Folder `row` when it is a removed worktree workspace.
 pub(crate) fn ensure_not_removed(row: &folder::Model) -> Result<(), AppCommandError> {
     match is_removed_worktree(row) {

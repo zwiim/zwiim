@@ -980,6 +980,33 @@ async fn worktree(fx: &Fixture) -> (PathBuf, GitCaller) {
     (wt, caller)
 }
 
+#[tokio::test]
+async fn a_branch_held_by_an_archived_worktree_says_so() {
+    let fx = workspace(true).await;
+    let (_wt, caller) = worktree(&fx).await;
+    let switch = || GitOp::Switch {
+        branch: "pune".into(),
+    };
+
+    // Checked out in a live worktree: git's own refusal.
+    let live = fx.run(switch()).await.unwrap_err();
+    assert!(!live.message.contains("archived worktree"), "{live:?}");
+
+    // Hidden there: archived, its checkout kept.
+    let row = crate::workspace::resolve(&fx.db.conn, &caller.workspace_id)
+        .await
+        .unwrap();
+    folder_service::soft_delete_folder(&fx.db.conn, row.id)
+        .await
+        .unwrap();
+    let err = fx.run(switch()).await.unwrap_err();
+    assert_eq!(err.code, live.code);
+    assert_eq!(
+        err.message,
+        "The branch pune is in an archived worktree. Restore it or delete it from Archived worktrees."
+    );
+}
+
 fn rename(name: &str) -> GitOp {
     GitOp::BranchRename { name: name.into() }
 }
