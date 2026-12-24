@@ -52,7 +52,8 @@ interface Removal {
 export function RemoveWorktree({ worktree, onDone, onCancel }: { worktree: WorkspaceInfo; onDone(): void; onCancel(): void }) {
   const hostName = useHostName();
   const branch = `⎇ ${worktree.branch ?? workspaceLabel(worktree)}`;
-  const [keepsCheckout, setKeepsCheckout] = useState(false);
+  // Neither outcome is claimed until the host's setting is read.
+  const [keepsCheckout, setKeepsCheckout] = useState<boolean | null>(null);
   useEffect(() => {
     let live = true;
     void archiveKeepsCheckout(currentHost).then((keeps) => live && setKeepsCheckout(keeps));

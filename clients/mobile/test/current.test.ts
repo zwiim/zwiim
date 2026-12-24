@@ -1114,7 +1114,7 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     expect(removalError(new Error("boom"), "Studio Mac")).toBe("Couldn't archive the worktree. Try again.");
   });
 
-  it("says archiving keeps the checkout only when the host is set to", async () => {
+  it("says what archiving does only once the host's setting is known", async () => {
     const answering = (values: Record<string, unknown> | Error): SettingsHost => ({
       request: (async () => {
         if (values instanceof Error) throw values;
@@ -1124,7 +1124,8 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": false }))).toBe(true);
     expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": true }))).toBe(false);
     expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": null }))).toBe(false);
-    expect(await archiveKeepsCheckout(answering(new Error("old host")))).toBe(false);
+    expect(await archiveKeepsCheckout(answering(new Error("old host")))).toBeNull();
+    expect(archiveConfirmText("Studio Mac", null)).toBe("It's archived on Studio Mac and its sessions stay readable.");
     expect(archiveConfirmText("Studio Mac", true)).toBe("It's hidden and stays on Studio Mac. Its sessions stay readable.");
     expect(archiveConfirmText("Studio Mac", false)).toBe(
       "Its checkout is deleted from Studio Mac and its sessions stay readable. The branch stays unless Studio Mac is set to delete branches that merged or are pushed.",
