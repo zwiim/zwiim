@@ -5031,7 +5031,8 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     let h = host(false).await;
     let empty = h.ok("settings.get", json!({})).await;
     assert_eq!(empty["values"]["defaults.agent"], Value::Null);
-    assert_eq!(empty["values"]["defaults.mode"], Value::Null);
+    assert_eq!(empty["values"]["defaults.claude_code.mode"], Value::Null);
+    assert!(empty["values"].get("defaults.mode").is_none());
     let set = h
         .ok(
             "settings.update",
@@ -5051,7 +5052,9 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     for bad in [
         json!({"values": {"defaults.nope": "x"}}),
         json!({"values": {"defaults.agent": "nobody"}}),
-        json!({"values": {"defaults.mode": "bypassPermissions"}}),
+        json!({"values": {"defaults.mode": "plan"}}),
+        json!({"values": {"defaults.gemini.mode": "yolo"}}),
+        json!({"values": {"defaults.codex.mode": " "}}),
         json!({"values": {"defaults.codex.effort": 3}}),
     ] {
         assert_eq!(
@@ -5063,11 +5066,11 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     // Nothing is written when one value is refused.
     h.err(
         "settings.update",
-        json!({"values": {"defaults.mode": "plan", "defaults.nope": "x"}}),
+        json!({"values": {"defaults.claude_code.mode": "plan", "defaults.nope": "x"}}),
     )
     .await;
     assert_eq!(
-        h.ok("settings.get", json!({})).await["values"]["defaults.mode"],
+        h.ok("settings.get", json!({})).await["values"]["defaults.claude_code.mode"],
         Value::Null
     );
     assert_eq!(
@@ -5537,14 +5540,14 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     assert_eq!(before["default"], false);
     assert_eq!(
         before["defaults"],
-        json!({"model": null, "effort": null, "mode": null})
+        json!({"model": null, "effort": null, "mode_id": null})
     );
 
     h.ok(
         "settings.update",
         json!({"values": {
             "defaults.agent": "claude_code",
-            "defaults.mode": "plan",
+            "defaults.claude_code.mode": "plan",
             "defaults.claude_code.effort": "low",
         }}),
     )
@@ -5558,7 +5561,7 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
         .unwrap();
     assert_eq!(codex["default"], false);
     assert_eq!(
-        codex["defaults"]["mode"],
+        codex["defaults"]["mode_id"],
         Value::Null,
         "no catalog, nothing offered"
     );
@@ -5566,9 +5569,9 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     assert_eq!(now["default"], true);
     assert_eq!(
         now["defaults"],
-        json!({"model": null, "effort": "low", "mode": "plan"})
+        json!({"model": null, "effort": "low", "mode_id": "plan"})
     );
-    assert_eq!(now["options"]["mode"]["current"], "plan");
+    assert_eq!(now["options"]["modes"]["current"], "plan");
     assert_eq!(now["options"]["effort"]["current"], "low");
     assert_eq!(now["effort_by_model"]["opus[1m]"]["current"], "low");
 
@@ -5582,7 +5585,7 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     let on_haiku = claude(h.ok("agent.list", json!({})).await);
     assert_eq!(
         on_haiku["defaults"],
-        json!({"model": "haiku", "effort": null, "mode": "plan"})
+        json!({"model": "haiku", "effort": null, "mode_id": "plan"})
     );
     assert_eq!(on_haiku["options"]["model"]["current"], "haiku");
     assert_eq!(on_haiku["options"]["effort"], Value::Null);
