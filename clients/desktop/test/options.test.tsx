@@ -39,7 +39,6 @@ const opts = (mode = "default", model = "sonnet"): SessionOptions => ({
     ],
   },
   effort: { current: "low", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] },
-  mode: null,
   modes: { ...CLAUDE_MODES, current: mode },
 });
 
@@ -52,7 +51,6 @@ const codexOptions = (): SessionOptions => ({
     ],
   },
   effort: { current: "medium", values: [{ value: "medium", label: "Medium", description: null }, { value: "high", label: "High", description: null }] },
-  mode: null,
   modes: {
     current: "workspace-write",
     values: [
@@ -157,7 +155,7 @@ describe("new session options", () => {
   it("prefers picks, then the Host's defaults, then what this client remembered", () => {
     const remembered = { model: "sonnet", effort: "high" };
     // The Host's default mode is already its listed current one, and the Host applies it on start.
-    const host = { model: "opus", effort: "low", mode: null, mode_id: "plan" };
+    const host = { model: "opus", effort: "low", mode_id: "plan" };
     expect(newSessionOptions(opts("plan"), remembered, {}, undefined, host).request).toEqual({
       model: "opus",
       effort: "low",
@@ -169,7 +167,7 @@ describe("new session options", () => {
       mode_id: "bypassPermissions",
     });
     // A Host default the agent no longer offers falls through to the remembered choice.
-    const gone = { model: "haiku", effort: null, mode: null };
+    const gone = { model: "haiku", effort: null };
     expect(newSessionOptions(opts(), { model: "opus", effort: null }, {}, undefined, gone).request.model).toBe("opus");
     // No new chat defaults to full access.
     expect(newSessionOptions(opts(), remembered, {}, undefined, gone).request.mode_id).toBeUndefined();

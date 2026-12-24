@@ -80,7 +80,7 @@ export class FakeTransport implements Transport {
     "terminal.list": () => [],
     "session.list": () => [],
     "session.history": (p) => ({ session_id: p.session_id, turns: [] }),
-    "session.options": (p) => ({ session_id: p.session_id, options: { model: null, effort: null, mode: null } }),
+    "session.options": (p) => ({ session_id: p.session_id, options: { model: null, effort: null } }),
   };
 
   async request(op: OpName, params: unknown, options?: RequestOptions): Promise<unknown> {

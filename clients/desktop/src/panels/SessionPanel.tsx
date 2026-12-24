@@ -171,7 +171,6 @@ export function newSessionOptions(
     shown: {
       model,
       effort: choose("effort", effortOn(model?.current ?? null)),
-      mode: advertised.mode,
       modes: modes && { ...modes, current: pickedMode ?? modes.current },
       plan: advertisedPlan === null ? null : (picks.plan ?? advertisedPlan),
       fast,
@@ -306,7 +305,7 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   };
 }
 
-const NO_OPTIONS: SessionOptions = { model: null, effort: null, mode: null, modes: null };
+const NO_OPTIONS: SessionOptions = { model: null, effort: null, modes: null };
 
 /** The value after `current` in `values`, wrapping; null when there is nothing else to pick. */
 function nextValue(values: readonly string[], current: string): string | null {

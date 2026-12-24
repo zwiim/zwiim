@@ -1250,7 +1250,7 @@ describe("resetting to a message", () => {
   it("takes the chat back too only when a reply comes before the message", () => {
     const v = view(history([said("u1", "first", true), answered("a1", "done"), said("u2", "second", true)]));
     const [first, second] = users(v).map((r) => (r.type === "user" ? r.revert! : null!));
-    const options = { model: null, effort: null, mode: null, can_rewind_chat: true };
+    const options = { model: null, effort: null, can_rewind_chat: true };
     // The rest of the rule (the Host, the agent) is the SDK's, tested there.
     expect(offersChatRewind(second!.before, options, compat())).toBe(true);
     expect(offersChatRewind(first!.before, options, compat())).toBe(false);

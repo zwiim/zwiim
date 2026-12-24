@@ -32,6 +32,8 @@ import {
   ATTACHMENT_GONE_MESSAGE,
   derivePlanUi,
   hasCapability,
+  isFullAccess,
+  modesOf,
   isClientError,
   meterTakesNowBar,
   offersChatRewind,
@@ -967,7 +969,7 @@ const Live = memo(function Live({
           sending={sending}
           controls={<ComposerChips view={view} locked={running} onOpen={onOptions} onContext={onMenu} />}
           note={lockedNote(view?.options ?? null, running)}
-          border={view?.options?.mode?.current === "unattended" ? theme.need : undefined}
+          border={isFullAccess(modesOf(view?.options, connection?.compat ?? null)) ? theme.need : undefined}
           files={canAttach ? attachments.files : []}
           fileErrors={canAttach ? attachments.errors : []}
           onAttach={canAttach ? () => setAttaching(true) : undefined}

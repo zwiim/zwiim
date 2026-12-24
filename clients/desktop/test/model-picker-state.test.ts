@@ -26,7 +26,6 @@ function agent(id: string, models: string[], effortByModel: Record<string, strin
         values: models.map((m) => ({ value: m, label: `${m} label`, description: `about ${m}` })),
       },
       effort: null,
-      mode: null,
     },
     effort_by_model: Object.fromEntries(
       Object.entries(effortByModel).map(([m, vals]) => [
@@ -94,7 +93,6 @@ describe("search", () => {
     const options = {
       model: null,
       effort: { current: "low", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] },
-      mode: null,
       modes: CLAUDE_MODES,
       fast: false,
     };

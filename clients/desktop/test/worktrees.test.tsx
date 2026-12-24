@@ -1061,7 +1061,6 @@ describe("sessions and removed worktrees", () => {
         options: {
           model: { current: "sonnet", values: [{ value: "sonnet", label: "Sonnet", description: null }] },
           effort: null,
-          mode: null,
           modes: {
             current: "default",
             values: [
@@ -1167,7 +1166,7 @@ describe("sessions and removed worktrees", () => {
         { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
       ],
     };
-    const got = await planWith({ model, effort: null, mode: null, modes: codexModes, plan: false });
+    const got = await planWith({ model, effort: null, modes: codexModes, plan: false });
     expect(got.planning).toBe(true);
     expect(got.options).toEqual({ model: "m", plan: true });
   });
@@ -1177,7 +1176,7 @@ describe("sessions and removed worktrees", () => {
       current: "default",
       values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
     };
-    const got = await planWith({ model, effort: null, mode: null, modes: geminiModes, plan: null });
+    const got = await planWith({ model, effort: null, modes: geminiModes, plan: null });
     expect(got.planning).toBe(false);
     expect(got.options).toEqual({ model: "m" });
   });

@@ -52,7 +52,6 @@ function claudeOptions(model = "sonnet", mode = "default", modes: ModesOption | 
   return {
     model: { ...claudeModels, current: model },
     effort,
-    mode: null,
     modes: modes && { ...modes, current: mode },
   };
 }
@@ -66,7 +65,6 @@ const AGENTS: AgentSummary[] = [
     options: {
       model: choice("gpt-5.5", [v("gpt-5.5", "GPT-5.5"), v("gpt-5.5-mini", "GPT-5.5 mini")]),
       effort: choice("medium", CODEX_EFFORT),
-      mode: null,
       modes: {
         current: "workspace-write",
         values: [
@@ -85,7 +83,6 @@ const AGENTS: AgentSummary[] = [
         ["anthropic/claude-sonnet-5.5", "openai/gpt-5.5", "google/gemini-3-pro", "deepseek/deepseek-v4", "qwen/qwen3-coder", "moonshot/kimi-k3", "x-ai/grok-5", "mistral/devstral-2", "zai/glm-5"].map((m) => v(m)),
       ),
       effort: null,
-      mode: null,
       modes: null,
     },
   }),

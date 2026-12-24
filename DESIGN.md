@@ -382,12 +382,12 @@ Approved layout (variant A):
   `todo · pune`; defaults to the worktree last opened from Workspaces, picking
   here does not change that; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
   their reason), then only what the agent advertises: **Model**, **Effort**,
-  **Mode** (Ask / Plan / Auto, the names the Session screen uses; Auto is `unattended`).
+  **Mode** (the agent's own modes by its names, a list sheet; its full-access
+  mode asks first, "Turn on ⟨name⟩?", and shows in `need`).
   Effort follows the Model row: the levels that model offers, and no Effort
   row on a model without one (Haiku); an Effort pick comes back with a model
   that offers it (R8.14).
-  Auto asks first ("Turn on Auto?") and shows in `need`. Then
-  **First prompt** and a full-width **Start session** in the thumb zone. A
+  Then **First prompt** and a full-width **Start session** in the thumb zone. A
   selected worktree that was archived shows `zwiim · fix-auth was archived` in red
   (`Workspace removed` when the Host no longer lists it) and Start
   stays disabled until another is picked; it never falls back to the root.
@@ -615,10 +615,10 @@ the heading in its heat colour. The highlight heats with the level, spread
 evenly over however many there are: calm blue, blue, violet, pink, fire orange,
 with glow, a passing shine and sparks at its edges growing toward the top. A tap
 travels through each level in between, lighting and ticking (haptic) each; a
-drag follows the finger and settles on the level under it. **Mode** is the same
-switch with a plain `raised` highlight: shield **Ask first**, list-check
-**Plan**, shield-off **Auto** (`unattended`, `need` when lit), modes the agent
-lacks dimmed, and the mode's hint under it. Auto asks first ("Turn on Auto?").
+drag follows the finger and settles on the level under it. **Mode** is a row
+opening a list of the agent's modes with their descriptions (shield, list-check
+for its plan mode, shield-off for its full-access one); the full-access one (by
+the agent's kind) asks first and shows in `need`; Codex's Plan is a switch row.
 **Fast**, a switch row, shows only when the model offers it (`session.fast`).
 Each pick is sent alone (`session.set_options`, or `session.set_agent`) and the
 sheet stays open showing what the Host reports, so a new model brings its own
@@ -1818,3 +1818,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-11 | Mobile: connecting shows a step rail | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck; a centred step line over breathing rows still read as vague. Of three mockups (step log, phone ↔ Mac route, step rail) the user picked the rail as the simplest: three parts that fill as connecting reaches the Mac, secures the connection and loads, with the step's name and `n of 3` under it. Its sweep is the one thing moving; skeleton rows stay still |
 | 2026-12-14 | Phone without an account; Allow on the Mac with matching digits | User call: no phone sign-in (App Store 4.8 without Sign in with Apple; no same-account rule). The Mac's owner allows each new phone; four digits from the pairing's own handshake show on both screens, so a phone that copied the QR is caught, and a second scan of one code warns |
 | 2026-12-24 | Desktop: the agent's own modes, by its names | Ask/Plan/Auto hid real modes (Claude's Accept edits and Auto read Ask; Codex's Read-only and Auto review were unreachable; Gemini had none, and its yolo read Ask). The picker lists exactly what the agent offers; kind only styles the full-access warning. New chats no longer default to full access. Supersedes 2026-10-17 |
+| 2026-12-24 | Phone: the agent's own modes in a list sheet | A three-segment switch can't hold Claude Code's five or Codex's four modes; a list shows each by the agent's name and description. Only the agent's full-access mode asks first and turns the border amber; untagged modes (Gemini's yolo) carry no warning because the agent gave no kind |

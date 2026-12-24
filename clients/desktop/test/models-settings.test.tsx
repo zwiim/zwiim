@@ -55,7 +55,7 @@ const claude = {
   reason: null,
   support: "supported",
   adapter: null,
-  options: { model: choice("opus", ["opus", "haiku"]), effort: choice("medium", ["low", "medium"]), mode: null, modes: CLAUDE_MODES },
+  options: { model: choice("opus", ["opus", "haiku"]), effort: choice("medium", ["low", "medium"]), modes: CLAUDE_MODES },
   effort_by_model: { opus: choice("medium", ["low", "medium"]), haiku: null },
   commands: null,
 };

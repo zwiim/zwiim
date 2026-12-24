@@ -1,9 +1,10 @@
-import { initialSessionView, ZwiimClientError, type AgentSummary, type SessionOptions } from "@zwiim/sdk";
+import { initialSessionView, ZwiimClientError, type AgentSummary, type ModesOption, type SessionOptions } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
   agentName,
   changeRequest,
   composerButtons,
+  confirmTitle,
   compactTokens,
   contextChip,
   contextFigures,
@@ -23,16 +24,29 @@ const choice = (current: string, ...values: [string, string][]) => ({
   values: values.map(([value, label]) => ({ value, label, description: null })),
 });
 
+const CLAUDE_MODES: ModesOption = {
+  current: "default",
+  values: [
+    { value: "default", label: "Manual", description: null, kind: "standard" },
+    { value: "plan", label: "Plan", description: null, kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
+const GEMINI_MODES: ModesOption = {
+  current: "yolo",
+  values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
+};
+
 // Two agents as the Host reports them; nothing below branches on which is which.
 const claudeLike = (model: string, effort: string | null): SessionOptions => ({
   model: choice(model, ["opus[1m]", "Opus 5"], ["haiku", "Haiku 4.5"]),
   effort: effort === null ? null : choice(effort, ["low", "Low"], ["high", "High"]),
-  mode: { current: "normal", label: "Manual", available: ["normal", "plan", "unattended"] },
+  modes: CLAUDE_MODES,
 });
 const codexLike: SessionOptions = {
   model: choice("gpt-5.3-codex", ["gpt-5.3-codex", "GPT-5.3 Codex"]),
   effort: choice("medium", ["low", "Low"], ["medium", "Medium"], ["high", "High"]),
-  mode: { current: "plan", label: "Plan", available: ["normal", "plan", "unattended"] },
+  modes: { ...CLAUDE_MODES, current: "plan" },
 };
 
 describe("session controls", () => {
@@ -48,25 +62,33 @@ describe("session controls", () => {
     expect(changeRequest({ model: "haiku" })).toEqual({ model: "haiku" });
     expect(changeRequest({ effort: "low" })).toEqual({ effort: "low" });
     expect(changeRequest({ fast: true })).toEqual({ fast: true });
-    expect(changeRequest({ mode: "plan" })).toEqual({ mode: "plan" });
+    expect(changeRequest({ mode_id: "plan" })).toEqual({ mode_id: "plan" });
+    expect(changeRequest({ plan: true })).toEqual({ plan: true });
   });
 
   it("chip reads mode, model and effort as one", () => {
-    expect(optionChips(claudeLike("opus[1m]", "high"))).toEqual({ mode: { mode: "normal", label: "Ask" }, text: "Ask · Opus 5 · High" });
+    const opts = claudeLike("opus[1m]", "high");
+    expect(optionChips(opts, CLAUDE_MODES).text).toBe("Manual · Opus 5 · High");
+    expect(optionChips(opts, CLAUDE_MODES).mode).toEqual({ label: "Manual", fullAccess: false });
     // After a switch to Haiku the Host reports no effort, so none is shown or sent.
-    expect(optionChips(claudeLike("haiku", null)).text).toBe("Ask · Haiku 4.5");
-    expect(optionChips(codexLike).text).toBe("Plan · GPT-5.3 Codex · Medium");
-    expect(optionChips(claudeLike("", null)).text).toBe("Ask · Default");
-    expect(optionChips({ ...codexLike, mode: { current: "unattended", label: "Full access", available: ["normal", "unattended"] } }).mode)
-      .toEqual({ mode: "unattended", label: "Auto" });
-    expect(optionChips({ model: null, effort: null, mode: null })).toEqual({ mode: null, text: null });
-    expect(optionChips(null)).toEqual({ mode: null, text: null });
+    expect(optionChips(claudeLike("haiku", null), CLAUDE_MODES).text).toBe("Manual · Haiku 4.5");
+    expect(optionChips(codexLike, codexLike.modes!).text).toBe("Plan · GPT-5.3 Codex · Medium");
+    expect(optionChips(claudeLike("", null), CLAUDE_MODES).text).toBe("Manual · Default");
+    expect(optionChips(opts, { ...CLAUDE_MODES, current: "bypassPermissions" }).mode).toEqual({ label: "Bypass permissions", fullAccess: true });
+    // An untagged mode is shown by its name, never as a warning.
+    expect(optionChips(opts, GEMINI_MODES).mode).toEqual({ label: "yolo", fullAccess: false });
+    // A Host without the agent's modes: no mode in the chip.
+    expect(optionChips(opts, null).text).toBe("Opus 5 · High");
+    expect(optionChips({ model: null, effort: null }, null)).toEqual({ mode: null, text: null });
+    expect(optionChips(null, null)).toEqual({ mode: null, text: null });
   });
 
-  it("asks first only before Unattended", () => {
-    expect(needsConfirm({ mode: "unattended" })).toBe(true);
-    expect(needsConfirm({ mode: "plan" })).toBe(false);
-    expect(needsConfirm({ model: "unattended" })).toBe(false);
+  it("asks first only before the agent's full-access mode", () => {
+    expect(needsConfirm({ mode_id: "bypassPermissions" }, CLAUDE_MODES)).toBe(true);
+    expect(needsConfirm({ mode_id: "plan" }, CLAUDE_MODES)).toBe(false);
+    expect(needsConfirm({ mode_id: "yolo" }, GEMINI_MODES)).toBe(false);
+    expect(needsConfirm({ model: "bypassPermissions" }, CLAUDE_MODES)).toBe(false);
+    expect(confirmTitle("Bypass permissions")).toBe("Turn on Bypass permissions?");
   });
 
   it("filters models by name, id or description, in agent order", () => {

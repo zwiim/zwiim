@@ -1207,19 +1207,6 @@ export interface ChoiceOption {
 }
 
 /**
- * How the agent operates. `normal` asks before acting, `plan` plans first,
- * `unattended` runs tools without asking (only where the agent supports it).
- */
-export type SessionMode = "normal" | "plan" | "unattended";
-
-export interface ModeOption {
-  current: SessionMode;
-  /** The agent's own name for the mode in effect. */
-  label: string;
-  available: SessionMode[];
-}
-
-/**
  * The `kind` tags agents put on their modes (ACP `_meta.kind`), passed through
  * by the Host as-is. Other values may appear; untagged modes have none. Use
  * them only to style a warning, never to rename or group the agent's modes.
@@ -1249,7 +1236,6 @@ export interface ModesOption {
 export interface SessionOptions {
   model: ChoiceOption | null;
   effort: ChoiceOption | null;
-  mode: ModeOption | null;
   /**
    * The agent's own modes, by native id; null when it offers none, absent
    * before revision 70. Capability `session.native_modes`.
@@ -1274,7 +1260,6 @@ export interface SessionOptions {
 export interface OptionsRequest {
   model?: string;
   effort?: string;
-  mode?: SessionMode;
   /** One of the agent's own modes, by native id. Capability `session.native_modes`. */
   mode_id?: string;
   /** Codex's plan switch. Capability `session.native_modes`. */
@@ -1431,7 +1416,6 @@ export interface RecentProject {
 export interface AgentDefaults {
   model: string | null;
   effort: string | null;
-  mode: SessionMode | null;
   /** One of the agent's own modes, by native id. From revision 70. */
   mode_id?: string | null;
 }
