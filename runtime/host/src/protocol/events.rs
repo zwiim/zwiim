@@ -2204,7 +2204,7 @@ pub(crate) mod tests {
         assert_eq!(v.kind, "session.options");
         assert_eq!(v.payload["options"]["mode"]["current"], "unattended");
         assert_eq!(v.payload["options"]["model"], Value::Null);
-        assert!(!v.payload.to_string().contains("full_access"));
+        assert_eq!(v.payload["options"]["modes"]["values"][1]["kind"], "full_access");
     }
 
     #[test]

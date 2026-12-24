@@ -5952,7 +5952,7 @@ async fn session_options_live_and_idle() {
         options["mode"]["available"],
         json!(["normal", "plan", "unattended"])
     );
-    assert!(!read.to_string().contains("bypassPermissions"));
+    assert_eq!(options["modes"]["current"], "default");
 
     // Unattended is the agent's native full-access mode, applied between turns.
     let apply = async {

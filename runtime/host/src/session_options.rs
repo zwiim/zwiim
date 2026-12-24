@@ -1,22 +1,20 @@
-//! Zwiim session options: the generic model / effort / mode view of an agent's
+//! Zwiim session options: the model / effort / modes view of an agent's
 //! native ACP config options.
 //!
 //! Zwiim keeps no model catalog of its own. `model` and `effort` pass the
 //! agent's own values and labels through (the ACP `model` and `thought_level`
-//! config-option categories). `mode` is Zwiim's generic
-//! `normal` / `plan` / `unattended` switch; this adapter maps it onto the
-//! agent's native permission-mode select using the `_meta.kind` each value
-//! carries (`plan`, `full_access`, …), plus Codex's separate
-//! `collaboration_mode` select for plan. `unattended` is offered only when the
-//! agent advertises a `full_access` value, and is never selected unless a
-//! client asks for it. `fast` passes through the agent's boolean `fast`
+//! config-option categories). `modes` is the agent's own mode list (its `mode`
+//! config-option category), by native id, label and description, each value
+//! carrying the agent's `_meta.kind` tag (`standard`, `plan`, `auto_review`,
+//! `full_access`, …) as-is. `plan` is Codex's separate `collaboration_mode`
+//! plan switch. `mode` is the generic `normal` / `plan` / `unattended` switch,
+//! removed in revision 70. `fast` passes through the agent's boolean `fast`
 //! option (Claude's fast mode), which only some models offer.
 //!
 //! Chosen native values are persisted per session in `app_metadata` and handed
 //! back to the agent as preferred values whenever the session's agent is
-//! respawned (idle sweep, crash, host restart). Native option ids and values
-//! stay inside this module and the ACP runtime; the boundary sees only the
-//! generic shape.
+//! respawned (idle sweep, crash, host restart). Native option ids stay inside
+//! this module and the ACP runtime; the boundary sees only mode ids and values.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -45,6 +43,7 @@ const EFFORT_CATEGORY: &str = "thought_level";
 const COLLABORATION_ID: &str = "collaboration_mode";
 const FAST_ID: &str = "fast";
 const PLAN: &str = "plan";
+const STANDARD: &str = "standard";
 const FULL_ACCESS: &str = "full_access";
 /// codex-acp 2.x's "Workspace access" preset: workspace-write sandbox with the
 /// user approving, which 1.x called `read-only`. 2.x's `read-only` is a real
@@ -87,6 +86,24 @@ pub struct ModeOption {
     pub available: Vec<Mode>,
 }
 
+/// One of the agent's own modes. `kind` is the agent's `_meta.kind` tag
+/// (`standard`, `plan`, `auto_review`, `full_access`, …) passed through as-is,
+/// `None` when the agent sends none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModeValue {
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+    pub kind: Option<String>,
+}
+
+/// The agent's own mode list: its current mode and every mode it offers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModesOption {
+    pub current: String,
+    pub values: Vec<ModeValue>,
+}
+
 /// What a client may choose for a session. An option the agent does not
 /// offer is `null`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -94,6 +111,11 @@ pub struct SessionOptions {
     pub model: Option<ChoiceOption>,
     pub effort: Option<ChoiceOption>,
     pub mode: Option<ModeOption>,
+    /// The agent's own modes, by their native ids.
+    pub modes: Option<ModesOption>,
+    /// Whether Codex's separate plan switch is on; `None` without one.
+    #[serde(default)]
+    pub plan: Option<bool>,
     /// Whether fast mode is on.
     #[serde(default)]
     pub fast: Option<bool>,
@@ -114,13 +136,24 @@ pub struct OptionsRequest {
     pub effort: Option<String>,
     #[serde(default)]
     pub mode: Option<Mode>,
+    /// One of the agent's own modes, by its native id.
+    #[serde(default)]
+    pub mode_id: Option<String>,
+    /// Codex's plan switch.
+    #[serde(default)]
+    pub plan: Option<bool>,
     #[serde(default)]
     pub fast: Option<bool>,
 }
 
 impl OptionsRequest {
     pub fn is_empty(&self) -> bool {
-        self.model.is_none() && self.effort.is_none() && self.mode.is_none() && self.fast.is_none()
+        self.model.is_none()
+            && self.effort.is_none()
+            && self.mode.is_none()
+            && self.mode_id.is_none()
+            && self.plan.is_none()
+            && self.fast.is_none()
     }
 }
 
@@ -167,6 +200,23 @@ impl<'a> Select<'a> {
                 })
                 .collect(),
         }
+    }
+
+    /// The agent's own mode list; `None` when it lists no values.
+    fn modes(&self) -> Option<ModesOption> {
+        let values: Vec<ModeValue> = self
+            .values()
+            .map(|v| ModeValue {
+                value: v.value.clone(),
+                label: v.name.clone(),
+                description: v.description.clone(),
+                kind: v.kind.clone(),
+            })
+            .collect();
+        (!values.is_empty()).then(|| ModesOption {
+            current: self.current().to_string(),
+            values,
+        })
     }
 }
 
@@ -326,6 +376,8 @@ pub fn project(options: &[SessionConfigOptionInfo]) -> SessionOptions {
         model: native.model.as_ref().map(Select::choice),
         effort: native.effort.as_ref().map(Select::choice),
         mode,
+        modes: native.mode.as_ref().and_then(Select::modes),
+        plan: native.collaboration.as_ref().map(|c| c.current() == PLAN),
         fast: native.fast.as_ref().map(|t| t.current),
         can_rewind_chat: None,
     }
@@ -362,6 +414,19 @@ pub fn resolve(
         (Some(on), Some(fast)) => sets.toggle(fast, on),
         (Some(true), None) => return Err(option_unavailable("fast", encoded(true))),
         _ => {}
+    }
+    // The permission mode and Codex's plan switch are independent.
+    if let Some(id) = &request.mode_id {
+        match &native.mode {
+            Some(m) if m.find(id).is_some() => sets.push(m, id),
+            _ => return Err(option_unavailable("mode", id)),
+        }
+    }
+    match (request.plan, &native.collaboration) {
+        (Some(true), Some(c)) => sets.push(c, PLAN),
+        (Some(false), _) => sets.leave_collaboration_plan(&native),
+        (Some(true), None) => return Err(option_unavailable("plan", encoded(true))),
+        (None, _) => {}
     }
     let Some(mode) = request.mode else {
         return Ok(sets.0);
@@ -515,9 +580,20 @@ pub async fn preferred_values(db: &DatabaseConnection, session_id: &str) -> BTre
     load(db, session_id).await.values
 }
 
-/// The native options `agent` advertised most recently.
+/// The native options `agent` advertised most recently. A Grok catalog kept
+/// before revision 70 still tags its synthesized effort `mode`; it is effort.
 async fn agent_catalog(db: &DatabaseConnection, agent: &str) -> Option<Vec<SessionConfigOptionInfo>> {
-    read_json(db, &agent_key(agent)).await
+    let mut catalog: Vec<SessionConfigOptionInfo> = read_json(db, &agent_key(agent)).await?;
+    if agent == "grok" {
+        for option in &mut catalog {
+            if option.id == crate::acp::connection::GROK_EFFORT_OPTION_ID
+                && option.category.as_deref() == Some(MODE_CATEGORY)
+            {
+                option.category = Some(EFFORT_CATEGORY.to_string());
+            }
+        }
+    }
+    Some(catalog)
 }
 
 fn model_effort_key(agent: &str) -> String {
@@ -1006,6 +1082,10 @@ fn option_unavailable_any(request: &OptionsRequest) -> ZwiimError {
         option_unavailable("effort", effort)
     } else if let Some(mode) = request.mode {
         option_unavailable("mode", mode_name(mode))
+    } else if let Some(id) = &request.mode_id {
+        option_unavailable("mode", id)
+    } else if let Some(on) = request.plan {
+        option_unavailable("plan", encoded(on))
     } else {
         option_unavailable("fast", encoded(request.fast.unwrap_or_default()))
     }
@@ -1367,6 +1447,92 @@ fn merge_catalog(
 pub(crate) mod tests {
     use super::*;
     use crate::acp::types::SessionConfigBooleanInfo;
+
+    #[test]
+    fn projects_the_agents_own_modes() {
+        let modes = project(&claude("acceptEdits")).modes.unwrap();
+        assert_eq!(modes.current, "acceptEdits");
+        let ids: Vec<_> = modes.values.iter().map(|v| v.value.as_str()).collect();
+        assert_eq!(ids, ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+        assert_eq!(modes.values[0].label, "Manual");
+        assert_eq!(modes.values[4].kind.as_deref(), Some("full_access"));
+        assert_eq!(modes.values[3].kind.as_deref(), Some("auto_review"));
+        let read_only = project(&codex("read-only", "plan"));
+        assert_eq!(read_only.modes.unwrap().current, "read-only");
+        assert_eq!(read_only.plan, Some(true));
+        assert_eq!(project(&codex("agent", "default")).plan, Some(false));
+        assert_eq!(project(&claude("default")).plan, None);
+    }
+
+    #[test]
+    fn untagged_and_unknown_kinds_pass_through() {
+        let opts = vec![select(
+            "mode",
+            "mode",
+            "default",
+            vec![
+                value("default", "Default", None),
+                value("yolo", "YOLO", None),
+                value("x", "X", Some("future_kind")),
+            ],
+        )];
+        let modes = project(&opts).modes.unwrap();
+        assert_eq!(modes.values[1].kind, None);
+        assert_eq!(modes.values[2].kind.as_deref(), Some("future_kind"));
+    }
+
+    #[test]
+    fn resolves_a_mode_by_its_native_id() {
+        let by_id = |id: &str| OptionsRequest {
+            mode_id: Some(id.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve(&claude("default"), &by_id("acceptEdits"), None).unwrap(),
+            sets(&[("mode", "acceptEdits")])
+        );
+        assert!(resolve(&claude("auto"), &by_id("auto"), None).unwrap().is_empty());
+        let err = resolve(&claude("default"), &by_id("yolo"), None).unwrap_err();
+        assert_eq!(err.code, "option_unavailable");
+        // Full access leaves Codex's plan switch alone.
+        assert_eq!(
+            resolve(&codex("agent", "plan"), &by_id("agent-full-access"), None).unwrap(),
+            sets(&[("mode", "agent-full-access")])
+        );
+    }
+
+    #[test]
+    fn resolves_codex_plan_as_its_own_switch() {
+        let plan = |on| OptionsRequest {
+            plan: Some(on),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve(&codex("agent", "default"), &plan(true), None).unwrap(),
+            sets(&[("collaboration_mode", "plan")])
+        );
+        assert_eq!(
+            resolve(&codex("agent", "plan"), &plan(false), None).unwrap(),
+            sets(&[("collaboration_mode", "default")])
+        );
+        assert!(resolve(&claude("default"), &plan(false), None).unwrap().is_empty());
+        assert_eq!(resolve(&claude("default"), &plan(true), None).unwrap_err().code, "option_unavailable");
+    }
+
+    #[tokio::test]
+    async fn a_stored_grok_catalog_shows_no_modes() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let old = vec![select(
+            "reasoning_effort",
+            "mode",
+            "high",
+            vec![value("low", "Low", None), value("high", "High", None)],
+        )];
+        write_json(&db.conn, &agent_key("grok"), &old).await;
+        let p = for_new_session(&db.conn, "grok").await.unwrap();
+        assert!(p.modes.is_none());
+        assert_eq!(p.effort.unwrap().current, "high");
+    }
 
     #[test]
     fn options_say_whether_the_chat_can_be_rewound() {

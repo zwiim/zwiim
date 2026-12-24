@@ -510,6 +510,8 @@ pub fn fill_start(
         model,
         effort,
         mode: request.mode.or(defaults.mode),
+        mode_id: request.mode_id.clone(),
+        plan: request.plan,
         fast: request.fast,
     }
 }
@@ -542,6 +544,8 @@ mod tests {
                 label: String::new(),
                 available: vec![Mode::Normal, Mode::Plan],
             }),
+            modes: None,
+            plan: None,
             fast: None,
             can_rewind_chat: None,
         };
@@ -663,6 +667,8 @@ mod tests {
             model: None,
             effort: None,
             mode: Some(Mode::Normal),
+            mode_id: None,
+            plan: None,
             fast: None,
         };
         let got = fill_start(&request, &defaults, &options, &efforts);

@@ -3103,6 +3103,10 @@ pub struct SessionSetOptionsParams {
     #[serde(default)]
     pub mode: Option<crate::session_options::Mode>,
     #[serde(default)]
+    pub mode_id: Option<String>,
+    #[serde(default)]
+    pub plan: Option<bool>,
+    #[serde(default)]
     pub fast: Option<bool>,
 }
 
@@ -3115,6 +3119,8 @@ pub async fn session_set_options(
         model: p.model,
         effort: p.effort,
         mode: p.mode,
+        mode_id: p.mode_id,
+        plan: p.plan,
         fast: p.fast,
     };
     if request.is_empty() {
