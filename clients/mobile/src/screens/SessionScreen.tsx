@@ -182,11 +182,13 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
 
   const keyboard = useKeyboardShown();
   const [switching, setSwitching] = useState(false);
-  // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
+  // The draft was changed for the user: Live re-reads it, and for text put there to send, puts the cursor there.
   const [draftRevision, setDraftRevision] = useState(0);
+  const [focusRevision, setFocusRevision] = useState(0);
   const askFix = (prompt: string) => {
     currentHost.setDraft(session_id, withPrompt(currentHost.draft(session_id), prompt));
     setDraftRevision((r) => r + 1);
+    setFocusRevision((r) => r + 1);
     setTool(null);
   };
   const showButton = !!item && !!workspace && !keyboard;
@@ -222,10 +224,12 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     setOptionsOpen(false);
     navigation.setParams({ session_id: id, started: undefined });
   };
-  // A chat that moved: the new session opens over it, with what was typed here.
+  // A chat that moved: the new session opens over it with what was typed here, which the chat no longer holds.
   const moved = (id: string) => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     currentHost.setDraft(id, currentHost.draft(session_id));
+    currentHost.setDraft(session_id, "");
+    setDraftRevision((r) => r + 1);
     navigation.push("Session", { session_id: id, started: true });
   };
   const moveReason = item?.free
@@ -274,6 +278,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         resettable={canReset(workspace)}
         continueBlocked={blocked}
         draftRevision={draftRevision}
+        focusRevision={focusRevision}
         listInsetRight={showButton ? sideButton.width + space.xs : 0}
         overlay={sideButtonOverlay}
       />
@@ -490,25 +495,29 @@ function DeleteChatSheet({
   const theme = useTheme();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [run] = useState(() => oneReset<void>());
   const close = () => {
     setError(null);
     onClose();
   };
-  const remove = async () => {
-    setDeleting(true);
-    setError(null);
-    try {
-      await currentHost.deleteSession(session_id);
-      close();
-      onDeleted();
-    } catch (e) {
-      setError(deleteError(e, hostName));
-    } finally {
-      setDeleting(false);
-    }
-  };
+  // Once, however often Delete is tapped: a second would be refused by the Host, and leave the screen twice.
+  const remove = () =>
+    run(async () => {
+      setDeleting(true);
+      setError(null);
+      try {
+        await currentHost.deleteSession(session_id);
+        close();
+        onDeleted();
+      } catch (e) {
+        setError(deleteError(e, hostName));
+      } finally {
+        setDeleting(false);
+      }
+    });
+  // The Host's removal can arrive before its reply and take the chat off the screen: the sheet stays for the reply.
   return (
-    <Sheet visible={visible} onClose={close}>
+    <Sheet visible={visible || deleting || error !== null} onClose={close}>
       <T variant="title">Delete this chat?</T>
       <T color={theme.mut} testID="delete-chat-body">
         Its messages and the files in its folder on {hostName} are removed.
@@ -567,6 +576,7 @@ const Live = memo(function Live({
   overlay,
   listInsetRight = 0,
   draftRevision = 0,
+  focusRevision = 0,
 }: {
   item: SessionItem;
   view: SessionView | undefined;
@@ -585,8 +595,10 @@ const Live = memo(function Live({
   overlay?: ReactNode;
   /** Room kept on the right of the transcript for what `overlay` puts there. */
   listInsetRight?: number;
-  /** Raised when the draft was changed for the user (Ask the agent to fix it): read it again and focus. */
+  /** Raised when the draft was changed for the user (Ask the agent to fix it, a move): read it again. */
   draftRevision?: number;
+  /** Raised with it when the user is to send what was put there: put the cursor in the composer. */
+  focusRevision?: number;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -1092,7 +1104,7 @@ const Live = memo(function Live({
           status={<Ticking on={ticking}>{nowBar}</Ticking>}
           onStop={running && connected ? () => void stop() : undefined}
           stopping={stopping}
-          focusRequest={draftRevision}
+          focusRequest={focusRevision}
         />
       </View>
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />

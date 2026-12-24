@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 import { useHostState } from "../app/hooks";
+import { oneReset } from "../sessions/revert";
 import { findSession } from "../sessions/model";
 import { moveBlocked, moveError, moveTurn, placeName } from "../sessions/move";
 import { currentHost } from "../services";
@@ -36,6 +37,7 @@ export function MoveChatSheet({
   const [picked, setPicked] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [run] = useState(() => oneReset<void>());
   const view = state.sessions[session_id];
   const blocked = moveBlocked({
     chat: findSession(state, session_id) ?? undefined,
@@ -53,20 +55,22 @@ export function MoveChatSheet({
   const close = () => {
     if (!moving) finish();
   };
-  const move = async () => {
-    if (!picked || !turn) return;
-    setMoving(true);
-    setError(null);
-    try {
-      const moved = await currentHost.forkSession(session_id, turn.turn_id, "worktree", picked);
-      setMoving(false);
-      finish();
-      onMoved(moved.session_id);
-    } catch (e) {
-      setMoving(false);
-      setError(moveError(e, hostName));
-    }
-  };
+  // Once, however often Move is tapped: a second would fork the chat again.
+  const move = () =>
+    run(async () => {
+      if (!picked || !turn) return;
+      setMoving(true);
+      setError(null);
+      try {
+        const moved = await currentHost.forkSession(session_id, turn.turn_id, "worktree", picked);
+        setMoving(false);
+        finish();
+        onMoved(moved.session_id);
+      } catch (e) {
+        setMoving(false);
+        setError(moveError(e, hostName));
+      }
+    });
   return (
     <Sheet visible={visible} onClose={close}>
       {picked === null && !blocked && view?.history ? (
