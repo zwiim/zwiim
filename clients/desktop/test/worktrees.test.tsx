@@ -1171,6 +1171,21 @@ describe("sessions and removed worktrees", () => {
     expect(got.options).toEqual({ model: "m", plan: true });
   });
 
+  it("leaves plan for the mode that asks first, even when plan is the start mode", async () => {
+    // A Host default of Plan (moved from the old Host-wide default) makes plan the start.
+    const startsInPlan = {
+      current: "plan",
+      ask_first: "default",
+      values: [
+        { value: "plan", label: "Plan", description: null, kind: "plan" },
+        { value: "default", label: "Manual", description: null, kind: "standard" },
+      ],
+    };
+    const got = await planWith({ model, effort: null, modes: startsInPlan });
+    expect(got.planning).toBe(false);
+    expect(got.options).toEqual({ model: "m", mode_id: "default" });
+  });
+
   it("offers no plan mode for an agent without one", async () => {
     const geminiModes = {
       current: "default",

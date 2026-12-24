@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleX, CornerDownLeft, FolderGit2, ListChecks, Loader2, Paperclip, X } from "lucide-react";
 import {
+  askFirstMode,
   currentMode,
   hasCapability,
   isClientError,
@@ -162,8 +163,13 @@ export function NewWorktree({
 
   function togglePlan() {
     if (!canPlan || !advertised) return;
-    if (planMode && advertised.modes) picker.pick({ mode_id: planning ? advertised.modes.current : planMode.value });
-    else picker.pick({ plan: !planning });
+    const modes = advertised.modes ?? null;
+    if (planMode && modes) {
+      // Out of plan goes to the mode that asks first: the start mode may be plan itself.
+      const off = askFirstMode(modes)?.value ?? modes.values.find((v) => v.kind !== MODE_KIND.plan)?.value;
+      if (planning && off) picker.pick({ mode_id: off });
+      else if (!planning) picker.pick({ mode_id: planMode.value });
+    } else picker.pick({ plan: !planning });
   }
 
   function finish() {
