@@ -1219,11 +1219,44 @@ export interface ModeOption {
   available: SessionMode[];
 }
 
+/**
+ * The `kind` tags agents put on their modes (ACP `_meta.kind`), passed through
+ * by the Host as-is. Other values may appear; untagged modes have none. Use
+ * them only to style a warning, never to rename or group the agent's modes.
+ */
+export const MODE_KIND = {
+  standard: "standard",
+  plan: "plan",
+  autoReview: "auto_review",
+  fullAccess: "full_access",
+} as const;
+
+/** One of the agent's own modes. `kind` is the agent's `_meta.kind`, passed through; null when untagged. */
+export interface ModeValue {
+  value: string;
+  label: string;
+  description: string | null;
+  kind: string | null;
+}
+
+/** The agent's own modes: the one in effect and every one it offers. */
+export interface ModesOption {
+  current: string;
+  values: ModeValue[];
+}
+
 /** What a session can choose; an option the agent does not offer is null. */
 export interface SessionOptions {
   model: ChoiceOption | null;
   effort: ChoiceOption | null;
   mode: ModeOption | null;
+  /**
+   * The agent's own modes, by native id; null when it offers none, absent
+   * before revision 70. Capability `session.native_modes`.
+   */
+  modes?: ModesOption | null;
+  /** Whether Codex's plan switch is on; null without one, absent before revision 70. */
+  plan?: boolean | null;
   /**
    * Whether the agent's fast mode is on; null where the model offers none,
    * absent on older Hosts. Capability `session.fast`.
@@ -1242,6 +1275,10 @@ export interface OptionsRequest {
   model?: string;
   effort?: string;
   mode?: SessionMode;
+  /** One of the agent's own modes, by native id. Capability `session.native_modes`. */
+  mode_id?: string;
+  /** Codex's plan switch. Capability `session.native_modes`. */
+  plan?: boolean;
   /** Capability `session.fast`. A new session starts with it off unless `true`. */
   fast?: boolean;
 }
@@ -1395,12 +1432,16 @@ export interface AgentDefaults {
   model: string | null;
   effort: string | null;
   mode: SessionMode | null;
+  /** One of the agent's own modes, by native id. From revision 70. */
+  mode_id?: string | null;
 }
 
 /**
  * The Host's settings, shared by every device. Keys: `defaults.agent`,
  * `defaults.mode`, `defaults.claude_code.model` / `.effort`,
- * `defaults.codex.model` / `.effort`, and from revision 17 (capability
+ * `defaults.codex.model` / `.effort`, from revision 70 (capability
+ * `session.native_modes`) `defaults.claude_code.mode` / `defaults.codex.mode`
+ * (one of the agent's own modes, by native id), and from revision 17 (capability
  * `settings.git`) `git.branch_prefix` (`github` | `custom`),
  * `git.branch_prefix_custom` and `git.delete_branch_on_remove` (a boolean),
  * and from revision 18 (capability `settings.prompts`) the user's own
@@ -1436,6 +1477,8 @@ export type HostSettingKey =
   | "defaults.claude_code.effort"
   | "defaults.codex.model"
   | "defaults.codex.effort"
+  | "defaults.claude_code.mode"
+  | "defaults.codex.mode"
   | "git.branch_prefix"
   | "git.branch_prefix_custom"
   | "git.delete_branch_on_remove"

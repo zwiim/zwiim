@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostController } from "../src/client/controller";
 import { hostOwnedDetails, optionUnavailableDetails, ZwiimClientError } from "../src/client/errors";
 import { HostClient } from "../src/client/host-client";
-import { effortFor, fastFor } from "../src/state/options";
+import type { Compatibility } from "../src/client/compat";
+import { currentMode, effortFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
 import { initialSessionView, reduceSession } from "../src/state/session";
-import type { AgentSummary, SessionOptions, SessionSnapshot } from "../src/types/protocol";
+import { MODE_KIND, type AgentSummary, type ModesOption, type SessionOptions, type SessionSnapshot } from "../src/types/protocol";
 import { FakeTransport, flush } from "./fakes";
 
 const opts = (mode: "normal" | "plan" | "unattended", model = "sonnet"): SessionOptions => ({
@@ -313,5 +314,49 @@ describe("controller: agents, options, ownership", () => {
     t.transport.handlers["git.commit"] = () => ({ committed_files: 2 });
     expect(await t.controller.commit("w1", "msg", ["a", "b"])).toBe(2);
     expect(t.transport.requests.find((r) => r.op === "git.commit")?.options?.mutating).toBe(true);
+  });
+});
+
+const CLAUDE_MODES: ModesOption = {
+  current: "default",
+  values: [
+    { value: "default", label: "Manual", description: null, kind: "standard" },
+    { value: "plan", label: "Plan", description: null, kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
+const GEMINI_MODES: ModesOption = {
+  current: "yolo",
+  values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
+};
+const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 70, capabilities });
+
+describe("native modes", () => {
+  it("follows option events with the agent's own modes", () => {
+    const v = reduceSession(initialSessionView("s1"), {
+      type: "event",
+      event: {
+        session_id: "s1",
+        seq: 2,
+        type: "session.options",
+        payload: { options: { model: null, effort: null, mode: null, modes: CLAUDE_MODES, plan: null } },
+      },
+    });
+    expect(v.options?.modes?.current).toBe("default");
+  });
+
+  it("shows modes only on a Host that has them", () => {
+    const options: SessionOptions = { model: null, effort: null, mode: null, modes: CLAUDE_MODES };
+    expect(modesOf(options, compatWith(["session.native_modes"]))).toEqual(CLAUDE_MODES);
+    expect(modesOf(options, compatWith([]))).toBeNull();
+  });
+
+  it("knows a full-access mode by its kind only", () => {
+    expect(isFullAccess(CLAUDE_MODES)).toBe(false);
+    expect(isFullAccess(CLAUDE_MODES, "bypassPermissions")).toBe(true);
+    expect(isFullAccess(GEMINI_MODES)).toBe(false); // untagged yolo: no warning
+    expect(modeOfKind(CLAUDE_MODES, MODE_KIND.standard)?.value).toBe("default");
+    expect(modeOfKind(GEMINI_MODES, MODE_KIND.standard)).toBeNull();
+    expect(currentMode(GEMINI_MODES)?.value).toBe("yolo");
   });
 });

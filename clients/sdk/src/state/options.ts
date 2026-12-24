@@ -1,4 +1,5 @@
-import type { AgentSummary, ChoiceOption } from "../types/protocol";
+import { hasCapability, type Compatibility } from "../client/compat";
+import { MODE_KIND, type AgentSummary, type ChoiceOption, type ModesOption, type ModeValue, type SessionOptions } from "../types/protocol";
 
 /**
  * The effort a new session of `agent` can choose on `model`; null when that
@@ -21,4 +22,33 @@ export function fastFor(agent: AgentSummary, model: string | null | undefined): 
   const known = agent.fast_by_model ?? {};
   if (model != null && Object.prototype.hasOwnProperty.call(known, model)) return known[model] === true;
   return agent.options?.fast != null;
+}
+
+/**
+ * The agent's own modes in `options`; null when it offers none or the Host
+ * predates them (capability `session.native_modes`).
+ */
+export function modesOf(options: SessionOptions | null | undefined, compat: Compatibility | null): ModesOption | null {
+  if (!hasCapability(compat, "session.native_modes")) return null;
+  return options?.modes ?? null;
+}
+
+/** The mode in effect; null when `modes` does not list it. */
+export function currentMode(modes: ModesOption | null): ModeValue | null {
+  return modes?.values.find((v) => v.value === modes.current) ?? null;
+}
+
+/** The agent's first mode tagged `kind`; null when none is. */
+export function modeOfKind(modes: ModesOption | null, kind: string): ModeValue | null {
+  return modes?.values.find((v) => v.kind === kind) ?? null;
+}
+
+/**
+ * Whether `value` (the current mode by default) is the agent's full-access
+ * mode, by the agent's own tag: an untagged mode is never one.
+ */
+export function isFullAccess(modes: ModesOption | null, value?: string): boolean {
+  if (!modes) return false;
+  const id = value ?? modes.current;
+  return modes.values.some((v) => v.value === id && v.kind === MODE_KIND.fullAccess);
 }
