@@ -12,10 +12,13 @@ import { turnAlerts } from "@/lib/prefs";
 
 type SessionIndex = ReadonlyMap<string, SessionSummary>;
 
-/** Every listed session by id. */
-export function indexSessions(byWorkspace: Readonly<Record<string, readonly SessionSummary[]>>): SessionIndex {
+/** Every listed session by id, the chats with no workspace (`free`) too. */
+export function indexSessions(
+  byWorkspace: Readonly<Record<string, readonly SessionSummary[]>>,
+  free: readonly SessionSummary[] = [],
+): SessionIndex {
   const index = new Map<string, SessionSummary>();
-  for (const sessions of Object.values(byWorkspace)) for (const s of sessions) index.set(s.session_id, s);
+  for (const sessions of [...Object.values(byWorkspace), free]) for (const s of sessions) index.set(s.session_id, s);
   return index;
 }
 
@@ -40,12 +43,14 @@ export function useTurnAlerts(bridge: NativeBridge): void {
   const { store } = useController();
   useEffect(() => {
     let listed = store.getState().sessionsByWorkspace;
-    let seen = indexSessions(listed);
+    let chats = store.getState().freeSessions;
+    let seen = indexSessions(listed, chats);
     return store.subscribe(() => {
       const state = store.getState();
-      if (state.sessionsByWorkspace === listed) return;
+      if (state.sessionsByWorkspace === listed && state.freeSessions === chats) return;
       listed = state.sessionsByWorkspace;
-      const now = indexSessions(listed);
+      chats = state.freeSessions;
+      const now = indexSessions(listed, chats);
       const done = finishedTurns(seen, now);
       seen = now;
       if (done.length === 0) return;

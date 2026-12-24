@@ -12,7 +12,7 @@ import { load, type Loaded } from "./parts";
  * The composer's plug: how many connectors agents here can use, and the
  * dialog. Hidden for a Host from before connectors.
  */
-export function ConnectorsButton({ workspaceId }: { workspaceId: string }) {
+export function ConnectorsButton({ workspaceId }: { workspaceId: string | null }) {
   const controller = useController();
   const online = useOnline();
   const root = useHost((s) => rootOf(s.workspaces, workspaceId));

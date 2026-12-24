@@ -6,6 +6,7 @@
 import {
   isClientError,
   type AgentRequest,
+  type MovedTo,
   type HostState,
   type PermissionOption,
   type QuestionSpec,
@@ -15,8 +16,9 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText } from "../host/workspace";
+import type { SessionsView } from "../platform/capabilities";
 import type { DotState } from "../ui/components";
-import { COPY, MS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
+import { COPY, MS_PER_SECOND, notConnectedText, PLACE_GONE, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from "../constants";
 
 export type SessionState =
   | "needs_you"
@@ -81,10 +83,14 @@ export interface SessionItem {
   session_id: string;
   title: string;
   agent: string | null;
-  /** The worktree it runs in, for good: a session never moves. */
+  /** The worktree it runs in, for good: a session never changes worktree (a chat has none, and moving it forks a new session). */
   workspace_id: string | null;
-  /** The workspace's (or worktree's) name. */
+  /** A chat: a session with no workspace. */
+  free: boolean;
+  /** The workspace's (or worktree's) name; `no workspace` for a chat, `moved to <place>` once it moved. */
   workspace: string | null;
+  /** The session a chat moved into, per the host's list; null while it has not moved. */
+  movedTo: MovedTo | null;
   state: SessionState;
   /** An agent is attached to it on the host (per the host's list). */
   live: boolean;
@@ -137,7 +143,13 @@ export function toItem(
     title: s.title?.trim() || "Untitled session",
     agent: s.agent,
     workspace_id: s.workspace_id,
-    workspace: s.workspace_id ? (names.get(s.workspace_id) ?? null) : null,
+    free: s.workspace_id === null,
+    workspace: s.workspace_id
+      ? (names.get(s.workspace_id) ?? null)
+      : s.moved_to
+        ? `${COPY.movedTo.toLowerCase()} ${names.get(s.moved_to.workspace_id) ?? PLACE_GONE}`
+        : COPY.noWorkspace.toLowerCase(),
+    movedTo: s.moved_to ?? null,
     state: st,
     live: s.live,
     request,
@@ -154,7 +166,7 @@ export const workspaceNames = (workspaces: readonly WorkspaceInfo[] | null) =>
 
 /** One session as the list shows it; null when the host doesn't list it. */
 export function sessionItem(
-  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "sessions">,
+  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "freeSessions" | "sessions">,
   session_id: string,
   seenAt: (request_id: string) => number | null = () => null,
 ): SessionItem | null {
@@ -162,18 +174,29 @@ export function sessionItem(
   return summary ? toItem(summary, state.sessions[session_id], workspaceNames(state.workspaces), seenAt) : null;
 }
 
-/** Every session the host lists, once, by the section it belongs in. */
+/** Whether a session belongs to the Sessions tab's view: a chat to Chats, any other to Workspaces. */
+export const inView = (item: Pick<SessionItem, "free">, view: SessionsView): boolean => item.free === (view === "chats");
+
+/** How many of `needsYou` wait in `view`: the badge on the segment that is not shown. */
+export const waitingIn = (needsYou: readonly SessionItem[], view: SessionsView): number =>
+  needsYou.filter((i) => inView(i, view)).length;
+
+/**
+ * Every session the host lists, once, by the section it belongs in; with `view`, only those the Sessions tab
+ * shows in it (the Workspaces view and the Chats view each have all three sections).
+ */
 export function sessionSections(
-  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "sessions">,
+  state: Pick<HostState, "workspaces" | "sessionsByWorkspace" | "freeSessions" | "sessions">,
   seenAt: (request_id: string) => number | null = () => null,
+  view?: SessionsView,
 ): SessionSections {
   if (state.workspaces === null) return { loaded: false, needsYou: [], working: [], recent: [], more: 0 };
   const names = workspaceNames(state.workspaces);
   const items = new Map<string, SessionItem>();
-  for (const list of Object.values(state.sessionsByWorkspace)) {
+  for (const list of [...Object.values(state.sessionsByWorkspace), state.freeSessions]) {
     for (const s of list) items.set(s.session_id, toItem(s, state.sessions[s.session_id], names, seenAt));
   }
-  const all = [...items.values()];
+  const all = [...items.values()].filter((i) => !view || inView(i, view));
   const newest = (a: SessionItem, b: SessionItem) => b.updatedAt - a.updatedAt;
   const needsYou = all
     .filter((i) => i.state === "needs_you")
@@ -189,6 +212,19 @@ export function sessionSections(
   };
 }
 
+/**
+ * Where a session is, for a mono line. In Chats a chat is in no place: only a chat that moved says where.
+ */
+export function sessionPlace(item: SessionItem, inChats: boolean): string | null {
+  return inChats && item.free && !item.movedTo ? null : item.workspace;
+}
+
+/** A row's mono meta: agent · workspace · what it is doing or its state. */
+export function sessionMeta(item: SessionItem, inChats = false): string {
+  const doing = item.state === "working" ? (item.activity ?? "working") : sessionLook(item.state).label;
+  return [item.agent, sessionPlace(item, inChats), doing].filter(Boolean).join(" · ");
+}
+
 /** Requests pending across the host: the Sessions tab's badge. */
 export function pendingCount(state: Pick<HostState, "sessions">): number {
   let n = 0;
@@ -196,9 +232,12 @@ export function pendingCount(state: Pick<HostState, "sessions">): number {
   return n;
 }
 
-/** Find a session the host lists. */
-export function findSession(state: Pick<HostState, "sessionsByWorkspace">, session_id: string): SessionSummary | null {
-  for (const list of Object.values(state.sessionsByWorkspace)) {
+/** Find a session the host lists, in a workspace or a chat. */
+export function findSession(
+  state: Pick<HostState, "sessionsByWorkspace" | "freeSessions">,
+  session_id: string,
+): SessionSummary | null {
+  for (const list of [...Object.values(state.sessionsByWorkspace), state.freeSessions]) {
     const s = list.find((x) => x.session_id === session_id);
     if (s) return s;
   }
@@ -318,7 +357,7 @@ export function respondError(e: unknown, hostName: string): string {
   if (isClientError(e, "not_found") || isClientError(e, "session_not_live")) {
     return "This request is no longer waiting. It was answered or the agent stopped.";
   }
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't send that. Try again.";
 }
 

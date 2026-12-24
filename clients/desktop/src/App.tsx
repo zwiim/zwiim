@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  FileText,
   Loader2,
   Menu,
-  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -11,7 +9,6 @@ import {
   Plus,
   Search,
   Settings,
-  SquareTerminal,
   WifiOff,
   X,
 } from "lucide-react";
@@ -19,13 +16,14 @@ import {
   hasCapability,
   isClientError,
   openTarget,
+  supportsFreeSessions,
   type ConnectionMode,
   type ConnectionPath,
   type DiffRequest,
   type HostController,
-  type SessionSummary,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
+import { NEW_CHAT, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -38,7 +36,6 @@ import { useTurnAlerts } from "@/lib/attention";
 import { bootHost, type BootOptions, type BootPhase } from "@/lib/boot";
 import { openLink, VoiceContext, type NativeBridge } from "@/lib/bridge";
 import { draggedFile } from "@/lib/file-drag";
-import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { errorMessage, HostProvider, RemoteHostContext, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
@@ -50,9 +47,11 @@ import {
   rememberPanel,
   rememberSelection,
   rememberSidebar,
+  rememberSidebarView,
   rememberWelcomed,
   rememberZoom,
   sidebarLayout,
+  sidebarView,
   TERMINAL_MAX,
   TERMINAL_MIN,
   welcomed,
@@ -60,13 +59,13 @@ import {
   type HostChoice,
   type PanelLayout,
   type SidebarLayout,
+  type SidebarView,
 } from "@/lib/prefs";
-import { usePresence } from "@/lib/presence";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
 import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
-import { hint, runCommand, shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
@@ -74,8 +73,6 @@ import { AutomationsRow } from "@/panels/automations/AutomationsRow";
 import { AutomationsView } from "@/panels/automations/AutomationsView";
 import { RecordingProvider, useRecording } from "@/panels/automations/recording";
 import { AUTOMATIONS_SHOWN } from "@/panels/automations/shown";
-import { planCount } from "@/panels/tasks/plan";
-import { ProgressRing } from "@/panels/tasks/ProgressRing";
 import { ControlCenter } from "@/panels/ControlCenter";
 import { BrowserPanel, lastBrowserViewport, viewportOf } from "@/panels/BrowserPanel";
 import { useBrowserAutoOpen } from "@/panels/browser-auto-open";
@@ -106,6 +103,12 @@ import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/T
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
+import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { ChatAnnouncements } from "@/panels/chats/ChatAnnouncements";
+import { ChatList } from "@/panels/chats/ChatList";
+import { ChatsCenter } from "@/panels/chats/ChatsCenter";
+import { MoveDialog } from "@/panels/chats/MoveDialog";
+import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 
 const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
@@ -313,22 +316,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "browser", label: "Browser" },
 ];
 
-/**
- * A file opened beside the conversation. Its changes show in the panel's Diff
- * tab, never here. `id` stays when the file is renamed, so its tab (and any
- * typing not yet saved) moves with it.
- */
-interface OpenDoc {
-  id: string;
-  workspaceId: string;
-  path: string;
-  /** The comparison its changes come from: the Diff list's scope (a commit, the last commit, uncommitted or the
-      branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
-  diff?: DiffRequest;
-}
-
-const docKey = (d: OpenDoc) => d.id;
-
 export function Workbench({
   bridge,
   choice = LOCAL,
@@ -369,18 +356,52 @@ export function Workbench({
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
   /** A new chat the model picker asked for, with the agent and options it starts with. */
-  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string }) | null>(null);
+  const [newChat, setNewChat] = useState<(NewChatSeed & { workspaceId: string | null }) | null>(null);
   /** What the middle shows: the workspace's sessions and files, or the Automations canvas. */
   const [pane, setPane] = useState<"workspace" | "automations">("workspace");
   const automations = useHost((s) => AUTOMATIONS_SHOWN && hasCapability(s.connection.compat, "playbooks"));
   // The browser widened over the chat (Expand): the chat narrows to a column
   // and the sidebar folds, until the person shrinks it again.
   const [browserWide, setBrowserWide] = useState(false);
+  // The same, for the Browser beside a chat: its own, as the hidden worktree panel resets the other.
+  const [chatBrowserWide, setChatBrowserWide] = useState(false);
   // The side columns' layouts (client preferences) live here, where the window's width picks how each shows.
   const [sideLayout, setSideLayout] = useState(sidebarLayout);
   const [panelSize, setPanelSize] = useState(panelLayout);
   useEffect(() => rememberSidebar(sideLayout), [sideLayout]);
   useEffect(() => rememberPanel(panelSize), [panelSize]);
+  // What the sidebar lists: the workspaces, or the chats that have none. A Host without free sessions has only the first.
+  const freeSessions = useHost((s) => supportsFreeSessions(s.connection.compat));
+  const [chosenView, setChosenView] = useState(sidebarView);
+  function setView(next: SidebarView) {
+    setChosenView(next);
+    // The Automations canvas is of the workspaces: the chats show in place of it.
+    if (next === "chats") setPane("workspace");
+  }
+  useEffect(() => rememberSidebarView(chosenView), [chosenView]);
+  const listing: SidebarView = freeSessions ? chosenView : "workspaces";
+  // Each is on while the other view shows, so the palette and the menu list only the switch there is to make.
+  useShortcut("show-workspaces", () => setView("workspaces"), freeSessions && listing === "chats");
+  useShortcut("show-chats", () => setView("chats"), freeSessions && listing === "workspaces");
+  useShortcut(
+    "new-chat-anywhere",
+    () => {
+      setView("chats");
+      selectChat(null);
+    },
+    freeSessions,
+  );
+  /** The chats open as tabs while the sidebar lists chats, and the one shown (null: a new one). */
+  const [chatTabs, setChatTabs] = useState<string[]>([]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  /** The session a landing's first message just started, for its thread to dock its composer once (SessionPanel). */
+  const [arrived, setArrived] = useState<string | null>(null);
+  /** The chat the Move dialog is open for. */
+  const [moving, setMoving] = useState<string | null>(null);
+  /** What a move had to say of the session it made, shown in that session. */
+  const [moveNote, setMoveNote] = useState<{ id: string; text: string } | null>(null);
+  /** Each ask for a new chat, so the landing already shown takes focus again. */
+  const [newChatAsks, setNewChatAsks] = useState(0);
   const windowWidth = useWindowWidth();
   const sidebarTakes = sideLayout.collapsed ? RAIL : sideLayout.width;
   const mode = shellMode({ window: windowWidth, sidebar: sidebarTakes, panel: panelSize.width });
@@ -514,8 +535,9 @@ export function Workbench({
   const [addRequest, setAddRequest] = useState<AddRequest | undefined>(undefined);
   const requestAdd = (r: AddKind) => {
     setAddRequest((last) => ({ ...r, n: (last?.n ?? 0) + 1 }));
-    // The sidebar shows its errors and confirm, so it must be in view.
+    // The sidebar shows its errors and confirm, so it must be in view, on the workspaces.
     setRevealAdd(true);
+    setView("workspaces");
   };
   const [revealAdd, setRevealAdd] = useState(false);
   useEffect(() => {
@@ -569,6 +591,41 @@ export function Workbench({
     setSessionId(id);
     setActiveDoc(null);
     setNewChat(null);
+  }
+
+  /** Show chat `id` (opening its tab), or a new chat when null. */
+  function selectChat(id: string | null) {
+    leaveSideDrawer();
+    setPane("workspace");
+    setNewChat(null);
+    if (!id) setNewChatAsks((n) => n + 1);
+    if (id) setChatTabs((all) => (all.includes(id) ? all : [...all, id]));
+    setChatId(id);
+  }
+
+  // A chat deleted from another device closes its tab. One the feed has not listed yet (just started) is left alone.
+  const listedChats = useHost((s) => s.freeSessions);
+  const seenChats = useRef(new Set<string>());
+  useEffect(() => {
+    const listed = new Set(listedChats.map((c) => c.session_id));
+    for (const id of listed) seenChats.current.add(id);
+    const gone = (id: string) => seenChats.current.has(id) && !listed.has(id);
+    if (!chatTabs.some(gone)) return;
+    setChatTabs((all) => all.filter((id) => !gone(id)));
+    setChatId((shown) => (shown && gone(shown) ? null : shown));
+  }, [listedChats, chatTabs]);
+
+  /** Ask to move chat `id`: it opens, so its history is read, and the dialog over it. */
+  function moveChat(id: string) {
+    selectChat(id);
+    setMoving(id);
+  }
+
+  /** Close a chat's tab; if it was shown, its neighbour is. */
+  function closeChat(id: string) {
+    const at = chatTabs.indexOf(id);
+    setChatTabs((all) => all.filter((x) => x !== id));
+    if (chatId === id) setChatId(chatTabs[at + 1] ?? chatTabs[at - 1] ?? null);
   }
 
   /** Show a workspace at the session last shown in it, else its newest one. */
@@ -657,7 +714,7 @@ export function Workbench({
     setPalette((p) => (p && (scope === "all" || p.scope === scope) ? null : { scope, n: ++paletteOpens.current }));
   };
   useShortcut("palette", () => togglePalette("all"));
-  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace");
+  useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace" && listing === "workspaces");
   /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
   const [sheet, setSheet] = useState(false);
   useShortcut("shortcut-sheet", () => {
@@ -677,18 +734,30 @@ export function Workbench({
   }
 
   /** ⌘J: the next chat that waits on the person, this worktree's first, after the one on screen. */
-  const shownChat = pane === "workspace" && activeDoc === null ? sessionId : null;
-  const anyWaiting = useHost((s) =>
-    Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")),
+  const shownChat = listing === "chats" ? chatId : pane === "workspace" && activeDoc === null ? sessionId : null;
+  const anyWaiting = useHost(
+    (s) =>
+      Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")) ||
+      s.freeSessions.some((x) => x.attention === "needs_you"),
   );
+  /** Show a chat wherever it is: a chat with no workspace in Chats, a worktree's session in Workspaces. */
+  function openChatIn(wid: string | null, id: string) {
+    if (wid === null) {
+      setView("chats");
+      selectChat(id);
+    } else {
+      setView("workspaces");
+      setWorkspaceId(wid);
+      selectSession(id);
+    }
+  }
   useShortcut(
     "jump",
     () => {
       const state = controller.store.getState();
-      const next = nextNeedingYou(needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId), shownChat);
-      if (!next) return;
-      setWorkspaceId(next.workspaceId);
-      selectSession(next.sessionId);
+      const waiting = needingYou(state.sessionsByWorkspace, state.workspaces, workspaceId, state.freeSessions, listing === "chats");
+      const next = nextNeedingYou(waiting, shownChat);
+      if (next) openChatIn(next.workspaceId, next.sessionId);
     },
     anyWaiting,
   );
@@ -701,7 +770,7 @@ export function Workbench({
       const doc = stack.pop();
       if (doc) openDoc(doc);
     },
-    !!workspace && !readOnly && pane === "workspace",
+    !!workspace && !readOnly && pane === "workspace" && listing === "workspaces",
   );
 
   useEffect(() => {
@@ -782,6 +851,12 @@ export function Workbench({
     selectSession(null);
   }
 
+  /** A worktree's +: a new session there; from the overlay sidebar, the drawer goes so the composer shows. */
+  function newSessionIn(id: string) {
+    selectWorkspace(id);
+    selectSession(null);
+  }
+
   const view = (
     <div className="relative flex h-full">
       <SidebarFrame
@@ -793,16 +868,16 @@ export function Workbench({
         onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
         reveal={continueRequest !== null || revealAdd}
-        folded={browserWide && !!workspace && !readOnly}
-        onUnfold={() => setBrowserWide(false)}
+        folded={listing === "chats" ? chatBrowserWide : browserWide && !!workspace && !readOnly}
+        onUnfold={() => (listing === "chats" ? setChatBrowserWide(false) : setBrowserWide(false))}
         railTop={
           <Button
             size="icon-sm"
             variant="ghost"
-            title={`New session (${hint("new-session")})`}
-            aria-label="New session"
-            disabled={!workspace || readOnly}
-            onClick={newSession}
+            title={`${listing === "chats" ? NEW_CHAT : "New session"} (${hint("new-session")})`}
+            aria-label={listing === "chats" ? NEW_CHAT : "New session"}
+            disabled={listing === "workspaces" && (!workspace || readOnly)}
+            onClick={listing === "chats" ? () => selectChat(null) : newSession}
           >
             <Plus />
           </Button>
@@ -863,20 +938,21 @@ export function Workbench({
           </>
         }
       >
-        <Button
-          variant="outline"
-          className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
-          size="sm"
-          disabled={!workspace || readOnly}
-          title={!workspace ? "Choose a worktree first" : readOnly ? "This worktree's sessions are read-only" : undefined}
-          onClick={newSession}
-        >
-          <Plus className="text-muted-foreground" />
-          New session
-          <span className="ml-auto">
-            <Kbd keys={shortcut("new-session").combo} />
-          </span>
-        </Button>
+        {freeSessions && <ViewSwitch view={listing} onChange={setView} onMoveChat={moveChat} />}
+        {listing === "chats" && (
+          <Button
+            variant="outline"
+            className="bg-card enabled:hover:bg-sidebar-accent text-ui -mt-1 mb-1 shrink-0 justify-start gap-2 px-2.5 shadow-xs"
+            size="sm"
+            onClick={() => selectChat(null)}
+          >
+            <Plus className="text-muted-foreground" />
+            {NEW_CHAT}
+            <span className="ml-auto">
+              <Kbd keys={shortcut("new-session").combo} />
+            </span>
+          </Button>
+        )}
         <div className="flex flex-col gap-2 px-1 empty:hidden">
           {bridge.remote && onChoose && (
             <HostPicker
@@ -900,9 +976,21 @@ export function Workbench({
             link={remote ? link : undefined}
           />
         </div>
+        {listing === "chats" && (
+          <ChatList
+            openId={chatId}
+            onOpen={selectChat}
+            onMove={moveChat}
+            onDeleted={closeChat}
+          />
+        )}
+        {/* Kept mounted behind the chats: its dialogs and what it is adding go on. */}
+        <div className={cn("flex min-h-0 flex-1 flex-col", listing === "chats" && "hidden")}>
+        <ShortcutsOn.Provider value={listing === "workspaces"}>
         <Sidebar
           workspaceId={workspaceId}
           onSelectWorkspace={selectWorkspace}
+          onNewSession={newSessionIn}
           onSessionStarted={(wid, id) => {
             leaveSideDrawer();
             setWorkspaceId(wid);
@@ -916,7 +1004,11 @@ export function Workbench({
           addRequest={addRequest}
           onContinued={() => setContinueRequest(null)}
         />
+        </ShortcutsOn.Provider>
+        </div>
       </SidebarFrame>
+      {/* Outside the sidebar, which a collapsed window hides from a screen reader. */}
+      {freeSessions && <ChatAnnouncements />}
       {settings && (
         <SettingsDialog
           bridge={bridge}
@@ -936,17 +1028,18 @@ export function Workbench({
       {palette && (
         <CommandPalette
           request={palette}
-          workspace={workspace && !readOnly ? workspace : null}
-          sessionId={pane === "workspace" ? sessionId : null}
+          workspace={listing === "workspaces" && workspace && !readOnly ? workspace : null}
+          sessionId={listing === "chats" ? chatId : pane === "workspace" ? sessionId : null}
           shownChat={shownChat}
-          askChat={workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
+          askChat={listing === "workspaces" && workspace && !readOnly ? chatFor(workspace.workspace_id) : null}
           settings={{ bridge, remote, account, link: remote ? link : undefined, updateHint: updates.hint, workspaceId }}
           onClose={() => setPalette(null)}
-          onOpenChat={(wid, id) => {
-            setWorkspaceId(wid);
-            selectSession(id);
+          onOpenChat={openChatIn}
+          onMoveChat={moveChat}
+          onOpenWorktree={(id) => {
+            setView("workspaces");
+            selectWorkspace(id);
           }}
-          onOpenWorktree={selectWorkspace}
           onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
           onAddFile={
             workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
@@ -959,13 +1052,31 @@ export function Workbench({
           }
           onAsk={ask}
           onNewSession={
-            workspace && !readOnly
+            listing === "chats"
               ? (text) => {
-                  selectSession(null);
-                  setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                  selectChat(null);
+                  setNewChat({ workspaceId: null, text, n: ++seeds.current });
                 }
-              : undefined
+              : workspace && !readOnly
+                ? (text) => {
+                    selectSession(null);
+                    setNewChat({ workspaceId: workspace.workspace_id, text, n: ++seeds.current });
+                  }
+                : undefined
           }
+        />
+      )}
+      {moving && (
+        <MoveDialog
+          sessionId={moving}
+          onClose={() => setMoving(null)}
+          onMoved={({ session_id, workspace_id, note }) => {
+            setMoving(null);
+            setMoveNote(note ? { id: session_id, text: note } : null);
+            // The new session shows with the workspaces, its composer ready: the chat carries on there.
+            setArrived(session_id);
+            openChatIn(workspace_id, session_id);
+          }}
         />
       )}
       {sheet && <ShortcutSheet onClose={() => setSheet(false)} />}
@@ -1017,187 +1128,224 @@ export function Workbench({
         tabIndex={-1}
         data-shell-center={pane === "automations" ? undefined : ""}
       >
-        {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
-        {(!workspaceId || firstRun) && pane === "workspace" && strip}
-        {firstRun ? (
-          <FirstRun
-            account={account}
-            project={workspace && !readOnly ? workspace : null}
-            onOpenFolder={() => requestAdd({ kind: "pick" })}
-            onClone={() => requestAdd({ kind: "clone" })}
-            onOpenRecent={(path) => requestAdd({ kind: "path", path })}
-            onDone={() => {
-              rememberWelcomed();
-              setFirstRun(false);
+        {listing === "chats" && (
+          <ChatsCenter
+            chatId={chatId}
+            tabs={chatTabs}
+            onSelect={selectChat}
+            onClose={closeChat}
+            onStarted={(id, wid) => {
+              if (!wid) return selectChat(id);
+              // A worktree picked before the first message made it a regular session: it shows with the workspaces.
+              setView("workspaces");
+              setWorkspaceId(wid);
+              selectSession(id);
             }}
+            seed={newChat?.workspaceId === null ? newChat : null}
+            arrived={arrived}
+            onArrive={setArrived}
+            newChatAsks={newChatAsks}
+            onMove={moveChat}
+            onOpenSession={openChatIn}
+            onNewChat={(agent, request) => {
+              selectChat(null);
+              setNewChat({ workspaceId: null, agent, request });
+            }}
+            panel={{ mode: mode.panel, width: mode.panelWidth }}
+            wide={chatBrowserWide}
+            onWide={setChatBrowserWide}
+            leading={menu}
+            strip={strip}
+            shortcuts={pane === "workspace"}
           />
-        ) : workspaceId ? (
-          <>
-            {removed && (
-              <p
-                className="text-muted-foreground border-b px-5 py-1.5 text-xs"
-                role="status"
-                data-testid="removed-banner"
-              >
-                This worktree was archived — its sessions are read-only.
-              </p>
-            )}
-            {readOnlyRoot && (
-              <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
-                These sessions ran in the repository folder — they're read-only.
-              </p>
-            )}
-            <CenterTabs
-              workspaceId={workspaceId}
-              sessionId={sessionId}
-              removed={readOnly}
-              docs={shownDocs}
-              active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
-              terminal={terminalTab}
-              onSelectSession={selectSession}
-              onSelectDoc={setActiveDoc}
-              onCloseDoc={closeDoc}
-              leading={menu}
-              trailing={
-                workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
-                  <PrPill
-                    workspaceId={workspace.workspace_id}
-                    sessionId={sessionId}
-                    onOpen={() =>
-                      mode.panel === "docked"
-                        ? setPanelSize((l) => ({ ...l, collapsed: false }))
-                        : openPanelDrawer(true)
-                    }
-                  />
-                ) : null
-              }
-              // Behind the Automations canvas the tabs are out of view: their keys are left alone.
-              shortcuts={pane === "workspace"}
+        )}
+        {/* Kept mounted, hidden, behind the chats: an open file's typing not yet saved stays. */}
+        <div className={listing === "chats" ? "hidden" : "contents"}>
+          <ShortcutsOn.Provider value={listing === "workspaces"}>
+          {(!workspaceId || firstRun) && menu && <div className="flex h-11 shrink-0 items-center border-b px-2">{menu}</div>}
+          {(!workspaceId || firstRun) && pane === "workspace" && strip}
+          {firstRun ? (
+            <FirstRun
+              account={account}
+              project={workspace && !readOnly ? workspace : null}
+              onOpenFolder={() => requestAdd({ kind: "pick" })}
+              onClone={() => requestAdd({ kind: "clone" })}
+              onOpenRecent={(path) => requestAdd({ kind: "path", path })}
+              onDone={() => {
+                rememberWelcomed();
+                setFirstRun(false);
+              }}
             />
-            {pane === "workspace" && strip}
-            <div
-              className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
-            >
-              <TabPane active={current === null && !showingTerminal}>
-                {/* A removed worktree has no files to open, nor does a read-only root. */}
-                <FileLinksContext.Provider
-                  value={
-                    workspace && !readOnly
-                      ? {
-                          workspace,
-                          open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
-                          // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
-                          openDiff: (path) =>
-                            workspace.is_git_repo
-                              ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
-                              : openDoc({ workspaceId: workspace.workspace_id, path }),
-                        }
-                      : null
-                  }
+          ) : workspaceId ? (
+            <>
+              {removed && (
+                <p
+                  className="text-muted-foreground border-b px-5 py-1.5 text-xs"
+                  role="status"
+                  data-testid="removed-banner"
                 >
-                  <AgentTerminalsContext.Provider value={agentTerminals}>
-                    <SessionPanel
-                      workspaceId={workspaceId}
+                  This worktree was archived — its sessions are read-only.
+                </p>
+              )}
+              {readOnlyRoot && (
+                <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
+                  These sessions ran in the repository folder — they're read-only.
+                </p>
+              )}
+              <CenterTabs
+                workspaceId={workspaceId}
+                sessionId={sessionId}
+                removed={readOnly}
+                docs={shownDocs}
+                active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
+                terminal={terminalTab}
+                onSelectSession={selectSession}
+                onSelectDoc={setActiveDoc}
+                onCloseDoc={closeDoc}
+                leading={menu}
+                trailing={
+                  workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
+                    <PrPill
+                      workspaceId={workspace.workspace_id}
                       sessionId={sessionId}
-                      onSessionStarted={(id) => {
-                        setNewChat(null);
-                        setSessionId(id);
-                      }}
-                onOpenSession={(wid, id) => {
-                  setWorkspaceId(wid);
-                  selectSession(id);
-                }}
-                      onNewChat={(agent, request) => {
-                        selectSession(null);
-                        setNewChat({ workspaceId, agent, request });
-                      }}
-                      newChat={newChat?.workspaceId === workspaceId ? newChat : null}
-                      onContinue={
-                        readOnlyRoot
-                          ? () =>
-                              setContinueRequest({
-                                root: workspaceId,
-                                nonce: ++continues.current,
-                              })
-                          : undefined
+                      onOpen={() =>
+                        mode.panel === "docked"
+                          ? setPanelSize((l) => ({ ...l, collapsed: false }))
+                          : openPanelDrawer(true)
                       }
                     />
-                  </AgentTerminalsContext.Provider>
-                </FileLinksContext.Provider>
-              </TabPane>
-              {/* Every workspace's open files stay mounted, so typing not yet saved survives a switch. */}
-              {docs.map((d) => {
-                const own = workspaces?.find((w) => w.workspace_id === d.workspaceId);
-                if (!own) return null;
-                const key = docKey(d);
-                const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
-                return (
-                  <TabPane key={key} active={current === d}>
-                    <FileView
-                      workspaceId={d.workspaceId}
-                      path={d.path}
-                      changesFrom={d.diff}
-                      active={current === d}
-                      onDirty={onDirty}
-                      onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
-                      onAddToChat={
-                        chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
-                      }
+                  ) : null
+                }
+                // Behind the Automations canvas, or the chats, the tabs are out of view: their keys are left alone.
+                shortcuts={pane === "workspace" && listing === "workspaces"}
+              />
+              {pane === "workspace" && strip}
+              <div
+                className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
+              >
+                <TabPane active={current === null && !showingTerminal}>
+                  {/* A removed worktree has no files to open, nor does a read-only root. */}
+                  <FileLinksContext.Provider
+                    value={
+                      workspace && !readOnly
+                        ? {
+                            workspace,
+                            open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
+                            // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
+                            openDiff: (path) =>
+                              workspace.is_git_repo
+                                ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
+                                : openDoc({ workspaceId: workspace.workspace_id, path }),
+                          }
+                        : null
+                    }
+                  >
+                    <AgentTerminalsContext.Provider value={agentTerminals}>
+                      <SessionPanel
+                        workspaceId={workspaceId}
+                        sessionId={sessionId}
+                        arrived={arrived}
+                        onArrive={setArrived}
+                        notice={moveNote && moveNote.id === sessionId ? moveNote.text : null}
+                        onSessionStarted={(id) => {
+                          setNewChat(null);
+                          setSessionId(id);
+                        }}
+                  onOpenSession={openChatIn}
+                        onNewChat={(agent, request) => {
+                          selectSession(null);
+                          setNewChat({ workspaceId, agent, request });
+                        }}
+                        newChat={newChat?.workspaceId === workspaceId ? newChat : null}
+                        onContinue={
+                          readOnlyRoot
+                            ? () =>
+                                setContinueRequest({
+                                  root: workspaceId,
+                                  nonce: ++continues.current,
+                                })
+                            : undefined
+                        }
+                      />
+                    </AgentTerminalsContext.Provider>
+                  </FileLinksContext.Provider>
+                </TabPane>
+                {/* Every workspace's open files stay mounted, so typing not yet saved survives a switch. */}
+                {docs.map((d) => {
+                  const own = workspaces?.find((w) => w.workspace_id === d.workspaceId);
+                  if (!own) return null;
+                  const key = docKey(d);
+                  const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
+                  return (
+                    <TabPane key={key} active={current === d}>
+                      <FileView
+                        workspaceId={d.workspaceId}
+                        path={d.path}
+                        changesFrom={d.diff}
+                        active={current === d}
+                        onDirty={onDirty}
+                        onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                        onAddToChat={
+                          chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
+                        }
+                      />
+                    </TabPane>
+                  );
+                })}
+                {terminalTab && workspaceId && (
+                  <TabPane active={showingTerminal}>
+                    <TerminalPanel
+                      key={workspaceId}
+                      workspaceId={workspaceId}
+                      hidden={agentTerminals.ids}
+                      remote={remote}
+                      place="tab"
+                      onPlace={(place) => placeTerminal(workspaceId, place)}
                     />
                   </TabPane>
-                );
-              })}
-              {terminalTab && workspaceId && (
-                <TabPane active={showingTerminal}>
-                  <TerminalPanel
-                    key={workspaceId}
-                    workspaceId={workspaceId}
-                    hidden={agentTerminals.ids}
-                    remote={remote}
-                    place="tab"
-                    onPlace={(place) => placeTerminal(workspaceId, place)}
-                  />
-                </TabPane>
-              )}
-            </div>
-          </>
-        ) : homeRepo ? (
-          <Home
-            rootId={homeRepo.workspace_id}
-            onCreated={selectWorkspace}
-            onStarted={(wid, id) => {
-              setWorkspaceId(wid);
-              selectSession(id);
-            }}
-            onOpenChat={(wid, id) => {
-              setWorkspaceId(wid);
-              selectSession(id);
-            }}
-          />
-        ) : (
-          <div className="m-auto">
-            <EmptyState
-              title={
-                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
-                  ? "No worktree open"
-                  : "No workspace yet"
-              }
-              body={
-                publishable && workspaces?.some((w) => w.parent_workspace_id === null)
-                  ? "Pick a repository to open one."
-                  : "Add a project folder to get started."
-              }
-              actions={
-                <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
-                  Add repository
-                </Button>
-              }
+                )}
+              </div>
+            </>
+          ) : homeRepo ? (
+            <Home
+              rootId={homeRepo.workspace_id}
+              onCreated={selectWorkspace}
+              onStarted={(wid, id) => {
+                setWorkspaceId(wid);
+                selectSession(id);
+              }}
+              onOpenChat={(wid, id) => {
+                setWorkspaceId(wid);
+                selectSession(id);
+              }}
             />
-          </div>
-        )}
+          ) : (
+            <div className="m-auto">
+              <EmptyState
+                title={
+                  publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                    ? "No worktree open"
+                    : "No workspace yet"
+                }
+                body={
+                  publishable && workspaces?.some((w) => w.parent_workspace_id === null)
+                    ? "Pick a repository to open one."
+                    : "Add a project folder to get started."
+                }
+                actions={
+                  <Button size="sm" variant="secondary" disabled={!online} onClick={() => requestAdd({ kind: "pick" })}>
+                    Add repository
+                  </Button>
+                }
+              />
+            </div>
+          )}
+          </ShortcutsOn.Provider>
+        </div>
       </main>
       {workspace && !readOnly && (
-        <div className={pane === "automations" ? "hidden" : "contents"}>
+        <div className={pane === "automations" || listing === "chats" ? "hidden" : "contents"}>
+          <ShortcutsOn.Provider value={listing === "workspaces"}>
           <WorkspacePanel
             workspace={workspace}
             sessionId={sessionId}
@@ -1221,10 +1369,11 @@ export function Workbench({
             panelWidth={mode.panelWidth}
             mode={mode.panel}
             // Kept shut behind the canvas: a drawer there would open on nothing; its keys wait too.
-            drawer={panelDrawer && pane === "workspace"}
-            shortcuts={pane === "workspace"}
+            drawer={panelDrawer && pane === "workspace" && listing === "workspaces"}
+            shortcuts={pane === "workspace" && listing === "workspaces"}
             onDrawer={openPanelDrawer}
           />
+          </ShortcutsOn.Provider>
         </div>
       )}
     </div>
@@ -1245,376 +1394,6 @@ export function Workbench({
         </OpenAgentsContext.Provider>
       </OpenSettingsContext.Provider>
     </VoiceContext.Provider>
-  );
-}
-
-const NO_SESSIONS: SessionSummary[] = [];
-
-/** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
-const TERMINAL_TAB = "terminal";
-
-/** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
-const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
-
-/** A center tab (mockup v24 `.tab`): a 28px pill, filled and medium when it is the one shown. */
-const tabClass = (selected: boolean) =>
-  cn(
-    "group flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-control px-2.5 text-ui transition-colors",
-    selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-  );
-
-/** A center tab's ×: 16px, shown on hover and on the tab that is shown. */
-const tabClose = (selected: boolean) =>
-  cn(
-    "hover:bg-muted -mr-1 rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-    selected && "opacity-100",
-  );
-
-/**
- * The workspace's sessions and the files opened beside them, as tabs over the
- * middle column. "+" starts another session in the same workspace.
- */
-function CenterTabs({
-  workspaceId,
-  sessionId,
-  removed,
-  docs,
-  active,
-  onSelectSession,
-  onSelectDoc,
-  onCloseDoc,
-  terminal = false,
-  leading,
-  trailing,
-  shortcuts,
-}: {
-  workspaceId: string;
-  sessionId: string | null;
-  removed: boolean;
-  docs: OpenDoc[];
-  /** The worktree's terminals show as a tab (key `TERMINAL_TAB`), after the files. */
-  terminal?: boolean;
-  /** The open file showing; null when a session shows. */
-  active: string | null;
-  onSelectSession(id: string | null): void;
-  onSelectDoc(key: string): void;
-  onCloseDoc(key: string): void;
-  /** Before the tabs: the ☰ that opens the sidebar when it has no column. */
-  leading?: React.ReactNode;
-  /** After the tabs, at the end of the bar: the pull request's pill while the panel is closed. */
-  trailing?: React.ReactNode;
-  /** The tabs' shortcuts run (they are on screen). */
-  shortcuts: boolean;
-}) {
-  const listed = useHost((s) => s.sessionsByWorkspace[workspaceId] ?? NO_SESSIONS);
-  // The host lists newest first; tabs open left to right.
-  const sessions = [...listed].reverse();
-  const drafting = sessionId === null && !removed;
-  const [deleting, setDeleting] = useState<{
-    session: SessionSummary;
-    anchor: DOMRect;
-  } | null>(null);
-  // The shown tab scrolls into view: a shortcut or a new session can pick one past the strip's edge.
-  const strip = useRef<HTMLElement>(null);
-  useEffect(() => {
-    strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [active, sessionId]);
-  // The confirm stays mounted through its exit, showing the session it asked about.
-  const confirm = usePresence(deleting !== null);
-  const lastDeleting = useRef(deleting);
-  if (deleting) lastDeleting.current = deleting;
-  const confirming = deleting ?? lastDeleting.current;
-
-  // The tabs left to right, as the shortcuts count them: sessions, the new one, then files.
-  const order: { show(): void; active: boolean }[] = [
-    ...sessions.map((s) => ({
-      show: () => onSelectSession(s.session_id),
-      active: active === null && sessionId === s.session_id,
-    })),
-    ...(drafting ? [{ show: () => onSelectSession(null), active: active === null }] : []),
-    ...docs.map((d) => ({ show: () => onSelectDoc(docKey(d)), active: active === docKey(d) })),
-    ...(terminal ? [{ show: () => onSelectDoc(TERMINAL_TAB), active: active === TERMINAL_TAB }] : []),
-  ];
-  const at = order.findIndex((t) => t.active);
-  const cycle = (by: 1 | -1) => {
-    if (order.length === 0) return;
-    order[at === -1 ? (by === 1 ? 0 : order.length - 1) : (at + by + order.length) % order.length]!.show();
-  };
-  // A fixed list, so the hooks run in the same order every render.
-  for (const [i, id] of TAB_SHORTCUTS.entries()) {
-    useShortcut(id, () => order[i === 8 ? order.length - 1 : i]?.show(), shortcuts);
-  }
-  useShortcut("next-tab", () => cycle(1), shortcuts);
-  useShortcut("prev-tab", () => cycle(-1), shortcuts);
-  useShortcut("new-session", () => onSelectSession(null), shortcuts && !removed);
-  useShortcut("new-chat", () => onSelectSession(null), shortcuts && !removed);
-  // A session's × deletes it, so ⌘W closes only a file (or puts the terminals back); off otherwise, as its menu item is.
-  useShortcut("close-tab", () => active && onCloseDoc(active), shortcuts && !!active);
-
-  /** After a delete, the tab beside the deleted one shows (or a new session). */
-  function deleted(id: string) {
-    setDeleting(null);
-    if (id !== sessionId) return;
-    const at = sessions.findIndex((s) => s.session_id === id);
-    onSelectSession((sessions[at + 1] ?? sessions[at - 1])?.session_id ?? null);
-  }
-
-  return (
-    <>
-      <nav ref={strip} className="flex h-11 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2" aria-label="Open tabs">
-        {leading}
-        {sessions.map((s) => (
-          <SessionTab
-            key={s.session_id}
-            session={s}
-            selected={active === null && sessionId === s.session_id}
-            onSelect={() => onSelectSession(s.session_id)}
-            onDelete={(anchor) => setDeleting({ session: s, anchor })}
-          />
-        ))}
-        {drafting && (
-          <button
-            className={tabClass(active === null)}
-            aria-current={active === null ? "page" : undefined}
-            onClick={() => onSelectSession(null)}
-          >
-            <MessageSquare className="size-3.5 shrink-0" />
-            <span className="truncate">New session</span>
-          </button>
-        )}
-        {!removed && (
-          <Button
-            className="text-muted-foreground my-auto shrink-0"
-            size="icon-sm"
-            variant="ghost"
-            title={`New session (${hint("new-session")})`}
-            aria-label="New session"
-            onClick={() => onSelectSession(null)}
-          >
-            <Plus />
-          </Button>
-        )}
-        {(docs.length > 0 || terminal) && <span className="bg-border mx-1.5 h-4 w-px shrink-0" aria-hidden />}
-        {docs.map((d) => {
-          const key = docKey(d);
-          const name = d.path.split("/").pop() || d.path;
-          return (
-            <div
-              key={key}
-              className={tabClass(active === key)}
-              title={d.path}
-              onAuxClick={(e) => e.button === 1 && onCloseDoc(key)}
-            >
-              <button
-                className="flex min-w-0 items-center gap-2"
-                aria-current={active === key ? "page" : undefined}
-                onClick={() => onSelectDoc(key)}
-              >
-                <FileText className="size-3.5 shrink-0" />
-                <span className="truncate">{name}</span>
-              </button>
-              <button
-                className={tabClose(active === key)}
-                aria-label={`Close ${name}`}
-                title="Close"
-                onClick={() => onCloseDoc(key)}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          );
-        })}
-        {terminal && (
-          <div className={tabClass(active === TERMINAL_TAB)}>
-            <button
-              className="flex min-w-0 items-center gap-2"
-              aria-current={active === TERMINAL_TAB ? "page" : undefined}
-              onClick={() => onSelectDoc(TERMINAL_TAB)}
-            >
-              <SquareTerminal className="size-3.5 shrink-0" />
-              <span className="truncate">Terminal</span>
-            </button>
-            <button
-              className={tabClose(active === TERMINAL_TAB)}
-              aria-label="Back to the panel"
-              title="Back to the panel"
-              onClick={() => onCloseDoc(TERMINAL_TAB)}
-            >
-              <X className="size-3" />
-            </button>
-          </div>
-        )}
-        {trailing && (
-          <>
-            <span className="flex-1" />
-            {trailing}
-          </>
-        )}
-      </nav>
-      {confirm.mounted && confirming && (
-        <DeleteSession
-          key={confirming.session.session_id}
-          session={confirming.session}
-          anchor={confirming.anchor}
-          state={confirm.state}
-          onClose={() => setDeleting(null)}
-          onDeleted={() => deleted(confirming.session.session_id)}
-        />
-      )}
-    </>
-  );
-}
-
-/** A session's tab: a dot for its state (working, needs you, failed), its title, and delete. */
-function SessionTab({
-  session,
-  selected,
-  onSelect,
-  onDelete,
-}: {
-  session: SessionSummary;
-  selected: boolean;
-  onSelect(): void;
-  onDelete(anchor: DOMRect): void;
-}) {
-  const view = useHost((s) => s.sessions[session.session_id]);
-  const progress = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
-  const state = sessionState(session, view);
-  const dot = STATE_DOT[state];
-  const label = session.title || "Untitled session";
-  // While the agent works through a plan: its ring and tasks left of the total, as the Tasks button shows.
-  const count = progress && state === "working" ? planCount(view) : null;
-  const tasks = count && !count.done && !count.stopped ? count : null;
-  const said = tasks ? `${state}, ${tasks.left} of ${tasks.total} tasks left` : state;
-  return (
-    <div className={tabClass(selected)} title={dot ? `${label} · ${said}` : (session.title ?? undefined)}>
-      <button
-        className="flex min-w-0 items-center gap-2"
-        aria-label={dot ? `${label}, ${said}` : undefined}
-        aria-current={selected ? "page" : undefined}
-        onClick={onSelect}
-      >
-        {tasks ? (
-          <ProgressRing done={tasks.total - tasks.left} total={tasks.total} className="text-muted-foreground size-3" />
-        ) : (
-          dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />
-        )}
-        <span className="truncate">{label}</span>
-        {tasks && (
-          <span className="text-muted-foreground shrink-0 font-mono text-xs tabular-nums" data-testid="tab-tasks">
-            {`${tasks.left}/${tasks.total}`}
-          </span>
-        )}
-      </button>
-      <button
-        className={tabClose(selected)}
-        aria-label={`Delete ${label}`}
-        title="Delete session"
-        onClick={(e) => onDelete(e.currentTarget.getBoundingClientRect())}
-      >
-        <X className="size-3" />
-      </button>
-    </div>
-  );
-}
-
-/**
- * Confirm deleting a session, under its tab. The host refuses while the
- * agent is working; nothing is retried.
- */
-function DeleteSession({
-  session,
-  anchor,
-  state,
-  onClose,
-  onDeleted,
-}: {
-  session: SessionSummary;
-  anchor: DOMRect;
-  state: "open" | "closed";
-  onClose(): void;
-  onDeleted(): void;
-}) {
-  const controller = useController();
-  const online = useOnline();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const open = state === "open";
-  // What opened it (the tab's ×), read before Cancel takes focus.
-  const [opener] = useState(() => document.activeElement as HTMLElement | null);
-  // Closed, focus goes back to the ×; after a delete, to the tab now shown. Left on the closing popup, it falls to
-  // nothing.
-  useEffect(() => {
-    if (open) return;
-    const back = opener?.isConnected
-      ? opener
-      : document.querySelector<HTMLElement>('nav[aria-label="Open tabs"] [aria-current="page"]');
-    back?.focus({ preventScroll: true });
-  }, [open, opener]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !pending) onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, pending, onClose]);
-
-  async function remove() {
-    setPending(true);
-    setError(null);
-    try {
-      await controller.deleteSession(session.session_id);
-      onDeleted();
-    } catch (e) {
-      const busy = e && typeof e === "object" && "code" in e && e.code === "turn_in_progress";
-      setError(busy ? "The agent is still working. Stop it, then delete the session." : errorMessage(e));
-      setPending(false);
-    }
-  }
-
-  return (
-    <>
-      {open && <div className="fixed inset-0 z-40" onPointerDown={() => !pending && onClose()} />}
-      <div
-        role="alertdialog"
-        aria-label="Delete session"
-        className="bg-card presence-pop shadow-pop fixed z-50 flex w-72 origin-top-right flex-col gap-2 rounded-lg border p-3 text-xs"
-        data-state={state}
-        aria-hidden={!open || undefined}
-        inert={!open}
-        // Tab stays on its two buttons, never into the chat behind it.
-        onKeyDown={(e) => {
-          if (e.key !== "Tab") return;
-          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-          const edge = e.shiftKey ? buttons[0] : buttons[buttons.length - 1];
-          if (buttons.length && document.activeElement !== edge) return;
-          e.preventDefault();
-          (e.shiftKey ? buttons[buttons.length - 1] : buttons[0])?.focus();
-        }}
-        style={{
-          top: anchor.bottom + 6,
-          left: Math.max(8, Math.min(anchor.right - 288, window.innerWidth - 296)),
-        }}
-      >
-        <p>
-          Delete <span className="font-medium">{session.title || "Untitled session"}</span>? Its conversation will no
-          longer be available.
-        </p>
-        {error && <p className="text-destructive">{error}</p>}
-        <div className="flex justify-end gap-1.5">
-          {/* Focus lands on the safe choice, never the destructive one. */}
-          <Button size="xs" variant="ghost" autoFocus disabled={pending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => void remove()}>
-            Delete
-          </Button>
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -2160,8 +1939,6 @@ function TabPane({ active, children }: { active: boolean; children: React.ReactN
 
 /** The collapsed sidebar's width: a ghost icon button (28px), its padding and the border. */
 const RAIL = 41;
-/** The chat column beside an expanded browser. */
-const WIDE_CHAT = 400;
 
 /** The sidebar header's dot: there while the host is live; any other state has its own line below. */
 function LiveDot() {

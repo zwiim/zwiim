@@ -10,6 +10,7 @@ import {
   contextLine,
   contextSummary,
   filterChoices,
+  noModelMatch,
   lockedNote,
   needsConfirm,
   optionChips,
@@ -79,6 +80,8 @@ describe("session controls", () => {
     expect(filterChoices(v, "OPUS").map((x) => x.value)).toEqual(["opus", "claude-opus-4-8"]);
     expect(filterChoices(v, "4-8").map((x) => x.value)).toEqual(["claude-opus-4-8"]);
     expect(filterChoices(v, "quick").map((x) => x.value)).toEqual(["haiku"]);
+    expect(filterChoices(v, "gpt")).toEqual([]);
+    expect(noModelMatch("  gpt ")).toBe("No models match “gpt”.");
     expect(filterChoices(v, "xyz")).toEqual([]);
   });
 

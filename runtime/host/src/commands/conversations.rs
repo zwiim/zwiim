@@ -2067,7 +2067,7 @@ pub struct CreateChatDirResult {
 pub fn create_chat_dir_core(data_dir: &std::path::Path) -> Result<String, AppCommandError> {
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
     let unique = uuid::Uuid::new_v4().simple().to_string();
-    let dir = data_dir.join("chat-sessions").join(date).join(unique);
+    let dir = data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(date).join(unique);
     std::fs::create_dir_all(&dir).map_err(AppCommandError::io)?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -2090,6 +2090,88 @@ fn chat_dir_key(path: &std::path::Path) -> Option<(String, String)> {
     Some((date, uuid))
 }
 
+/// Whether `path` is a scratch directory made by [`create_chat_dir_core`]:
+/// exactly `<data_dir>/chat-sessions/<date>/<uuid>`. An older chat's folder
+/// path can come from a client, so only such a path is safe to delete.
+pub(crate) fn is_chat_scratch_dir(data_dir: &std::path::Path, path: &str) -> bool {
+    use std::path::Component;
+    std::path::Path::new(path)
+        .strip_prefix(data_dir.join(crate::constants::CHAT_SESSIONS_DIR))
+        .is_ok_and(|rest| {
+            let parts: Vec<_> = rest.components().collect();
+            parts.len() == 2 && parts.iter().all(|c| matches!(c, Component::Normal(_)))
+        })
+}
+
+/// The id a client holds for scratch dir `path`: its `<date>/<uuid>` tail.
+/// `None` unless `path` is a scratch dir (see [`is_chat_scratch_dir`]).
+pub(crate) fn chat_draft_id(data_dir: &std::path::Path, path: &str) -> Option<String> {
+    if !is_chat_scratch_dir(data_dir, path) {
+        return None;
+    }
+    chat_dir_key(std::path::Path::new(path)).map(|(date, uuid)| format!("{date}/{uuid}"))
+}
+
+/// `<YYYY-MM-DD>/<uuid>` as [`create_chat_dir_core`] makes it: a date and a
+/// 32-digit lowercase hex id, nothing else, so it never forms any other path.
+fn parse_chat_draft_id(id: &str) -> Option<(&str, &str)> {
+    let (date, uuid) = id.split_once('/')?;
+    let date_ok = date.len() == 10
+        && date
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() });
+    let uuid_ok = uuid.len() == 32 && uuid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (date_ok && uuid_ok).then_some((date, uuid))
+}
+
+/// The scratch directory a client's draft id names: one made by
+/// [`create_chat_dir_core`] that no Chat folder has taken. A client never gives
+/// a path, only the id, and anything else is refused.
+pub(crate) async fn resolve_chat_draft(
+    conn: &sea_orm::DatabaseConnection,
+    data_dir: &std::path::Path,
+    draft_id: &str,
+) -> Result<String, crate::protocol::error::ZwiimError> {
+    use crate::protocol::error::ZwiimError;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let (date, uuid) = parse_chat_draft_id(draft_id)
+        .ok_or_else(|| ZwiimError::invalid_input("draft_id is not a draft"))?;
+    // Found by listing what the Host made, never by joining the client's id
+    // onto a path.
+    let entry = |dir: &std::path::Path, name: &str| {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .find(|e| e.file_name().to_str() == Some(name))
+            .map(|e| e.path())
+    };
+    let dir = entry(&data_dir.join(crate::constants::CHAT_SESSIONS_DIR), date)
+        .and_then(|day| entry(&day, uuid))
+        .ok_or_else(|| ZwiimError::not_found("No such draft"))?;
+    let path = dir.to_string_lossy().to_string();
+    let is_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    if !is_chat_scratch_dir(data_dir, &path) || !is_dir {
+        return Err(ZwiimError::not_found("No such draft"));
+    }
+    let key = chat_dir_key(&dir);
+    let live = folder_service::list_live_chat_folder_paths(conn)
+        .await
+        .map_err(AppCommandError::from)?
+        .iter()
+        .any(|p| chat_dir_key(std::path::Path::new(p)) == key);
+    let any_row = crate::db::entities::folder::Entity::find()
+        .filter(crate::db::entities::folder::Column::Path.eq(path.as_str()))
+        .one(conn)
+        .await
+        .map_err(|e| AppCommandError::from(crate::db::error::DbError::from(e)))?
+        .is_some();
+    if live || any_row {
+        return Err(ZwiimError::invalid_input("That draft is already in use"));
+    }
+    Ok(path)
+}
+
 /// Reclaim orphaned chat scratch directories under
 /// `<data_dir>/chat-sessions/<date>/<uuid>/`. A chat draft eagerly mints a
 /// scratch dir (see [`create_chat_dir_core`]) the moment "no-folder mode" is
@@ -2109,6 +2191,37 @@ pub async fn gc_orphan_chat_dirs_core(
     gc_orphan_chat_dirs_core_with_threshold(conn, data_dir, CHAT_SCRATCH_STALE).await
 }
 
+/// Retire live Chat folders that no conversation lives in and that are older
+/// than `stale`: what a free start leaves when the Host stops between making
+/// the folder and its first session. The sweep then reclaims their directories.
+async fn retire_chat_folders_without_a_conversation(
+    conn: &sea_orm::DatabaseConnection,
+    stale: std::time::Duration,
+) -> Result<(), AppCommandError> {
+    use crate::db::entities::folder;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let used = sea_orm::sea_query::Query::select()
+        .column(conversation::Column::FolderId)
+        .from(conversation::Entity)
+        .and_where(conversation::Column::DeletedAt.is_null())
+        .to_owned();
+    let cutoff = chrono::Utc::now() - stale;
+    let empty = folder::Entity::find()
+        .filter(folder::Column::Kind.eq(FolderKind::Chat))
+        .filter(folder::Column::DeletedAt.is_null())
+        .filter(folder::Column::CreatedAt.lte(cutoff))
+        .filter(folder::Column::Id.not_in_subquery(used))
+        .all(conn)
+        .await
+        .map_err(|e| AppCommandError::from(crate::db::error::DbError::from(e)))?;
+    for chat in empty {
+        folder_service::soft_delete_folder(conn, chat.id)
+            .await
+            .map_err(AppCommandError::from)?;
+    }
+    Ok(())
+}
+
 /// [`gc_orphan_chat_dirs_core`] with the staleness threshold injected, for tests.
 /// A zero `stale` forces every dir to count as stale (deterministic, independent
 /// of clock/mtime resolution); the production entry point always passes
@@ -2118,7 +2231,8 @@ pub(crate) async fn gc_orphan_chat_dirs_core_with_threshold(
     data_dir: &std::path::Path,
     stale: std::time::Duration,
 ) -> Result<usize, AppCommandError> {
-    let root = data_dir.join("chat-sessions");
+    retire_chat_folders_without_a_conversation(conn, stale).await?;
+    let root = data_dir.join(crate::constants::CHAT_SESSIONS_DIR);
     if !root.is_dir() {
         return Ok(0);
     }
@@ -3406,7 +3520,7 @@ mod tests {
             "under data dir: {path}"
         );
         assert!(
-            path.contains("chat-sessions"),
+            path.contains(crate::constants::CHAT_SESSIONS_DIR),
             "date-grouped under chat-sessions: {path}"
         );
         // Two calls mint distinct directories (uuid segment).
@@ -3516,6 +3630,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn gc_reclaims_an_unused_draft_with_its_attachments() {
+        let db = fresh_in_memory_db().await;
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        let draft = create_chat_dir_core(data_dir.path()).expect("prepare dir");
+        crate::attachments::store(std::path::Path::new(&draft), "a.txt", b"x")
+            .await
+            .expect("store");
+        let id = chat_draft_id(data_dir.path(), &draft).expect("draft id");
+        assert_eq!(
+            resolve_chat_draft(&db.conn, data_dir.path(), &id).await.expect("resolve"),
+            draft
+        );
+
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::ZERO,
+        )
+        .await
+        .expect("gc");
+
+        assert_eq!(removed, 1);
+        assert!(!std::path::Path::new(&draft).exists());
+        assert_eq!(
+            resolve_chat_draft(&db.conn, data_dir.path(), &id)
+                .await
+                .expect_err("gone")
+                .code,
+            "not_found"
+        );
+    }
+
+    #[tokio::test]
     async fn gc_spares_live_chat_dir() {
         let db = fresh_in_memory_db().await;
         let data_dir = tempfile::tempdir().expect("tempdir");
@@ -3567,6 +3714,42 @@ mod tests {
             !std::path::Path::new(&res.folder.path).exists(),
             "post-delete scratch dir removed"
         );
+    }
+
+    #[tokio::test]
+    async fn gc_retires_a_chat_folder_no_conversation_lives_in() {
+        let db = fresh_in_memory_db().await;
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        // A free start that was interrupted after making the folder.
+        let dir = create_chat_dir_core(data_dir.path()).expect("prepare dir");
+        folder_service::add_chat_folder(&db.conn, &dir)
+            .await
+            .expect("folder");
+
+        // Fresh: a start may be under way, so it is spared.
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::from_secs(600),
+        )
+        .await
+        .expect("gc");
+        assert_eq!(removed, 0);
+        assert!(std::path::Path::new(&dir).is_dir());
+
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::ZERO,
+        )
+        .await
+        .expect("gc");
+        assert_eq!(removed, 1, "the empty folder's directory is reclaimed");
+        assert!(!std::path::Path::new(&dir).exists());
+        assert!(folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .expect("live")
+            .is_empty());
     }
 
     #[tokio::test]

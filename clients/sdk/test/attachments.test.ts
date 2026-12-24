@@ -72,4 +72,33 @@ describe("uploadAttachment", () => {
     expect(MUTATING_OPS.has("attachments.upload")).toBe(true);
     expect(CLIENT_CAPABILITIES).toContain("attachments");
   });
+
+  it("stores into a free session's folder when given its session", async () => {
+    const request = vi.fn().mockResolvedValue({ attachment_id: "k3F9a2Qx" });
+    await uploadAttachment({ request } as never, { session_id: "s1" }, "a.pdf", "QUJD");
+    expect(request).toHaveBeenCalledWith(
+      "attachments.upload",
+      { session_id: "s1", name: "a.pdf", data: "QUJD" },
+      { timeoutMs: UPLOAD_TIMEOUT_MS },
+    );
+  });
+
+  it("stores into a draft, started or added to, and answers its id", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValue({ attachment_id: "k3F9a2Qx", draft_id: "2026-12-24/0123456789abcdef0123456789abcdef" });
+    const started = await uploadAttachment({ request } as never, { draft: true }, "a.pdf", "QUJD");
+    expect(started.draft_id).toBe("2026-12-24/0123456789abcdef0123456789abcdef");
+    expect(request).toHaveBeenLastCalledWith(
+      "attachments.upload",
+      { draft: true, name: "a.pdf", data: "QUJD" },
+      { timeoutMs: UPLOAD_TIMEOUT_MS },
+    );
+    await uploadAttachment({ request } as never, { draft_id: started.draft_id! }, "b.pdf", "QUJD");
+    expect(request).toHaveBeenLastCalledWith(
+      "attachments.upload",
+      { draft_id: started.draft_id, name: "b.pdf", data: "QUJD" },
+      { timeoutMs: UPLOAD_TIMEOUT_MS },
+    );
+  });
 });

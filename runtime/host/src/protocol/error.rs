@@ -391,6 +391,16 @@ impl ZwiimError {
         )
     }
 
+    /// The operation needs the session's workspace (its files, branch or
+    /// worktree); a free session has none.
+    pub fn free_session() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "free_session",
+            "A session without a workspace cannot do this",
+        )
+    }
+
     /// The repository has no `script` (`setup` / `run`) to run; it is set
     /// in its settings.
     pub fn script_not_set(script: &str) -> Self {

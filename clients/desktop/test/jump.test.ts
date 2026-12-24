@@ -16,6 +16,18 @@ describe("jump to what needs you", () => {
     expect(needingYou(byWorkspace, [ws("a"), ws("b")], null).map((c) => c.sessionId)).toEqual(["a1", "b1", "b3"]);
   });
 
+  it("puts the chats with no workspace after the worktrees, or first while a chat is shown", () => {
+    const chats = [s("c1", "needs_you"), s("c2"), s("c3", "needs_you")];
+    const ids = (shown: string | null, first: boolean) =>
+      needingYou(byWorkspace, [ws("a"), ws("b")], shown, chats, first).map((c) => [c.workspaceId, c.sessionId]);
+    expect(ids("a", false)).toEqual([["a", "a1"], ["b", "b1"], ["b", "b3"], [null, "c1"], [null, "c3"]]);
+    expect(ids(null, true)).toEqual([[null, "c1"], [null, "c3"], ["a", "a1"], ["b", "b1"], ["b", "b3"]]);
+    // ⌘J from a chat goes on to the next, then out to the worktrees, then round.
+    const waiting = needingYou(byWorkspace, [ws("a"), ws("b")], null, chats, true);
+    expect(nextNeedingYou(waiting, "c1")?.sessionId).toBe("c3");
+    expect(nextNeedingYou(waiting, "c3")).toMatchObject({ workspaceId: "a", sessionId: "a1" });
+  });
+
   it("goes to the next one after the chat shown, wrapping, and nowhere when none waits", () => {
     const waiting = needingYou(byWorkspace, [ws("a"), ws("b")], "a");
     expect(nextNeedingYou(waiting, "a2")?.sessionId).toBe("a1");

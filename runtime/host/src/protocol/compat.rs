@@ -1062,13 +1062,56 @@ use serde::{Deserialize, Serialize};
 /// it): `site` the one signed in to (while
 /// open) or now signed in (on closing), `error` when it could not be.
 ///
-/// 69 (refused `/clear`): Claude Code refuses a typed `/clear`, `/reset` or
+/// 69 (free sessions): a session can run with no workspace. `session.start`
+/// without `workspace_id` makes a free session: the Host runs the agent in a
+/// scratch folder of its own (`workspace_id` absent or null alike). The
+/// session has no workspace, so files, Git and terminals, which are addressed
+/// by `workspace_id`, cannot reach it; plan hand-off, retry, continue and
+/// revert refuse it with `free_session`. Its messages, history, options,
+/// stop and delete work as for any session, and `session.send` resumes it.
+/// `attachments.upload` takes `session_id` instead of `workspace_id` and
+/// stores into that session's folder. A first message's attachments go to a
+/// draft, a scratch folder made before the session: `draft: true` makes one
+/// and the answer carries its `draft_id`, `draft_id` adds to it, and
+/// `session.start` without `workspace_id` takes `draft_id` and runs in that
+/// folder, resolving the message's `attachment` blocks there. Exactly one of
+/// `workspace_id`, `session_id`, `draft` and `draft_id` is given to
+/// `attachments.upload` (`invalid_request` otherwise). A `draft_id` is the
+/// draft's `<date>/<uuid>`, never a path: anything else is `invalid_input`, a
+/// missing draft `not_found`, and a draft a session already runs in
+/// `invalid_input`. `session.start` with both `draft_id` and `workspace_id` is
+/// `invalid_input`. A start that fails leaves its draft for a retry. Drafts
+/// are not limited in number: an unsent draft is reclaimed at the next Host
+/// start, and not before. A free session is on the host feed like any other,
+/// in `session.changed` and the snapshot with `workspace_id: null`, and
+/// `session.removed` carries `workspace_id: null` for it. Older clients drop
+/// sessions with no workspace.
+///
+/// A free session moves into a worktree by `session.fork` with target
+/// `worktree` and `workspace_id` naming an existing worktree (`invalid_input`
+/// when missing, or given with another target; `root_workspace` for a root,
+/// `not_found` for an unknown one, `workspace_removed` for a removed one).
+/// Only the last exchange of a free session can go, and only a free session
+/// can use `worktree` (`fork_unavailable` otherwise); the other targets
+/// refuse a free session with `free_session`. A chat moves once: while the
+/// session it went to lives, `worktree` is refused with `fork_unavailable`
+/// and left out of `fork_targets`. The new session is as any fork's (idle,
+/// holding the transcript, agent changeable until its first message) but
+/// keeps the source's title (with none, it is left to be titled as any new
+/// session is) and the worktree's files as they are. The free session stays,
+/// idle, its agent released. A free session's `fork_targets` is `["worktree"]`
+/// on its last exchange. Its summary (`session.changed`, the snapshot) and
+/// its `session.history` gain `moved_to {session_id, workspace_id, title}`,
+/// naming the newest live session forked from it into a live worktree; absent
+/// from the summary, `null` in the history, while it has not moved.
+///
+/// 70 (refused `/clear`): Claude Code refuses a typed `/clear`, `/reset` or
 /// `/new`, whose new conversation a reopened chat can't follow. The turn ends
 /// with the error code `turn_failed_clear_unsupported`, the session kept, so a
 /// client can offer a new chat. Older clients show its message. A prompt
 /// refused for a reached usage or spend limit ends the turn the same way,
 /// with `turn_failed_usage_limit` and the agent's own message.
-pub const PROTOCOL_REVISION: u32 = 69;
+pub const PROTOCOL_REVISION: u32 = 70;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1156,6 +1199,7 @@ pub const CAPABILITIES: &[&str] = &[
     "connector.import",
     "settings.delegation",
     "device.pair_approval",
+    "session.free",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1541,15 +1585,21 @@ mod tests {
     }
 
     #[test]
+    fn free_sessions_are_revision_69() {
+        assert!(CAPABILITIES.contains(&"session.free"));
+        const _: () = assert!(PROTOCOL_REVISION >= 69);
+    }
+
+    #[test]
     fn the_browser_downloads_list_is_revision_68() {
         // `browser.downloads.list`.
         const _: () = assert!(PROTOCOL_REVISION >= 68);
     }
 
     #[test]
-    fn the_refused_clear_code_is_revision_69() {
+    fn the_refused_clear_code_is_revision_70() {
         // `turn_failed_clear_unsupported`.
-        const _: () = assert!(PROTOCOL_REVISION >= 69);
+        const _: () = assert!(PROTOCOL_REVISION >= 70);
     }
 
     #[test]

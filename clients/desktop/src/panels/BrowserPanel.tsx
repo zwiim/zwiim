@@ -79,8 +79,8 @@ export function BrowserPanel({
   wide = false,
   onWide,
 }: {
-  /** The workspace on screen: where a page's file input picks from. */
-  workspaceId: string;
+  /** The workspace on screen: where a page's file input picks from. Null: a chat with no workspace, which has no files to give a page. */
+  workspaceId: string | null;
   /** The chat on screen: its tabs show first, and a new tab is its own. */
   sessionId: string | null;
   /** On screen; a hidden panel streams nothing. */
@@ -112,7 +112,7 @@ export function BrowserPanel({
   // had its own.
   const [ownProfile, setOwnProfile] = useState(false);
   useEffect(() => {
-    if (!profiles) return;
+    if (!profiles || workspaceId === null) return;
     let gone = false;
     controller.client.request("repository.settings.get", { workspace_id: workspaceId }).then(
       (s) => !gone && setOwnProfile(s.values["browser.profile"] === "own"),
@@ -139,7 +139,8 @@ export function BrowserPanel({
   const { steps, more, older } = useBrowserSteps(sessionId, active);
   const replay = useReplay(steps, sessionId);
   const working = useHost((s) => {
-    const summary = sessionId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId) : undefined;
+    const listed = workspaceId === null ? s.freeSessions : s.sessionsByWorkspace[workspaceId];
+    const summary = sessionId ? listed?.find((x) => x.session_id === sessionId) : undefined;
     return summary ? isSessionWorking(summary, s.sessions[summary.session_id]) : false;
   });
 
@@ -262,6 +263,7 @@ export function BrowserPanel({
   // first, then dropped by id (design 7.6).
   const dropFiles = (t: BrowserTab, at: { x: number; y: number }, files: File[]) =>
     run(async () => {
+      if (workspaceId === null) return;
       const ids: string[] = [];
       for (const f of files) {
         const up = await uploadAttachment(controller.client, workspaceId, f.name, await readBase64(f));
@@ -464,7 +466,8 @@ export function BrowserPanel({
                 pick={tabUiRequests(browser, tab.tab_id).find(isPick)}
                 disabled={!online}
                 onShortcut={shortcut}
-                onDropFiles={(at, files) => void dropFiles(tab, at, files)}
+                // A chat with no workspace has none to carry a file through.
+                onDropFiles={workspaceId === null ? undefined : (at, files) => void dropFiles(tab, at, files)}
                 onDropPath={(at, file) => void dropPath(tab, at, file)}
                 onAnswer={(r, answer) => void answerUi(r, answer)}
                 onMenu={(a) => {
@@ -606,7 +609,7 @@ function PageRequest({
 }: {
   panel: React.RefObject<HTMLDivElement | null>;
   request: BrowserUiRequest;
-  workspaceId: string;
+  workspaceId: string | null;
   disabled: boolean;
   onAnswer: Answer;
 }) {
@@ -618,7 +621,11 @@ function PageRequest({
     case "auth":
       return <SignIn request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     case "file_chooser":
-      return <FileChooser request={request} workspaceId={workspaceId} disabled={disabled} onAnswer={onAnswer} />;
+      return workspaceId === null ? (
+        <NoFilesChooser disabled={disabled} onAnswer={onAnswer} />
+      ) : (
+        <FileChooser request={request} workspaceId={workspaceId} disabled={disabled} onAnswer={onAnswer} />
+      );
     case "site":
       return <SiteQuestion request={request} focus={focus} disabled={disabled} onAnswer={onAnswer} />;
     // Drawn by the view, where the element is.
@@ -790,6 +797,22 @@ function SignIn({ request, focus, disabled, onAnswer }: { request: AuthRequest; 
         </Button>
         <Button type="submit" size="sm" disabled={busy}>
           Sign in
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** A page's file input in a chat with no workspace, which has no files to give it. */
+function NoFilesChooser({ disabled, onAnswer }: { disabled: boolean; onAnswer: Answer }) {
+  const { busy, send } = useAnswer(disabled, onAnswer);
+  const cancel = () => void send({ kind: "file_chooser", accept: false });
+  return (
+    <Sheet label="Choose a file" onAccept={cancel} onCancel={cancel}>
+      <p className="text-muted-foreground text-ui">This chat has no workspace, so it has no files to give the page.</p>
+      <div className="flex justify-end">
+        <Button type="submit" size="sm" disabled={busy}>
+          OK
         </Button>
       </div>
     </Sheet>

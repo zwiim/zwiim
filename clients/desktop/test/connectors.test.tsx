@@ -19,6 +19,7 @@ import {
 import { openLink, pickFolder } from "@/lib/bridge";
 import { HostProvider, RemoteHostContext } from "@/lib/host-context";
 import {
+  allowedHere,
   byWeight,
   callOutcome,
   customLimit,
@@ -26,6 +27,7 @@ import {
   heavy,
   isLocalUrl,
   limitThatFits,
+  notInChatsLine,
   rootOf,
   sessionCost,
   shownGrant,
@@ -170,6 +172,26 @@ describe("connector helpers", () => {
       e: [grant({ workspace_id: null })],
     };
     expect(sessionCost(connectors, grants, "w1")).toBe(9000);
+  });
+
+  it("reads a chat against every-workspace grants only", () => {
+    expect(rootOf([workspace("w1"), workspace("w2", "w1")], null)).toBeNull();
+    const own = grant({ workspace_id: "w1" });
+    const all = grant({ grant_id: 2, workspace_id: null });
+    expect(allowedHere([own], null)).toBe(false);
+    expect(allowedHere([own, all], null)).toBe(true);
+    expect(shownGrant([own], null)).toBeNull();
+    expect(shownGrant([own, all], null)).toBe(all);
+    expect(shownGrant([own, all], "w1")).toBe(own);
+    expect(sessionCost([connector({ connector_id: "a", tools_used: 700 })], { a: [own] }, null)).toBe(0);
+    expect(sessionCost([connector({ connector_id: "a", tools_used: 700 })], { a: [all] }, null)).toBe(700);
+  });
+
+  it("says why a connector is not on in a chat", () => {
+    const spaces = [workspace("w1"), workspace("w3")];
+    expect(notInChatsLine([], spaces)).toBe("Not allowed anywhere yet");
+    expect(notInChatsLine([grant({ workspace_id: "w1" }), grant({ workspace_id: "w3" })], spaces)).toBe("Only in zwiim, w3");
+    expect(notInChatsLine([grant({ workspace_id: "gone" })], spaces)).toBe("Only in some workspaces");
   });
 
   it("guesses a name from the address, and knows a local server", () => {
@@ -343,6 +365,7 @@ async function mount(
   ui: "dialog" | "button" = "dialog",
   groups: "open" | "closed" = "open",
   remote = false,
+  workspaceId: string | null = "w2",
 ) {
   const client = new HostClient({ transport: t });
   const controller = new HostController(client);
@@ -351,7 +374,11 @@ async function mount(
   render(
     <HostProvider value={controller}>
       <RemoteHostContext.Provider value={remote}>
-        {ui === "dialog" ? <ConnectorsDialog workspaceId="w2" onClose={() => {}} /> : <ConnectorsButton workspaceId="w2" />}
+        {ui === "dialog" ? (
+          <ConnectorsDialog workspaceId={workspaceId} onClose={() => {}} />
+        ) : (
+          <ConnectorsButton workspaceId={workspaceId} />
+        )}
       </RemoteHostContext.Provider>
     </HostProvider>,
   );
@@ -1040,6 +1067,19 @@ describe("ConnectorsDialog", () => {
     }
   });
 
+  it("the plug in a chat counts only the connectors on for every workspace", async () => {
+    const { t } = connectorHost({
+      connectors: [connector(), connector({ connector_id: "c2", name: "Sentry" })],
+      grants: [grant()],
+    });
+    t.handlers["connector.grant.list"] = (p: { connector_id: string }) => ({
+      grants: p.connector_id === "c1" ? [grant()] : [grant({ grant_id: 2, workspace_id: null })],
+    });
+    await mount(t, "button", "open", false, null);
+    expect(screen.getByRole("button", { name: "Connectors, 1 on" })).toBeTruthy();
+    expect(screen.getByTestId("connectors-badge").textContent).toBe("1");
+  });
+
   it("the plug is hidden for a Host from before connectors", async () => {
     const t = new FakeTransport();
     t.handlers["connector.list"] = () => {
@@ -1048,6 +1088,88 @@ describe("ConnectorsDialog", () => {
     await mount(t, "button");
     await act(async () => {});
     expect(screen.queryByRole("button", { name: /Connectors/ })).toBeNull();
+  });
+});
+
+describe("ConnectorsDialog in a chat", () => {
+  const two = () =>
+    connectorHost({
+      connectors: [connector(), connector({ connector_id: "c2", name: "Sentry", slug: "sentry" })],
+      grants: [],
+    });
+  /** c1 is limited to a workspace, c2 is on for every workspace. */
+  const grantsFor = (t: FakeTransport) => {
+    t.handlers["connector.grant.list"] = (p: { connector_id: string }) => ({
+      grants: [p.connector_id === "c1" ? grant({ workspace_id: "w1" }) : grant({ grant_id: 2, workspace_id: null })],
+    });
+  };
+
+  it("lists what is on for every workspace under In chats, and the rest under Not on in chats, with why", async () => {
+    const { t } = two();
+    grantsFor(t);
+    await mount(t, "dialog", "closed", false, null);
+    expect(screen.getByRole("heading", { name: /^In chats\s*1$/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Not on in chats\s*1$/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Other workspaces/ })).toBeNull();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Only in zwiim");
+    expect(screen.getByTestId("connector-c2").textContent).toContain("3 tools");
+  });
+
+  it("says a connector allowed nowhere is not allowed anywhere yet", async () => {
+    const { t } = two();
+    t.handlers["connector.grant.list"] = () => ({ grants: [] });
+    await mount(t, "dialog", "closed", false, null);
+    expect(screen.getByRole("heading", { name: /^Not on in chats\s*2$/ })).toBeTruthy();
+    expect(screen.getByTestId("connector-c1").textContent).toContain("Not allowed anywhere yet");
+  });
+
+  it("Reach offers only every workspace and nowhere, and says what a chat gets", async () => {
+    const { t, state } = connectorHost({ grants: [grant({ workspace_id: "w1" })] });
+    await mount(t, "dialog", "closed", false, null);
+    const group = screen.getByRole("radiogroup", { name: "Allowed in" });
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Nowhere", "All workspaces and chats"]);
+    expect(screen.getByRole("radio", { name: "Nowhere", checked: true })).toBeTruthy();
+    expect(screen.getByText("Chats use the connectors that are on for every workspace.")).toBeTruthy();
+    expect(screen.getByText("Ready, but chats can't use it yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "All workspaces and chats" }));
+    await tick();
+    expect(ops(t, "connector.grant.set")).toEqual([{ connector_id: "c1", default_policy: "ask", new_tools: "ask" }]);
+    expect(state.grants.map((g) => g.workspace_id).sort()).toEqual([null, "w1"]);
+    expect(screen.getByText("Ready for agents in chats and every workspace.")).toBeTruthy();
+  });
+
+  it("adds a connector with no workspace, so it is on for every workspace", async () => {
+    const { t, state } = connectorHost({ connectors: [], grants: [] });
+    t.handlers["connector.create"] = () => {
+      const made = connector({ connector_id: "c2", name: "Exa" });
+      state.connectors = [made];
+      return { connector: made, validation_error: null };
+    };
+    await mount(t, "dialog", "closed", false, null);
+    fireEvent.click(screen.getByRole("button", { name: "Add connector", pressed: false }));
+    await tick();
+    fireEvent.click(screen.getByRole("button", { name: /^Exa/ }));
+    expect(screen.getByText("Agents in chats and every workspace can use it once it's added")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add Exa" }));
+    await tick();
+    expect(ops(t, "connector.grant.set")).toEqual([{ connector_id: "c2", default_policy: "ask", new_tools: "ask" }]);
+  });
+});
+
+describe("Reach in a workspace and chats", () => {
+  it("says every workspace also covers chats, on a Host that has them", async () => {
+    const { t } = connectorHost();
+    await mount(t, "dialog", "closed");
+    expect(screen.getByText("Chats use the connectors that are on for every workspace.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "All workspaces" })).toBeTruthy();
+  });
+
+  it("says nothing of chats on a Host without them", async () => {
+    const { t } = connectorHost();
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "session.free") });
+    await mount(t, "dialog", "closed");
+    expect(screen.queryByText(/^Chats use/)).toBeNull();
   });
 });
 

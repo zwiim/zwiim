@@ -71,6 +71,12 @@ describe("chats", () => {
     expect(chatRows("flaky", chats).map((r) => r.title)).toEqual(["Fix flaky test"]);
     expect(chatRows("pune", chats)).toHaveLength(2);
   });
+
+  it("lists a chat with no workspace, which opens without one", () => {
+    const rows = chatRows("", [chat("c", "Regex for logs", "2026-03-01", { workspaceId: null, where: "No workspace", state: "needs you" })]);
+    expect(rows[0]).toMatchObject({ subtitle: "No workspace · needs you", run: { kind: "chat", workspaceId: null, sessionId: "c" } });
+    expect(chatRows("no workspace", [chat("c", "Regex for logs", "2026-03-01", { workspaceId: null, where: "No workspace" })])).toHaveLength(1);
+  });
 });
 
 describe("worktrees", () => {

@@ -24,6 +24,7 @@ export function TasksButton({
   root,
   archived,
   cardShown,
+  free = false,
   onOpenSession,
   onNotice,
 }: {
@@ -34,6 +35,8 @@ export function TasksButton({
   archived: boolean;
   /** The can't-reach card shows: it offers what to do, so the list holds no Continue. */
   cardShown: boolean;
+  /** A free session: it has no workspace, so the Host cannot continue its plan in a new session. */
+  free?: boolean;
   /** A session the plan was continued in, in this workspace. */
   onOpenSession(id: string): void;
   /** What a refused Continue says, for the composer's notice slot; null clears it. */
@@ -73,7 +76,7 @@ export function TasksButton({
     ? `Tasks, all ${total} done`
     : `Tasks, ${left} of ${total} left${count.stopped ? ", stopped" : ""}`;
   const reason = root ? ROOT_REASON : archived ? ARCHIVED_REASON : null;
-  const footer = count.stopped && canContinue && !cardShown && (
+  const footer = count.stopped && canContinue && !cardShown && !free && (
     <div className="border-t px-3.5 py-2.5 text-xs" data-testid="tasks-footer">
       <div className="flex items-center gap-2">
         <span className="text-muted-foreground min-w-0 flex-1">A new chat gets the tasks left and the full history.</span>

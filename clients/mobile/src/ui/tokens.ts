@@ -198,6 +198,18 @@ export const SCRIM = "rgba(0,0,0,0.45)";
 /** The smallest tap target, in points: buttons, rows and fields are at least this tall, icon buttons this wide. */
 export const TAP = 44;
 
+/** A picker list's tallest share of the screen, so its sheet keeps the title and search on a small phone. */
+export const SHEET_LIST_MAX = 0.6;
+
+/** Room added above and below a text link in a header, so it is as easy to hit as a TAP-high row. */
+export const HIT_SLOP_LINK = { top: 11, bottom: 11 } as const;
+
+/** The start row at the top of the Sessions tab's lists: its round icon well and the well's accent tint. */
+export const startRow = { well: 36, wellAlpha: 0.12 } as const;
+
+/** A segmented switch (DESIGN.md, Screen 4): a `surface` track, the chosen segment `raised`. */
+export const segmented = { height: 36, inset: 2 } as const;
+
 /** The session's side button (DESIGN.md, Screen 5): a pill on the right edge, rounded on the left. */
 export const sideButton = { width: TAP, radius: 18 } as const;
 
