@@ -2103,6 +2103,64 @@ pub(crate) fn is_chat_scratch_dir(data_dir: &std::path::Path, path: &str) -> boo
         })
 }
 
+/// The id a client holds for scratch dir `path`: its `<date>/<uuid>` tail.
+/// `None` unless `path` is a scratch dir (see [`is_chat_scratch_dir`]).
+pub(crate) fn chat_draft_id(data_dir: &std::path::Path, path: &str) -> Option<String> {
+    if !is_chat_scratch_dir(data_dir, path) {
+        return None;
+    }
+    chat_dir_key(std::path::Path::new(path)).map(|(date, uuid)| format!("{date}/{uuid}"))
+}
+
+/// `<YYYY-MM-DD>/<uuid>` as [`create_chat_dir_core`] makes it: a date and a
+/// 32-digit lowercase hex id, nothing else, so it never forms any other path.
+fn parse_chat_draft_id(id: &str) -> Option<(&str, &str)> {
+    let (date, uuid) = id.split_once('/')?;
+    let date_ok = date.len() == 10
+        && date
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() });
+    let uuid_ok = uuid.len() == 32 && uuid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (date_ok && uuid_ok).then_some((date, uuid))
+}
+
+/// The scratch directory a client's draft id names: one made by
+/// [`create_chat_dir_core`] that no Chat folder has taken. A client never gives
+/// a path, only the id, and anything else is refused.
+pub(crate) async fn resolve_chat_draft(
+    conn: &sea_orm::DatabaseConnection,
+    data_dir: &std::path::Path,
+    draft_id: &str,
+) -> Result<String, crate::protocol::error::ZwiimError> {
+    use crate::protocol::error::ZwiimError;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let (date, uuid) = parse_chat_draft_id(draft_id)
+        .ok_or_else(|| ZwiimError::invalid_input("draft_id is not a draft"))?;
+    let dir = data_dir.join(crate::constants::CHAT_SESSIONS_DIR).join(date).join(uuid);
+    let path = dir.to_string_lossy().to_string();
+    let is_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    if !is_chat_scratch_dir(data_dir, &path) || !is_dir {
+        return Err(ZwiimError::not_found("No such draft"));
+    }
+    let key = chat_dir_key(&dir);
+    let live = folder_service::list_live_chat_folder_paths(conn)
+        .await
+        .map_err(AppCommandError::from)?
+        .iter()
+        .any(|p| chat_dir_key(std::path::Path::new(p)) == key);
+    let any_row = crate::db::entities::folder::Entity::find()
+        .filter(crate::db::entities::folder::Column::Path.eq(path.as_str()))
+        .one(conn)
+        .await
+        .map_err(|e| AppCommandError::from(crate::db::error::DbError::from(e)))?
+        .is_some();
+    if live || any_row {
+        return Err(ZwiimError::invalid_input("That draft is already in use"));
+    }
+    Ok(path)
+}
+
 /// Reclaim orphaned chat scratch directories under
 /// `<data_dir>/chat-sessions/<date>/<uuid>/`. A chat draft eagerly mints a
 /// scratch dir (see [`create_chat_dir_core`]) the moment "no-folder mode" is
@@ -3558,6 +3616,39 @@ mod tests {
         // Emptied date bucket is cleaned up too.
         let date_dir = std::path::Path::new(&orphan).parent().expect("date dir");
         assert!(!date_dir.exists(), "emptied date bucket removed");
+    }
+
+    #[tokio::test]
+    async fn gc_reclaims_an_unused_draft_with_its_attachments() {
+        let db = fresh_in_memory_db().await;
+        let data_dir = tempfile::tempdir().expect("tempdir");
+        let draft = create_chat_dir_core(data_dir.path()).expect("prepare dir");
+        crate::attachments::store(std::path::Path::new(&draft), "a.txt", b"x")
+            .await
+            .expect("store");
+        let id = chat_draft_id(data_dir.path(), &draft).expect("draft id");
+        assert_eq!(
+            resolve_chat_draft(&db.conn, data_dir.path(), &id).await.expect("resolve"),
+            draft
+        );
+
+        let removed = gc_orphan_chat_dirs_core_with_threshold(
+            &db.conn,
+            data_dir.path(),
+            std::time::Duration::ZERO,
+        )
+        .await
+        .expect("gc");
+
+        assert_eq!(removed, 1);
+        assert!(!std::path::Path::new(&draft).exists());
+        assert_eq!(
+            resolve_chat_draft(&db.conn, data_dir.path(), &id)
+                .await
+                .expect_err("gone")
+                .code,
+            "not_found"
+        );
     }
 
     #[tokio::test]

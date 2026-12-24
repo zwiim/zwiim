@@ -22,7 +22,7 @@ the version; its store build numbers are listed under Compatibility.
 - None.
 
 ### Compatibility
-- Protocol revision 69, capability `session.free`: `session.start`'s `workspace_id` is optional (absent or null starts a free session). `attachments.upload` takes `session_id` instead of `workspace_id` (exactly one) and stores into that session's folder. The host feed lists a free session in `session.changed` and the snapshot with `workspace_id: null`, and `session.removed` carries `workspace_id: null` for it; clients from before drop sessions with no workspace. `session.fork` gains the target `worktree` and `workspace_id` (the worktree), and a free session's summary and `session.history` gain `moved_to`.
+- Protocol revision 69, capability `session.free`: `session.start`'s `workspace_id` is optional (absent or null starts a free session). `attachments.upload` takes `session_id` instead of `workspace_id` (exactly one) and stores into that session's folder; with `draft: true` it makes a draft folder for a free session's first message and answers its `draft_id`, which later uploads (`draft_id`) and `session.start` (`draft_id`, free sessions only) take. The host feed lists a free session in `session.changed` and the snapshot with `workspace_id: null`, and `session.removed` carries `workspace_id: null` for it; clients from before drop sessions with no workspace. `session.fork` gains the target `worktree` and `workspace_id` (the worktree), and a free session's summary and `session.history` gain `moved_to`.
 
 ### Provider changes
 - None.
@@ -31,7 +31,7 @@ the version; its store build numbers are listed under Compatibility.
 - None.
 
 ### Known limitations
-- A free session's first message cannot carry an attachment; later ones can.
+- None.
 
 ## [0.2.6]
 

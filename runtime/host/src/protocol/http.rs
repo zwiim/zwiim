@@ -1824,12 +1824,19 @@ pub async fn files_download(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentUploadParams {
-    /// Where to store it: a workspace, or the session's own folder (for a
-    /// session without a workspace). Exactly one is given.
+    /// Where to store it: a workspace, the session's own folder (for a session
+    /// without a workspace), or a draft, the scratch folder of a free
+    /// session's first message. Exactly one is given: `workspace_id`,
+    /// `session_id`, `draft: true` (starts a draft) or `draft_id` (adds to
+    /// one).
     #[serde(default)]
     pub workspace_id: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub draft_id: Option<String>,
     pub name: String,
     /// Standard base64.
     pub data: String,
@@ -1840,18 +1847,31 @@ pub async fn attachments_upload(
     ZJson(p): ZJson<AttachmentUploadParams>,
 ) -> ZResult<Value> {
     use base64::Engine as _;
-    let root = match (&p.workspace_id, &p.session_id) {
-        (Some(workspace_id), None) => workspace::resolve(&state.db.conn, workspace_id).await?.path,
-        (None, Some(session_id)) => {
+    let mut draft_id = p.draft_id.clone();
+    // `None`: a new draft, whose directory is made once the file is accepted.
+    let root = match (&p.workspace_id, &p.session_id, p.draft, &p.draft_id) {
+        (Some(workspace_id), None, false, None) => {
+            Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
+        }
+        (None, Some(session_id), false, None) => {
             let row = session::resolve(&state.db.conn, session_id).await?;
             let folder = crate::workspace::begin_launch(&state.db.conn, row.folder_id)
                 .await?
                 .0;
-            folder.path
+            Some(folder.path)
         }
+        (None, None, true, None) => None,
+        (None, None, false, Some(id)) => Some(
+            crate::commands::conversations::resolve_chat_draft(
+                &state.db.conn,
+                &state.data_dir,
+                id,
+            )
+            .await?,
+        ),
         _ => {
             return Err(ZwiimError::invalid_request(
-                "Give either workspace_id or session_id",
+                "Give one of workspace_id, session_id, draft or draft_id",
             ))
         }
     };
@@ -1862,13 +1882,25 @@ pub async fn attachments_upload(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(p.data.as_bytes())
         .map_err(|_| ZwiimError::invalid_request("data is not valid base64"))?;
+    let root = match root {
+        Some(root) => root,
+        None => {
+            let dir = crate::commands::conversations::create_chat_dir_core(&state.data_dir)?;
+            draft_id = crate::commands::conversations::chat_draft_id(&state.data_dir, &dir);
+            dir
+        }
+    };
     let stored = crate::attachments::store(std::path::Path::new(&root), &p.name, &bytes).await?;
-    Ok(Json(json!({
+    let mut stored_json = json!({
         "attachment_id": stored.attachment_id,
         "name": stored.name,
         "size": stored.size,
         "mime_type": stored.mime_type,
-    })))
+    });
+    if let Some(draft_id) = draft_id {
+        stored_json["draft_id"] = json!(draft_id);
+    }
+    Ok(Json(stored_json))
 }
 
 #[derive(Deserialize)]
@@ -2892,18 +2924,38 @@ pub struct SessionStartParams {
     /// Initial session options; absent ones keep the agent's defaults.
     #[serde(default)]
     pub options: crate::session_options::OptionsRequest,
+    /// A free session only: the draft `attachments.upload` made for the first
+    /// message's attachments. The session runs in that draft's folder.
+    #[serde(default)]
+    pub draft_id: Option<String>,
 }
 
 pub async fn session_start(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionStartParams>,
 ) -> ZResult<Value> {
-    // A free session has no folder to hold an attachment before it exists, so
-    // an attachment block there finds none.
+    if p.workspace_id.is_some() && p.draft_id.is_some() {
+        return Err(ZwiimError::invalid_input(
+            "draft_id is for a session without a workspace",
+        ));
+    }
+    // A free session's attachments wait in its draft; without one it has none.
+    let draft_dir = match &p.draft_id {
+        Some(draft_id) => Some(
+            crate::commands::conversations::resolve_chat_draft(
+                &state.db.conn,
+                &state.data_dir,
+                draft_id,
+            )
+            .await?,
+        ),
+        None => None,
+    };
     let root = match &p.workspace_id {
         Some(workspace_id) if has_attachments(&p.blocks) => {
             Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
         }
+        None if has_attachments(&p.blocks) => draft_dir.clone(),
         _ => None,
     };
     let blocks = prompt_blocks(p.blocks, root.as_deref().map(std::path::Path::new))?;
@@ -2929,6 +2981,7 @@ pub async fn session_start(
                 &state.connection_manager,
                 &launcher,
                 &state.data_dir,
+                draft_dir,
                 p.agent,
                 blocks,
                 p.client_message_id,

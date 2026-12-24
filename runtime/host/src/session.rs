@@ -553,11 +553,16 @@ pub(crate) async fn start_tracked<L: AgentLauncher>(
 /// scratch directory under `data_dir`, behind a hidden Chat folder that marks
 /// the session as free. Otherwise as [`start`]. Whatever was made for a start
 /// that fails before a session exists is removed again.
+///
+/// `draft_dir` is a scratch directory made earlier, to hold the first
+/// message's attachments: the session runs there instead of in a new one, and
+/// a start that fails leaves the directory, with no folder over it, for a retry.
 pub async fn start_free<L: AgentLauncher>(
     db: &AppDatabase,
     connections: &ConnectionManager,
     launcher: &L,
     data_dir: &std::path::Path,
+    draft_dir: Option<String>,
     agent_type: AgentType,
     blocks: Vec<PromptInputBlock>,
     client_message_id: Option<String>,
@@ -568,7 +573,11 @@ pub async fn start_free<L: AgentLauncher>(
     }
     let preferred =
         crate::session_options::preferred_for_start(&db.conn, agent_type, options).await?;
-    let dir = crate::commands::conversations::create_chat_dir_core(data_dir)?;
+    let from_draft = draft_dir.is_some();
+    let dir = match draft_dir {
+        Some(dir) => dir,
+        None => crate::commands::conversations::create_chat_dir_core(data_dir)?,
+    };
     // Counted as starting by the directory's path, which no workspace shares,
     // from before the folder row is made.
     let starting = StartingGuard::new(&dir);
@@ -588,7 +597,7 @@ pub async fn start_free<L: AgentLauncher>(
     {
         Ok(session_id) => Ok(session_id),
         Err((folder_id, e)) => {
-            discard_unused_chat_folder(&db.conn, folder_id, &dir).await;
+            discard_unused_chat_folder(&db.conn, folder_id, &dir, from_draft).await;
             Err(e)
         }
     }
@@ -634,7 +643,13 @@ async fn start_in_new_chat_folder<L: AgentLauncher>(
 
 /// Retire Chat folder `folder_id` (if it was made) and scratch directory `dir`
 /// of a free start that failed, unless a session came to live in the folder.
-async fn discard_unused_chat_folder(db: &DatabaseConnection, folder_id: Option<i32>, dir: &str) {
+/// A `draft` directory is kept, for the client to start again in.
+async fn discard_unused_chat_folder(
+    db: &DatabaseConnection,
+    folder_id: Option<i32>,
+    dir: &str,
+    draft: bool,
+) {
     if let Some(folder_id) = folder_id {
         let used = conversation::Entity::find()
             .filter(conversation::Column::FolderId.eq(folder_id))
@@ -644,9 +659,17 @@ async fn discard_unused_chat_folder(db: &DatabaseConnection, folder_id: Option<i
         if !matches!(used, Ok(None)) {
             return;
         }
-        if let Err(e) = crate::db::service::folder_service::remove_folder(db, dir).await {
+        let retired = if draft {
+            crate::db::service::folder_service::delete_folder(db, folder_id).await
+        } else {
+            crate::db::service::folder_service::remove_folder(db, dir).await
+        };
+        if let Err(e) = retired {
             tracing::warn!("[session] could not retire an unused chat folder: {e}");
         }
+    }
+    if draft {
+        return;
     }
     if let Err(e) = tokio::fs::remove_dir_all(dir).await {
         tracing::warn!("[session] could not remove an unused scratch directory: {e}");
@@ -2624,6 +2647,7 @@ pub(crate) mod orchestration_tests {
             mgr,
             launcher,
             data_dir,
+            None,
             AgentType::ClaudeCode,
             text("hi"),
             None,
@@ -2789,6 +2813,7 @@ pub(crate) mod orchestration_tests {
             &mgr,
             &launcher,
             data.path(),
+            None,
             AgentType::ClaudeCode,
             text("hi"),
             None,
@@ -2804,6 +2829,79 @@ pub(crate) mod orchestration_tests {
         assert!(live.is_empty());
         let scratch: Vec<_> = walk_dirs(&data.path().join(crate::constants::CHAT_SESSIONS_DIR));
         assert!(scratch.is_empty(), "left {scratch:?}");
+    }
+
+    #[tokio::test]
+    async fn start_free_in_a_draft_runs_in_that_directory() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+
+        let sid = start_free(
+            &db,
+            &mgr,
+            &launcher,
+            data.path(),
+            Some(draft.clone()),
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+
+        let row = resolve(&db.conn, &sid).await.unwrap();
+        let folder = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(folder.path, draft);
+        assert_eq!(launcher.working_dirs.lock().unwrap()[0], draft);
+        assert_eq!(walk_dirs(&data.path().join(crate::constants::CHAT_SESSIONS_DIR)).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_free_start_keeps_its_draft_for_a_retry() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+        let note = Path::new(&draft).join("kept.txt");
+        std::fs::write(&note, "x").unwrap();
+        let options = OptionsRequest::default();
+        let start_in_draft = || {
+            start_free(
+                &db,
+                &mgr,
+                &launcher,
+                data.path(),
+                Some(draft.clone()),
+                AgentType::ClaudeCode,
+                text("hi"),
+                None,
+                &options,
+            )
+        };
+
+        launcher.launch_fails.store(true, Ordering::SeqCst);
+        assert_eq!(start_in_draft().await.unwrap_err().code, "internal");
+        assert!(note.is_file(), "the draft's files stay");
+        let live = crate::db::service::folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .unwrap();
+        assert!(live.is_empty());
+
+        launcher.launch_fails.store(false, Ordering::SeqCst);
+        let sid = start_in_draft().await.unwrap();
+        let row = resolve(&db.conn, &sid).await.unwrap();
+        assert_eq!(launcher.working_dirs.lock().unwrap().last().unwrap(), &draft);
+        assert!(note.is_file());
+        assert!(row.folder_id > 0);
     }
 
     /// The directories two levels under `root` (`<date>/<uuid>`).

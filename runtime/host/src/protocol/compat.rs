@@ -1068,11 +1068,19 @@ use serde::{Deserialize, Serialize};
 /// session has no workspace, so files, Git and terminals, which are addressed
 /// by `workspace_id`, cannot reach it; plan hand-off, retry, continue and
 /// revert refuse it with `free_session`. Its messages, history, options,
-/// stop and delete work as for any session, and `session.send` resumes it. A
-/// first message cannot carry an attachment (the folder does not exist yet);
-/// later ones can. `attachments.upload` takes `session_id` instead of
-/// `workspace_id` (exactly one; `invalid_request` otherwise) and stores into
-/// that session's folder. A free session is on the host feed like any other,
+/// stop and delete work as for any session, and `session.send` resumes it.
+/// `attachments.upload` takes `session_id` instead of `workspace_id` and
+/// stores into that session's folder. A first message's attachments go to a
+/// draft, a scratch folder made before the session: `draft: true` makes one
+/// and the answer carries its `draft_id`, `draft_id` adds to it, and
+/// `session.start` without `workspace_id` takes `draft_id` and runs in that
+/// folder, resolving the message's `attachment` blocks there. Exactly one of
+/// `workspace_id`, `session_id`, `draft` and `draft_id` (`invalid_request`
+/// otherwise). A `draft_id` is the draft's `<date>/<uuid>`, never a path:
+/// anything else is `invalid_input`, a missing draft `not_found`, and a draft a
+/// session already runs in, or `draft_id` with a `workspace_id`,
+/// `invalid_input`. A start that fails leaves its draft for a retry; one never
+/// used is removed at the Host's next start. A free session is on the host feed like any other,
 /// in `session.changed` and the snapshot with `workspace_id: null`, and
 /// `session.removed` carries `workspace_id: null` for it. Older clients drop
 /// sessions with no workspace.

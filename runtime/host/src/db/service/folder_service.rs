@@ -542,6 +542,14 @@ pub async fn remove_folder(conn: &DatabaseConnection, path: &str) -> Result<(), 
     Ok(())
 }
 
+/// Delete a folder row outright. For a Chat folder made for a start that failed:
+/// its scratch directory is kept for a retry, and a soft-deleted row would hold
+/// the directory's unique path against the retry's new folder.
+pub async fn delete_folder(conn: &DatabaseConnection, folder_id: i32) -> Result<(), DbError> {
+    folder::Entity::delete_by_id(folder_id).exec(conn).await?;
+    Ok(())
+}
+
 /// Soft-delete a folder by id and close it — the permanent counterpart of
 /// [`set_folder_open`]`(.., false)`, used when the directory behind the row is
 /// gone for good (a removed git worktree).

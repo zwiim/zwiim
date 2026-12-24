@@ -1109,6 +1109,7 @@ mod tests {
             &f.mgr,
             &f.launcher,
             &data,
+            None,
             AgentType::Codex,
             text(prompts[0]),
             None,
