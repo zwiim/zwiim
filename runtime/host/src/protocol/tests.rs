@@ -6882,8 +6882,8 @@ async fn attachments_upload_into_a_draft_that_a_free_start_can_use() {
         .1,
         "attachment_not_found"
     );
-    let started = h
-        .ok(
+    let (status, started) = h
+        .call(
             "session.start",
             json!({
                 "agent": "claude_code",
@@ -6892,6 +6892,13 @@ async fn attachments_upload_into_a_draft_that_a_free_start_can_use() {
             }),
         )
         .await;
+    // Without Claude Code installed (as on CI) the start stops at the agent,
+    // after the draft's attachment was found. Running in the draft is
+    // `session::tests::start_free_in_a_draft_runs_in_that_directory`.
+    if status != StatusCode::OK {
+        assert_eq!(started["error"]["code"], "agent_not_installed", "{started}");
+        return;
+    }
     let row = crate::session::resolve(&h.state.db.conn, started["session_id"].as_str().unwrap())
         .await
         .unwrap();
@@ -6940,7 +6947,7 @@ async fn a_draft_id_is_only_ever_a_draft() {
     let uuid = draft.split_once('/').unwrap().1.to_string();
     let missing = format!("2020-01-01/{uuid}");
 
-    for bad in [
+    for (case, bad) in [
         "..".to_string(),
         "../..".to_string(),
         format!("../{uuid}"),
@@ -6954,7 +6961,10 @@ async fn a_draft_id_is_only_ever_a_draft() {
         format!("{}/{}", draft.split_once('/').unwrap().0, uuid.to_uppercase()),
         format!("{}/{}", draft.split_once('/').unwrap().0, &uuid[1..]),
         String::new(),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         for (op, body) in [
             (
                 "attachments.upload",
@@ -6965,7 +6975,7 @@ async fn a_draft_id_is_only_ever_a_draft() {
                 json!({"agent": "claude_code", "draft_id": bad, "blocks": [{"type": "text", "text": "hi"}]}),
             ),
         ] {
-            assert_eq!(h.err(op, body).await.1, "invalid_input", "{op} {bad:?}");
+            assert_eq!(h.err(op, body).await.1, "invalid_input", "{op}, case {case}");
         }
     }
     // Well formed, but no such directory.
