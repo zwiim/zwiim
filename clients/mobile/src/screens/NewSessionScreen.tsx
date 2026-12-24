@@ -96,11 +96,12 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     if (live) void currentHost.refreshAgents().catch(() => {});
   }, [live]);
 
-  // A workspace just added from the tree (Browse Mac came back here with it).
+  // A workspace just added from the tree (Browse Mac came back here with it). Keyed on the params, not the id:
+  // coming back with the same one again is still a choice, and leaves No workspace.
   const added = route.params?.workspace_id;
   useEffect(() => {
     if (added) pickWorkspace(added);
-  }, [added]);
+  }, [route.params]);
 
   // Files' worktree (never a root), else the workspace chosen there.
   const placed = targetId
