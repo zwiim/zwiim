@@ -1,10 +1,11 @@
-import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck, ShieldEllipsis } from "lucide-react";
 import { askFirstMode, currentMode, isFullAccess, MODE_KIND, type ModesOption, type OptionsRequest } from "@zwiim/sdk";
 import { cn } from "@/lib/utils";
 
-/** A mode's icon, by the agent's own kind: plan, full access, or anything else (untagged too). */
+/** A mode's icon, by the agent's own kind: plan, auto review, full access, or anything else (untagged too). */
 export function modeIcon(kind: string | null): typeof ShieldCheck {
   if (kind === MODE_KIND.plan) return ListChecks;
+  if (kind === MODE_KIND.autoReview) return ShieldEllipsis;
   if (kind === MODE_KIND.fullAccess) return ShieldAlert;
   return ShieldCheck;
 }
@@ -51,6 +52,52 @@ export function ControlSelect({
         ))}
       </select>
     </span>
+  );
+}
+
+/** Whether the agent plans before it changes anything: its plan mode, or Codex's Plan switch. */
+export function isPlanning(modes: ModesOption | null, plan: boolean | null | undefined): boolean {
+  return currentMode(modes)?.kind === MODE_KIND.plan || plan === true;
+}
+
+/**
+ * While the agent plans, the composer says so and offers the way out: the agent's ask-first mode, or
+ * Codex's Plan switch off. The full-access note takes its place when both are on.
+ */
+export function PlanBanner({
+  modes,
+  plan,
+  disabled,
+  onChange,
+}: {
+  modes: ModesOption | null;
+  plan: boolean | null | undefined;
+  disabled: boolean;
+  onChange(request: OptionsRequest): void;
+}) {
+  if (!isPlanning(modes, plan) || isFullAccess(modes)) return null;
+  const byMode = currentMode(modes)?.kind === MODE_KIND.plan;
+  const leave: OptionsRequest | null = byMode ? (askFirstMode(modes) ? { mode_id: askFirstMode(modes)!.value } : null) : { plan: false };
+  const label = byMode ? currentMode(modes)!.label : "Plan";
+  return (
+    <div
+      className="border-plan/25 bg-plan-soft text-plan flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
+      role="status"
+      data-testid="plan-banner"
+    >
+      <ListChecks className="size-3.5 shrink-0" />
+      <span className="flex-1">{label} — the agent writes a plan for you to approve before it changes anything.</span>
+      {leave && (
+        <button
+          type="button"
+          className="rounded-sm font-medium underline-offset-2 hover:underline disabled:opacity-50"
+          disabled={disabled}
+          onClick={() => onChange(leave)}
+        >
+          Leave plan
+        </button>
+      )}
+    </div>
   );
 }
 

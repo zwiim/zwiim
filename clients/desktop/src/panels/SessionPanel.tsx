@@ -73,7 +73,7 @@ import { sessionState, type SessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
-import { FullAccessBanner } from "./OptionsBar";
+import { FullAccessBanner, isPlanning, PlanBanner } from "./OptionsBar";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
@@ -551,7 +551,15 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
         waitingFor={settingUp?.name ?? null}
         heldGoes={picker.heldGoes}
         fullAccess={isFullAccess(start?.shown.modes ?? null)}
-        banner={start && <FullAccessBanner modes={start.shown.modes ?? null} disabled={!online} onChange={picker.pick} />}
+        planning={isPlanning(start?.shown.modes ?? null, start?.shown.plan)}
+        banner={
+          start && (
+            <>
+              <FullAccessBanner modes={start.shown.modes ?? null} disabled={!online} onChange={picker.pick} />
+              <PlanBanner modes={start.shown.modes ?? null} plan={start.shown.plan} disabled={!online} onChange={picker.pick} />
+            </>
+          )
+        }
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
         onOptionKey={optionKeys.onKey}
         commands={picker.commands}
@@ -1224,6 +1232,7 @@ function OpenSession({
           queueing={canFollowUp && (running || followUps.length > 0)}
           steerable={canSteer && running}
           fullAccess={isFullAccess(options?.modes ?? null)}
+          planning={isPlanning(options?.modes ?? null, options?.plan)}
           commands={view?.commands ?? agentCommands}
           canDelegate={view?.delegation !== false}
           terminal={running ? null : terminal}
@@ -1311,11 +1320,19 @@ function OpenSession({
           }
           banner={
             options && (
-              <FullAccessBanner
-                modes={options.modes ?? null}
-                disabled={optionsDisabled}
-                onChange={(req) => void changeOptions(req)}
-              />
+              <>
+                <FullAccessBanner
+                  modes={options.modes ?? null}
+                  disabled={optionsDisabled}
+                  onChange={(req) => void changeOptions(req)}
+                />
+                <PlanBanner
+                  modes={options.modes ?? null}
+                  plan={options.plan}
+                  disabled={optionsDisabled}
+                  onChange={(req) => void changeOptions(req)}
+                />
+              </>
             )
           }
           controls={
@@ -1780,6 +1797,8 @@ function Composer(props: {
   steerable?: boolean;
   /** The agent's full-access mode is on: the frame says so. */
   fullAccess?: boolean;
+  /** The agent plans before it changes anything: the composer wears the plan colour. */
+  planning?: boolean;
   /** First in the composer's top gutter: the way back down the chat. */
   top?: React.ReactNode;
   /** Above the composer: confirmations and errors. */
@@ -1964,7 +1983,7 @@ function Composer(props: {
         <div
           className={cn(
             "bg-card ease-std relative rounded-2xl shadow-lg ring-1 transition-shadow duration-120",
-            props.fullAccess ? "ring-brand/50" : "ring-border focus-within:ring-ring/60",
+            props.fullAccess ? "ring-brand/50" : props.planning ? "ring-plan/50" : "ring-border focus-within:ring-ring/60",
           )}
           data-testid="composer"
           onKeyDown={props.onOptionKey}

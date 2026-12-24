@@ -130,15 +130,23 @@ const option = (name: RegExp) => within(list()).getByRole("option", { name });
 const names = () => within(list()).getAllByRole("option").map((o) => o.getAttribute("aria-label"));
 const agentChip = (q: { name: string | RegExp }) => within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", q);
 const thinking = () => within(dialog()).queryByRole("radiogroup", { name: "Thinking" });
-/** Opens the picker and returns its Mode select. */
-function modeSelect() {
+/** Opens the picker and returns its Mode button, which shows the mode in effect. */
+function modeButton() {
   open();
-  return within(dialog()).getByRole("combobox", { name: "Mode" }) as HTMLSelectElement;
+  return within(dialog()).getByRole("button", { name: /^Mode: / });
 }
+/** Opens the Mode list and returns its items. */
+function modeItems() {
+  if (!within(open()).queryByRole("menu", { name: "Mode" })) fireEvent.click(modeButton());
+  return within(within(dialog()).getByRole("menu", { name: "Mode" })).getAllByRole("menuitem");
+}
+/** The agent's modes, by name, as the picker lists them. */
+const modeNames = () => modeItems().map((r) => r.getAttribute("aria-label"));
+/** The mode in effect, by name. */
+const modeInUse = () => modeButton().getAttribute("aria-label")!.replace(/^Mode: /, "");
 /** Opens the picker and picks the agent's mode labelled `label`. */
 function pickMode(label: string) {
-  const select = modeSelect();
-  fireEvent.change(select, { target: { value: [...select.options].find((o) => o.textContent === label)!.value } });
+  fireEvent.click(modeItems().find((r) => r.getAttribute("aria-label") === label)!);
 }
 /** Opens the picker and returns the Thinking radio for `item`. */
 function radio(group: "Thinking", item: string) {
@@ -169,24 +177,31 @@ describe("model picker", () => {
     expect(thinking()).toBeNull();
     expect(within(dialog()).getByText("Sonnet has no thinking levels")).toBeTruthy();
     // Exactly the modes the agent offers.
-    expect([...modeSelect().options].map((o) => o.textContent)).toEqual(["Manual", "Plan"]);
+    expect(modeNames()).toEqual(["Manual", "Plan"]);
   });
 
   it("lists the agent's own modes with what each does", () => {
     render(picker());
-    const select = modeSelect();
-    expect([...select.options].map((o) => [o.textContent, o.title])).toEqual([
-      ["Manual", "Asks before edits"],
-      ["Plan", "Plans, edits nothing"],
-      ["Bypass permissions", "Runs without asking"],
-    ]);
+    // What the mode in effect does, in the agent's words, beside it.
+    expect(modeInUse()).toBe("Manual");
     expect(within(dialog()).getByText("Asks before edits")).toBeTruthy();
+    // The list: each mode with what it does, the one in effect marked.
+    expect(modeItems().map((r) => [r.getAttribute("aria-label"), r.textContent])).toEqual([
+      ["Manual", "ManualAsks before edits"],
+      ["Plan", "PlanPlans, edits nothing"],
+      ["Bypass permissions", "Bypass permissionsRuns without asking"],
+    ]);
+    expect(modeItems().map((r) => r.getAttribute("aria-current"))).toEqual(["true", null, null]);
+    // Esc takes back the list, not the picker.
+    fireEvent.keyDown(within(dialog()).getByRole("menu", { name: "Mode" }), { key: "Escape" });
+    expect(modeButton().getAttribute("aria-expanded")).toBe("false");
+    expect(dialog()).toBeTruthy();
   });
 
   it("has no Mode row where the agent offers no modes", () => {
     render(picker({ options: claudeOptions("sonnet", "default", null) }));
     open();
-    expect(within(dialog()).queryByRole("combobox", { name: "Mode" })).toBeNull();
+    expect(within(dialog()).queryByRole("button", { name: /^Mode: / })).toBeNull();
     expect(chip().getAttribute("aria-label")).toBe("Claude Code, Sonnet, Medium effort");
   });
 
@@ -455,7 +470,7 @@ describe("model picker", () => {
   it("makes the full-access mode obvious", () => {
     render(picker({ options: claudeOptions("sonnet", "bypassPermissions") }));
     expect(chip().getAttribute("aria-label")).toMatch(/^Bypass permissions mode, /);
-    expect(modeSelect().value).toBe("bypassPermissions");
+    expect(modeInUse()).toBe("Bypass permissions");
     expect(within(dialog()).getByText("Runs without asking").className).toContain("text-brand");
   });
 
@@ -465,7 +480,7 @@ describe("model picker", () => {
     pickMode("Plan");
     expect(onChange).toHaveBeenLastCalledWith({ mode_id: "plan" });
     rerender(picker({ onChange, options: claudeOptions("sonnet", "plan") }));
-    expect(within(dialog()).getByText("Plans, edits nothing")).toBeTruthy();
+    expect(modeInUse()).toBe("Plan");
     pickMode("Manual");
     expect(onChange).toHaveBeenLastCalledWith({ mode_id: "default" });
   });
@@ -480,7 +495,7 @@ describe("model picker", () => {
     expect(plan.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(plan);
     expect(onChange).toHaveBeenCalledWith({ plan: true });
-    expect(modeSelect().value).toBe("workspace-write");
+    expect(modeInUse()).toBe("Workspace access");
   });
 
   it("moves a session that has not run to another agent's model at once", () => {
@@ -547,7 +562,7 @@ describe("model picker", () => {
       const { onNewChat, onChange } = started();
       fireEvent.click(agentChip({ name: "Codex" }));
       // Codex's settings, not this chat's: Codex's own modes.
-      expect([...modeSelect().options].map((o) => o.textContent)).toEqual(["Workspace access", "Full access"]);
+      expect(modeNames()).toEqual(["Workspace access", "Full access"]);
       fireEvent.click(radio("Thinking", "High"));
       pickMode("Full access");
       expect(onChange).not.toHaveBeenCalled();
@@ -582,7 +597,7 @@ describe("model picker", () => {
       open();
       fireEvent.click(agentChip({ name: "Codex" }));
       // The chat is in full access; Codex shows its own mode.
-      expect(modeSelect().value).toBe("workspace-write");
+      expect(modeInUse()).toBe("Workspace access");
       fireEvent.click(option(/^GPT-5\.5$/));
       fireEvent.keyDown(search(), { key: "Enter" });
       expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
@@ -861,13 +876,13 @@ describe("model picker", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Codex");
     search().focus();
     fireEvent.keyDown(search(), { key: "Tab", shiftKey: true });
-    // The Mode select is one stop; Thinking's is the level in use.
-    expect(document.activeElement).toBe(modeSelect());
-    fireEvent.keyDown(modeSelect(), { key: "Tab", shiftKey: true });
+    // Mode is one stop, the mode in use; Thinking's is the level in use.
+    expect(document.activeElement).toBe(modeButton());
+    fireEvent.keyDown(modeButton(), { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(radio("Thinking", "Medium"));
     fireEvent.keyDown(radio("Thinking", "Medium"), { key: "Tab" });
-    expect(document.activeElement).toBe(modeSelect());
-    fireEvent.keyDown(modeSelect(), { key: "Tab" });
+    expect(document.activeElement).toBe(modeButton());
+    fireEvent.keyDown(modeButton(), { key: "Tab" });
     expect(document.activeElement).toBe(search());
 
     fireEvent.keyDown(search(), { key: "]", metaKey: true });
@@ -939,6 +954,6 @@ describe("model picker", () => {
     fireEvent.click(screen.getByRole("button", { name: /^OpenCode, / }));
     expect(thinking()).toBeNull();
     expect(within(dialog()).getByText("Set by OpenCode")).toBeTruthy();
-    expect(within(dialog()).queryByRole("combobox", { name: "Mode" })).toBeNull();
+    expect(within(dialog()).queryByRole("button", { name: /^Mode: / })).toBeNull();
   });
 });

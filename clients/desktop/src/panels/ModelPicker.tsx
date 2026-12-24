@@ -1,6 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { ChevronDown, Search, Zap } from "lucide-react";
-import { currentMode, isFullAccess, type AgentSummary, type ChoiceOption, type OptionsRequest, type SessionOptions } from "@zwiim/sdk";
+import { currentMode, isFullAccess, MODE_KIND, type AgentSummary, type ChoiceOption, type OptionsRequest, type SessionOptions } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
@@ -451,7 +451,11 @@ export function ModelPicker({
           <span
             className={cn(
               "flex h-[22px] min-w-[27px] shrink-[4] items-center gap-1 rounded-md px-2 text-2xs font-medium",
-              fullAccess ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
+              fullAccess
+                ? "bg-brand-soft text-brand"
+                : shownMode.kind === MODE_KIND.plan
+                  ? "bg-plan-soft text-plan"
+                  : "bg-background text-muted-foreground",
             )}
           >
             <ModeIcon aria-hidden className="size-[11px] shrink-0" />

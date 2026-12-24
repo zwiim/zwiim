@@ -10,7 +10,7 @@ import {
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { agentChoices, rememberAgentChoices } from "@/lib/prefs";
-import { FullAccessBanner } from "@/panels/OptionsBar";
+import { FullAccessBanner, PlanBanner } from "@/panels/OptionsBar";
 import { newSessionOptions, SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { hint, shortcut } from "@/lib/shortcuts";
 import { FakeTransport, tick } from "./fakes";
@@ -89,9 +89,9 @@ function pick(row: "Thinking", item: string) {
 /** Opens the picker and picks the agent's mode labelled `label`. */
 function pickMode(label: string) {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
-  const select = within(dialog()).getByRole("combobox", { name: "Mode" }) as HTMLSelectElement;
-  const option = [...select.options].find((o) => o.textContent === label)!;
-  fireEvent.change(select, { target: { value: option.value } });
+  fireEvent.click(within(dialog()).getByRole("button", { name: /^Mode: / }));
+  const menu = within(dialog()).getByRole("menu", { name: "Mode" });
+  fireEvent.click(within(menu).getAllByRole("menuitem").find((r) => r.getAttribute("aria-label") === label)!);
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
@@ -99,6 +99,32 @@ function model(name: string) {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   return within(screen.getByRole("listbox", { name: /models$/ })).getAllByRole("option", { name: new RegExp(`^${name}`) }).at(-1)!;
 }
+
+describe("plan banner", () => {
+  it("says the agent is planning and leaves plan for the ask-first mode", () => {
+    const onChange = vi.fn();
+    render(<PlanBanner modes={{ ...CLAUDE_MODES, current: "plan" }} plan={null} disabled={false} onChange={onChange} />);
+    expect(screen.getByTestId("plan-banner").textContent).toContain(
+      "Plan — the agent writes a plan for you to approve before it changes anything.",
+    );
+    fireEvent.click(screen.getByText("Leave plan"));
+    expect(onChange).toHaveBeenCalledWith({ mode_id: "default" });
+  });
+
+  it("leaves Codex's plan by its switch", () => {
+    const onChange = vi.fn();
+    render(<PlanBanner modes={CLAUDE_MODES} plan={true} disabled={false} onChange={onChange} />);
+    fireEvent.click(screen.getByText("Leave plan"));
+    expect(onChange).toHaveBeenCalledWith({ plan: false });
+  });
+
+  it("shows nothing outside plan, and gives way to the full-access note", () => {
+    const { rerender } = render(<PlanBanner modes={CLAUDE_MODES} plan={false} disabled={false} onChange={vi.fn()} />);
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
+    rerender(<PlanBanner modes={{ ...CLAUDE_MODES, current: "bypassPermissions" }} plan={true} disabled={false} onChange={vi.fn()} />);
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
+  });
+});
 
 describe("full access banner", () => {
   it("makes the agent's full-access mode obvious and easy to leave", () => {
@@ -424,6 +450,22 @@ describe("open session options", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "session.set_options")!.params).toEqual({ session_id: "s1", model: "opus" });
     expect(chip().getAttribute("aria-label")).toContain("Opus");
+    controller.dispose();
+  });
+
+  it("wears the plan colour and note while the agent plans, and leaves plan from the note", async () => {
+    const t = new FakeTransport();
+    t.handlers["session.set_options"] = () => ({ session_id: "s1", options: opts("default") });
+    const { controller, frame } = await open(t);
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts("plan"), "idle") });
+    const composer = screen.getByTestId("composer");
+    expect(composer.className).toContain("ring-plan/50");
+    expect(within(composer).getByTestId("plan-banner")).toBeTruthy();
+    fireEvent.click(within(composer).getByText("Leave plan"));
+    await tick();
+    expect(t.calls.find((c) => c.op === "session.set_options")!.params).toEqual({ session_id: "s1", mode_id: "default" });
+    expect(screen.queryByTestId("plan-banner")).toBeNull();
+    expect(screen.getByTestId("composer").className).not.toContain("ring-plan/50");
     controller.dispose();
   });
 

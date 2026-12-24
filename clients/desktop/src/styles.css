@@ -78,6 +78,9 @@
   --lane-3: #11766a;
   --lane-4: var(--muted-foreground);
   --merged: var(--lane-2);
+  /* Plan mode: the agent plans before it changes anything (composer ring, note, mode chip). */
+  --plan: var(--lane-2);
+  --plan-soft: color-mix(in srgb, var(--lane-2) 10%, transparent);
   --scrim: rgba(10, 12, 14, 0.24);
   --selection: rgba(26, 104, 179, 0.2);
   /* Zwiim code theme (Settings → Appearance → Code theme): the accent, teal and violet on graphite. */
@@ -761,6 +764,8 @@
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);
   --color-brand-halo: var(--brand-halo);
+  --color-plan: var(--plan);
+  --color-plan-soft: var(--plan-soft);
   --color-done: var(--done);
   --color-done-foreground: var(--done-foreground);
   --color-merged: var(--merged);

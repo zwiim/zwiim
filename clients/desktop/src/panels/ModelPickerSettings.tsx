@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
-import { currentMode, isFullAccess, type ModesOption } from "@zwiim/sdk";
+import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { currentMode, isFullAccess, MODE_KIND, type ModesOption } from "@zwiim/sdk";
+import { Menu, MenuItem } from "@/components/ui/menu";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { type Thinking } from "./model-picker-state";
-import { ControlSelect } from "./OptionsBar";
+import { modeIcon } from "./OptionsBar";
 
 const section = "flex min-h-[38px] flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-0.5";
 const label = "text-muted-foreground w-[58px] shrink-0 text-xs";
@@ -67,20 +69,7 @@ export function PickerSettings({
       {(modes || plan != null) && (
         <div className={section}>
           <span className={label}>Mode</span>
-          {modes && (
-            <>
-              <ControlSelect
-                label="Mode"
-                value={modes.current}
-                options={modes.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined }))}
-                onChange={onMode}
-                className={cn("-ml-2", isFullAccess(modes) && "text-brand has-[select:enabled]:hover:text-brand")}
-              />
-              {currentMode(modes)?.description && (
-                <span className={cn(why, "min-w-0 truncate", isFullAccess(modes) && "text-brand")}>{currentMode(modes)!.description}</span>
-              )}
-            </>
-          )}
+          {modes && <ModeChoice modes={modes} onMode={onMode} />}
           {plan != null && (
             <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
               <span aria-hidden>Plan</span>
@@ -91,5 +80,82 @@ export function PickerSettings({
       )}
       {children}
     </div>
+  );
+}
+
+/**
+ * The mode in effect, drawn like a chosen segment, and what it does in the agent's words; it opens the
+ * agent's own modes, each with its description. The full-access one is in brand.
+ */
+function ModeChoice({ modes, onMode }: { modes: ModesOption; onMode(value: string): void }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const shown = currentMode(modes);
+  const full = isFullAccess(modes);
+  const Icon = modeIcon(shown?.kind ?? null);
+  return (
+    <span className="relative flex min-w-0 flex-1 items-center gap-2.5">
+      <span className="bg-secondary rounded-control inline-flex h-7 shrink-0 items-center p-0.5">
+        <button
+          ref={anchor}
+          type="button"
+          aria-label={`Mode: ${shown?.label ?? modes.current}`}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className={cn(
+            "rounded-control inline-flex h-6 items-center gap-1.5 px-2.5 text-xs font-medium shadow-sm transition-colors duration-120 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+            full ? "bg-brand-soft text-brand" : shown?.kind === MODE_KIND.plan ? "bg-plan-soft text-plan" : "bg-background text-foreground",
+          )}
+        >
+          <Icon aria-hidden className="size-3.5 shrink-0" />
+          {shown?.label ?? modes.current}
+          <ChevronDown aria-hidden className="text-faint size-3 shrink-0" />
+        </button>
+      </span>
+      {shown?.description && <span className={cn(why, "min-w-0 truncate", full && "text-brand")}>{shown.description}</span>}
+      <Menu open={open} anchor={anchor} side="top" align="start" label="Mode" className="w-80 p-1.5" onClose={() => setOpen(false)}>
+        {modes.values.map((v, i) => {
+          const ItemIcon = modeIcon(v.kind);
+          const risky = v.kind === MODE_KIND.fullAccess;
+          const planning = v.kind === MODE_KIND.plan;
+          const inUse = v.value === modes.current;
+          // The agent's full-access modes stand apart, below a rule.
+          const apart = risky && i > 0 && modes.values[i - 1]!.kind !== MODE_KIND.fullAccess;
+          return (
+            <Fragment key={v.value}>
+              {apart && <div className="bg-border mx-1 my-1 h-px" role="separator" />}
+              <MenuItem
+                aria-label={v.label}
+                aria-current={inUse || undefined}
+                onSelect={() => !inUse && onMode(v.value)}
+                className={cn("h-auto items-start gap-2.5 py-2", inUse && "bg-muted/60", risky && "hover:bg-brand-soft focus-visible:bg-brand-soft")}
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "rounded-control grid size-6 shrink-0 place-items-center",
+                    risky
+                      ? "bg-brand-soft text-brand"
+                      : planning
+                        ? "bg-plan-soft text-plan"
+                        : inUse
+                          ? "bg-background text-foreground shadow-sm"
+                          : "bg-secondary text-muted-foreground",
+                  )}
+                >
+                  <ItemIcon className="size-3.5" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className={cn("font-medium", risky && "text-brand")}>{v.label}</span>
+                  {v.description && <span className="text-muted-foreground text-xs leading-snug">{v.description}</span>}
+                </span>
+                {inUse && <Check aria-hidden className="text-brand mt-1 size-3.5 shrink-0" />}
+              </MenuItem>
+            </Fragment>
+          );
+        })}
+      </Menu>
+    </span>
   );
 }

@@ -1248,7 +1248,13 @@ where one disagrees with the sections above, the sections above win.
   start mode (Claude Code: Manual) unless Settings › Models chose one; picking
   the agent's full-access mode takes one click, with no confirmation, and the
   composer keeps its full-access note with **Ask first again** (the agent's
-  first ask-first mode). Keys: In the session
+  first ask-first mode). While the agent plans (its plan mode, or Codex's Plan
+  switch) the composer wears `plan` (violet, `--lane-2`): a `plan` ring, the
+  mode chip in `plan-soft`, and a note "⟨mode⟩ — the agent writes a plan for
+  you to approve before it changes anything." with **Leave plan** (the
+  ask-first mode, or the switch off); the full-access note wins when both are
+  on. In the Mode list each mode has a 24px icon tile; the full-access modes
+  sit below a rule, in `brand`. Keys: In the session
   composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
   back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
   agent. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
