@@ -4,7 +4,7 @@ import { hasCapability, uploadAttachment, type AttachmentTarget, type PromptBloc
 import { useCurrentHost } from "../app/hooks";
 import { currentHost } from "../services";
 import { readBase64 } from "./native";
-import { pendingReducer, uploadError, uploadKey, uploadPending, type PendingFile, type PickedFile } from "./pending";
+import { draftAfterRemove, pendingReducer, uploadError, uploadPending, type PendingFile, type PickedFile } from "./pending";
 
 /**
  * The files chosen for the next message, and their upload to where the message
@@ -45,11 +45,7 @@ export function usePendingAttachments(hostName: string, initial: PendingFile[] =
     add,
     upload,
     remove: useCallback((id: string) => {
-      // What went to the draft stays in its folder, where the agent will run: with no file left there, the
-      // next one starts a new draft.
-      const key = draft.current && uploadKey({ draft_id: draft.current });
-      const left = current.current.files.filter((f) => f.id !== id);
-      if (!left.some((f) => f.status === "uploaded" && f.workspace_id === key)) draft.current = null;
+      draft.current = draftAfterRemove(draft.current, current.current.files, id);
       dispatch({ type: "remove", id });
     }, []),
     draft,

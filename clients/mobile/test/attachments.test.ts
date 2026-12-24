@@ -1,6 +1,7 @@
 import { ZwiimClientError, type AttachmentTarget, type PromptBlock, type UploadedAttachment } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
+  draftAfterRemove,
   EMPTY_PENDING,
   fileNameOf,
   needsUpload,
@@ -183,6 +184,32 @@ describe("uploading to a chat or a draft", () => {
     expect(draft.current).toBeNull();
     expect(lost.state.files.map((f) => f.status)).toEqual(["ready", "failed"]);
     expect(lost.state.files[1]!.error).toBe("Couldn't upload it.");
+  });
+});
+
+describe("the draft when a file is removed", () => {
+  const sent = (id: string, key: string) =>
+    pendingReducer(add(EMPTY_PENDING, picked(id)), { type: "uploaded", id, attachment_id: `att-${id}`, workspace_id: key }).files[0]!;
+  const a = sent("a", "draft:d1");
+  const b = sent("b", "draft:d1");
+
+  it("is kept while another file is in it", () => {
+    expect(draftAfterRemove("d1", [a, b], "a")).toBe("d1");
+  });
+
+  it("is dropped with the last file in it", () => {
+    expect(draftAfterRemove("d1", [a], "a")).toBeNull();
+    expect(draftAfterRemove("d1", [a, b], "zzz")).toBe("d1");
+  });
+
+  it("is not kept for files that went elsewhere or not at all", () => {
+    const elsewhere = sent("c", "draft:other");
+    const ready = add(EMPTY_PENDING, picked("r")).files[0]!;
+    expect(draftAfterRemove("d1", [a, elsewhere, ready], "a")).toBeNull();
+  });
+
+  it("stays none when there is none", () => {
+    expect(draftAfterRemove(null, [a], "a")).toBeNull();
   });
 });
 

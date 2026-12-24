@@ -114,6 +114,16 @@ export interface DraftRef {
 }
 
 /**
+ * The draft after file `id` is removed. What went to the draft stays in its folder, where the agent will
+ * run: with no uploaded file left there, the next one starts a new draft.
+ */
+export function draftAfterRemove(draft: string | null, files: readonly PendingFile[], id: string): string | null {
+  if (!draft) return null;
+  const key = uploadKey({ draft_id: draft });
+  return files.some((f) => f.id !== id && f.status === "uploaded" && f.workspace_id === key) ? draft : null;
+}
+
+/**
  * Upload what is not yet in `to`, one at a time (each may be 10 MB through
  * the relay), reporting each step. The attachment blocks in order, or null
  * when any failed. For `{ draft: true }` the first upload makes the draft, kept
