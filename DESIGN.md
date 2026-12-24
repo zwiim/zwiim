@@ -345,8 +345,17 @@ Camera permission denied: explain once, button **Open Settings**.
 Approved layout (variant A):
 
 - Host bar → large title "Sessions", and under it in `mut` what works and what
-  waits ("2 working · 1 waiting on you"; zero parts left out). Every session on
-  the Host, never filtered by a worktree (see Workspace context).
+  waits ("2 working · 1 waiting on you"; zero parts left out). Every session of
+  the view shown on the Host, never filtered by a worktree (see Workspace context).
+- **Workspaces | Chats switch** (2026-12-24), a 36pt segmented control under the
+  header (`surface` track, radius 10, the chosen segment `raised`, 2pt inset), the same
+  switch as Desktop's sidebar. It is there only on a Host with chats
+  (`session.free`); an older Host lists what it has, with no switch. The choice is
+  kept on this phone, per Host. Each view has the three sections below, so
+  **Workspaces** lists the sessions in worktrees and **Chats** those with no
+  workspace. The segment not shown carries an amber count (`need` on `need-ink`,
+  mono, read as "2 waiting on you") of its sessions that wait on you. The review
+  bar and the queue cover what waits in both views, and so does the Mac tab's count.
 - **NEEDS YOU `n`** section, oldest first (2026-12-06). Each request is a row on
   `need-soft` with a 1pt `need-line` ring, radius 14, ≥56pt: the session title,
   then one line with what the agent asks in `need-text` and ` · workspace ·
@@ -374,13 +383,18 @@ Approved layout (variant A):
 - **WORKING `n`**: rows with breathing dot, title, mono meta
   `claude · site · main · Editing pair.tsx` (latest tool call title), elapsed time right.
 - **RECENT**: completed/idle sessions, most recent first, relative time right.
-- **Chats** (a session with no workspace; 2026-12-24) are rows in these same
-  sections, never a section or tab of their own, so a chat that waits shows in
-  NEEDS YOU. Their place reads `no workspace` in the mono line, or `moved to
-  zwiim · fix-auth` once moved (`moved to a worktree` when that worktree is
-  gone). A Host without chats lists none.
+- **Chats** (a session with no workspace) are rows in the Chats view. Their mono
+  line has no place, as a chat is in none; one that moved reads `moved to zwiim ·
+  fix-auth` (`moved to a worktree` when that worktree is gone). An empty Chats view
+  explains chats in one line ("No project needed. Move it into a worktree any
+  time.") and offers **New chat**.
 - Tap any row → Session. Long-press → session actions sheet (Open, Stop turn if
   working, Delete).
+- **New chat:** in the Chats view the `+` (and **New chat** on its empty list) opens
+  the same pushed screen titled "New chat": no Workspace row, then Agent, the
+  options it advertises, First prompt and Attach files, and a full-width **Start
+  chat**. It starts with no workspace, and attached files go to a draft the Host
+  makes for the first message. The Workspaces view's `+` is New session, below.
 - **New session:** `+` in the top-right of the title row (and **New session**
   on the empty list) → a pushed screen: one grouped card of rows, name left,
   mono value right, `›` to a picker sheet. Rows: **Workspace** (`todo · master`,
@@ -403,12 +417,6 @@ Approved layout (variant A):
   that fails after it says "The worktree was created, but the session didn't
   start. …" and trying again only starts the session.
   Start opens the new session; a failure keeps the prompt and says why.
-  On a Host with chats, the Workspace sheet's first row is **No workspace**
-  ("No project needed. Move it into a worktree any time."), a radio above the
-  tree. Picking it starts a chat: Workspace reads `No workspace`, Start sends no
-  workspace, and attached files go to a draft the Host makes for the first
-  message. It is the default only on a Host with no workspace; otherwise the
-  last worktree stays the default.
 - **Workspace tree** (New session's Workspace sheet): every workspace and its
   worktrees in one list. Head: **Workspace** · **New workspace** (Browse
   Mac, which comes back to New session with the added folder chosen), then
@@ -442,13 +450,13 @@ Top to bottom:
   its background work stops too and that the session and transcript stay; the
   next message starts the agent again (R8.13).
 - **A chat** (a session with no workspace; 2026-12-24) has the same header, with
-  `No workspace ▾` as its subtitle → **Move to a worktree** (a worktree picker with
-  no create rows, then a confirm: "Move to zwiim · fix-auth?", "A new session
-  there carries this chat on. This chat stays, saying where it went. Files in
-  its folder stay behind.", **Move** / **Cancel**). The `⋯` menu adds **Move to
+  `Chat` (`mut`, plain text) as its subtitle. The `⋯` menu adds **Move to
   worktree…** (`secondary`, disabled with its reason while it can't run: already
-  moved, offline, the agent working, nothing sent yet) and a `destructive`
-  **Delete chat**, which confirms ("Delete this chat?", "Its messages and the
+  moved, offline, the agent working, nothing sent yet), which opens **Move to a
+  worktree** (a worktree picker with no create rows, then a confirm: "Move to
+  zwiim · fix-auth?", "A new session there carries this chat on. This chat stays,
+  saying where it went. Files in its folder stay behind.", **Move** / **Cancel**),
+  and a `destructive` **Delete chat**, which confirms ("Delete this chat?", "Its messages and the
   files in its folder on the Mac are removed.") and goes back. Once moved, the
   subtitle becomes an accent `↗ Moved to zwiim · fix-auth` that opens the new
   session. A chat has no strip, side button or drawer (no worktree), no retry or
@@ -1921,5 +1929,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Desktop: a chat tab's × closes the tab, a worktree session tab's × still deletes | A chat lives in a list that is always one click away, so closing a tab is safe and Delete… sits in the row menu, where it is confirmed. A worktree's sessions have no list but their tabs, so their × stays Delete. |
 | 2026-12-24 | Desktop: a chat moves once, into an existing worktree, by a fork; the chat stays, marked | The Host moves a free session by forking its last exchange into a worktree (transcript handoff, works for every agent); moving the same session would lose the agent's native context on some agents. The chat stays as a record and says where it went; it does not move again. |
 | 2026-12-24 | Desktop: Move is offered everywhere and never hidden | User call after the prototype: it is the feature that makes Chats worth having, so it is a bar button, a menu item, a palette row and a drop target. When it cannot run it stays, `aria-disabled`, and says why, instead of vanishing and leaving the person to guess. |
-| 2026-12-24 | Mobile: chats join the Sessions tab's sections, with no tab of their own | A separate Chats section would hide a waiting chat from NEEDS YOU, the one thing the tab is for. A chat reads `no workspace` where a worktree would, and `moved to zwiim · fix-auth` once moved. |
-| 2026-12-24 | Mobile: Move and Delete for a chat sit in its subtitle and `⋯` menu, and Move is never hidden | Same call as Desktop: Move is what makes a chat worth keeping, so it stays and says why when it can't run, instead of vanishing. The subtitle `No workspace ▾` is where a worktree session's `workspace · worktree ▾` is, so the place and its change are one control. |
+| 2026-12-24 | Mobile: the Sessions tab has a Workspaces \| Chats switch, as Desktop's sidebar does; this reverses the same day's "chats join the sections" | User call after trying it on the phone: chats mixed into the list, with a "No workspace" row in the worktree picker, was confusing. One list at a time, a view per kind, kept per Host. The segment not shown carries an amber count so a waiting chat is still in sight from Workspaces, and the review bar and Mac tab count both. New chat is the Chats view's `+`, with no Workspace field, so nothing about a chat is picked from a tree of worktrees. |
+| 2026-12-24 | Mobile: Move and Delete for a chat are in its `⋯` menu, and Move is never hidden | Same call as Desktop: Move is what makes a chat worth keeping, so it stays and says why when it can't run, instead of vanishing. The header's subtitle is plain `Chat`: the menu is the one place for actions, so no second entry point to explain. |
