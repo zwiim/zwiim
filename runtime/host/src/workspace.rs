@@ -126,6 +126,12 @@ fn is_removed_worktree(row: &folder::Model) -> bool {
     crate::db::service::folder_service::is_archived_worktree(row)
 }
 
+/// Whether Folder `row` is a hidden worktree: archived, its checkout kept on
+/// disk (the folder still has its `.git` entry).
+fn is_hidden_worktree(row: &folder::Model) -> bool {
+    is_removed_worktree(row) && Path::new(&row.path).join(".git").symlink_metadata().is_ok()
+}
+
 /// Refuse Folder `row` when it is a removed worktree workspace.
 pub(crate) fn ensure_not_removed(row: &folder::Model) -> Result<(), AppCommandError> {
     match is_removed_worktree(row) {
@@ -1317,7 +1323,9 @@ async fn create_worktree_from(
 /// With `keep_checkout` the worktree is hidden instead: the same refusals
 /// but no dirty check (`force` changes nothing), the archive script still
 /// runs, and then the checkout stays on disk, locked in git, with its
-/// checkpoints and its branch.
+/// checkpoints and its branch. A hidden worktree is deleted for good the same
+/// way, without `keep_checkout` and without running the archive script again;
+/// hiding it again is refused with `invalid_input`.
 #[allow(clippy::too_many_arguments)]
 pub async fn remove_worktree(
     db: &AppDatabase,
@@ -1359,7 +1367,7 @@ pub async fn remove_worktree_discarding(
     delete_branch: Option<&GitHost<'_>>,
     keep_checkout: bool,
 ) -> Result<WorktreeRemoved, ZwiimError> {
-    let wt = resolve(&db.conn, workspace_id).await?;
+    let wt = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let Some(root_id) = wt.parent_id else {
         return Err(ZwiimError::invalid_input(
             "Only worktree workspaces can be removed",
@@ -1367,7 +1375,8 @@ pub async fn remove_worktree_discarding(
     };
     let _exclusive = gate(wt.id).write_owned().await;
     // Re-read under the gate: a concurrent removal may have finished first.
-    let wt = resolve(&db.conn, workspace_id).await?;
+    let wt = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
+    let hidden = wt.deleted_at.is_some();
     let root = folder::Entity::find_by_id(root_id)
         .filter(folder::Column::DeletedAt.is_null())
         .one(&db.conn)
@@ -1425,7 +1434,7 @@ pub async fn remove_worktree_discarding(
     // look at the checkout. Whatever it leaves there goes with it, as the
     // checkout was clean, or to be discarded, before it ran (or stays, when
     // the checkout is kept).
-    let archive_script = match path.exists() {
+    let archive_script = match path.exists() && !hidden {
         true => match crate::repository_settings::script(
             &db.conn,
             root.id,
@@ -1462,7 +1471,12 @@ pub async fn remove_worktree_discarding(
         }
         folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
     } else {
-        let force = force || archive_script.is_some();
+        // Only a hidden checkout is locked; git refuses a locked one. What
+        // it holds was checked above, so nothing unshown is lost.
+        if hidden {
+            folders::unlock_worktree_checkout(&root.path, &wt.path).await?;
+        }
+        let force = force || hidden || archive_script.is_some();
         folders::remove_worktree_checkout(&root.path, &wt.path, force).await?;
         folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
         prune_checkpoints(db, wt.id, Path::new(&root.path)).await;
@@ -1499,6 +1513,23 @@ pub async fn remove_worktree_discarding(
         archive_script,
         checkout_kept: keep_checkout,
     })
+}
+
+/// The Folder row of worktree `workspace_id` to remove: a live one, or a
+/// hidden one to delete for good (`keep_checkout` false). Hiding a hidden one
+/// again is `invalid_input`; anything else fails as [`resolve`] does.
+async fn resolve_removable(
+    conn: &DatabaseConnection,
+    workspace_id: &str,
+    keep_checkout: bool,
+) -> Result<folder::Model, ZwiimError> {
+    match find(conn, workspace_id).await? {
+        Some(row) if is_hidden_worktree(&row) => match keep_checkout {
+            true => Err(ZwiimError::invalid_input("This worktree is already archived")),
+            false => Ok(row),
+        },
+        _ => Ok(resolve(conn, workspace_id).await?),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3916,6 +3947,96 @@ mod tests {
             .expect("hidden");
         assert!(marker.exists());
         assert!(hidden.archive_script.expect("ran").succeeded());
+        assert!(Path::new(&wt.path).exists());
+    }
+
+    /// Delete worktree `workspace_id` and its checkout, hidden or not.
+    async fn delete(
+        db: &AppDatabase,
+        workspace_id: &str,
+        force: bool,
+    ) -> Result<WorktreeRemoved, ZwiimError> {
+        remove_worktree(
+            db,
+            &EventEmitter::Noop,
+            &ConnectionManager::new(),
+            &TerminalManager::new(),
+            workspace_id,
+            force,
+            None,
+            false,
+        )
+        .await
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn deleting_a_hidden_worktree_frees_its_folder() {
+        let db = fresh_in_memory_db().await;
+        let (dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let marker = dir.path().join("archived");
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let script = format!("echo ran >> '{}'", marker.display());
+        set_script(&db, &root_wid, crate::repository_settings::ARCHIVE_SCRIPT, Some(&script)).await;
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+
+        // Gone from disk and from git; the archive script ran only on hiding.
+        let deleted = delete(&db, &wt.workspace_id, false).await.expect("deleted");
+        assert!(!deleted.checkout_kept && deleted.archive_script.is_none());
+        assert!(!Path::new(&wt.path).exists());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+        let listed = git(Path::new(&repo), &["worktree", "list"]);
+        assert!(!listed.contains(&wt.path), "{listed}");
+
+        // Then it is archived like any deleted worktree.
+        let err = delete(&db, &wt.workspace_id, true).await.unwrap_err();
+        assert_eq!(err.code, "workspace_removed");
+    }
+
+    #[tokio::test]
+    async fn deleting_a_hidden_worktree_with_changes_needs_force() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        std::fs::write(Path::new(&wt.path).join("mine"), "").unwrap();
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+
+        let err = delete(&db, &wt.workspace_id, false).await.unwrap_err();
+        assert_eq!(err.code, "workspace_dirty");
+        assert!(Path::new(&wt.path).join("mine").exists());
+
+        // Forced, it goes despite the git lock.
+        delete(&db, &wt.workspace_id, true).await.expect("deleted");
+        assert!(!Path::new(&wt.path).exists());
+    }
+
+    #[tokio::test]
+    async fn hiding_twice_is_refused() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+
+        let err = hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_input");
+        assert_eq!(err.message, "This worktree is already archived");
         assert!(Path::new(&wt.path).exists());
     }
 

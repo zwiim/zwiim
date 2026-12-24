@@ -3577,6 +3577,25 @@ pub(crate) async fn lock_worktree_checkout(
     Ok(())
 }
 
+/// `git worktree unlock` on `worktree_path`, run from `repo_path`. Not
+/// locked is done.
+pub(crate) async fn unlock_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let unlocked = crate::process::tokio_command("git")
+        .args(["worktree", "unlock", worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    let stderr = String::from_utf8_lossy(&unlocked.stderr);
+    if !unlocked.status.success() && !stderr.contains("not locked") {
+        return Err(git_command_error("worktree unlock", &unlocked.stderr));
+    }
+    Ok(())
+}
+
 /// Where a removed worktree folder's conversations belong: the root repo folder
 /// it was created from, falling back to the caller's own root when the row has
 /// no recorded parent. `None` means there is nowhere safe to move them, and the
