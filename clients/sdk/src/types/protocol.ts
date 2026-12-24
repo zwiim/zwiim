@@ -1426,7 +1426,10 @@ export interface AgentDefaults {
  * `browser.search_engine`, where the address bar sends a search (one of
  * `SEARCH_ENGINES`; unset is Google), and from revision 65 (capability
  * `settings.delegation`) `delegation.enabled`, whether an agent may hand a
- * task to another agent on this computer (unset is off, and reads `false`).
+ * task to another agent on this computer (unset is off, and reads `false`),
+ * and from revision 69 `git.archive_deletes_checkout`, whether archiving a
+ * worktree deletes its folder (unset is on; off, archive hides it and keeps
+ * the checkout on disk).
  * Null when unset.
  */
 export type HostSettingKey =
@@ -1439,6 +1442,7 @@ export type HostSettingKey =
   | "git.branch_prefix"
   | "git.branch_prefix_custom"
   | "git.delete_branch_on_remove"
+  | "git.archive_deletes_checkout"
   | "prompts.pull_request"
   | "prompts.branch_name"
   | "terminal.scrollback"
