@@ -688,9 +688,15 @@ fn with_model_effort(
 /// Keep what a session of `agent` reported: the agent's catalog and what its
 /// current model offers.
 pub(crate) async fn remember_agent_report(db: &DatabaseConnection, agent: &str, reported: &[SessionConfigOptionInfo]) {
-    let catalog = merge_catalog(agent_catalog(db, agent).await, reported);
+    let kept = agent_catalog(db, agent).await;
+    let first = kept.is_none();
+    let catalog = merge_catalog(kept, reported);
     write_json(db, &agent_key(agent), &catalog).await;
     remember_model_report(db, agent, reported).await;
+    // An agent's first catalog lets an old Host-wide default mode move to it.
+    if first {
+        crate::settings::migrate_default_mode(db).await;
+    }
 }
 
 /// The options a new session of `agent` can choose, from what the agent last

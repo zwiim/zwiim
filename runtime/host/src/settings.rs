@@ -519,30 +519,55 @@ pub fn fill_start(
 /// The agents whose start mode is a setting (`defaults.{agent}.mode`).
 const MODE_DEFAULT_AGENTS: [&str; 2] = ["claude_code", "codex"];
 
+/// Where `agent`'s share of the old default mode is recorded as moved.
+fn migrated_key(agent: &str) -> String {
+    format!("zwiim.default_mode_migrated:{agent}")
+}
+
 /// Moves a stored `defaults.mode` (revision 69 and before) onto
-/// `defaults.claude_code.mode` and `defaults.codex.mode`, then deletes it.
-/// Runs at every Host start; a no-op once it is gone. An agent that never ran
-/// here, or already has its own, is left alone.
+/// `defaults.claude_code.mode` and `defaults.codex.mode`. Each agent moves
+/// once, when its catalog is known (it has run here): at Host start, and when
+/// an agent's first catalog arrives. A per-agent mode already set is kept. The
+/// old key goes once every agent has moved; a no-op after that.
 pub async fn migrate_default_mode(db: &DatabaseConnection) {
     let Some(legacy) = read_text(db, LEGACY_DEFAULT_MODE).await else {
         return;
     };
+    let mut waiting = false;
     for agent in MODE_DEFAULT_AGENTS {
-        let key = format!("defaults.{agent}.mode");
-        if read_text(db, &key).await.is_some() {
+        let done = migrated_key(agent);
+        if app_metadata_service::get_value(db, &done).await.ok().flatten().is_some() {
             continue;
         }
-        let Some(modes) = crate::session_options::for_new_session(db, agent).await.and_then(|o| o.modes) else {
-            continue;
-        };
-        if let Some(value) = migrated_mode(&legacy, &modes) {
-            if let Err(e) = app_metadata_service::upsert_value(db, &storage_key(&key), &Value::String(value).to_string()).await {
-                tracing::warn!(key, error = %e, "[zwiim] could not migrate the default mode");
+        let key = format!("defaults.{agent}.mode");
+        if read_text(db, &key).await.is_none() {
+            let Some(options) = crate::session_options::for_new_session(db, agent).await else {
+                waiting = true;
+                continue;
+            };
+            if let Some(value) = options.modes.and_then(|modes| migrated_mode(&legacy, &modes)) {
+                if let Err(e) = app_metadata_service::upsert_value(db, &storage_key(&key), &Value::String(value).to_string()).await {
+                    tracing::warn!(key, error = %e, "[zwiim] could not migrate the default mode");
+                    waiting = true;
+                    continue;
+                }
             }
         }
+        if let Err(e) = app_metadata_service::upsert_value(db, &done, "true").await {
+            tracing::warn!(agent, error = %e, "[zwiim] could not record the default mode's move");
+            waiting = true;
+        }
     }
-    if let Err(e) = app_metadata_service::delete_value(db, &storage_key(LEGACY_DEFAULT_MODE)).await {
-        tracing::warn!(error = %e, "[zwiim] could not remove the old default mode");
+    if waiting {
+        return;
+    }
+    let keys = [storage_key(LEGACY_DEFAULT_MODE)]
+        .into_iter()
+        .chain(MODE_DEFAULT_AGENTS.iter().map(|a| migrated_key(a)));
+    for key in keys {
+        if let Err(e) = app_metadata_service::delete_value(db, &key).await {
+            tracing::warn!(key, error = %e, "[zwiim] could not remove the old default mode");
+        }
     }
 }
 
@@ -667,6 +692,42 @@ mod tests {
             .is_none());
         migrate_default_mode(&db.conn).await; // no-op
         assert_eq!(get(&db.conn).await.unwrap()["defaults.claude_code.mode"], "bypassPermissions");
+    }
+
+    /// Codex has not run here yet: the old default waits for its first
+    /// catalog, and a per-agent mode the user set is never overwritten.
+    #[tokio::test]
+    async fn migrate_default_mode_waits_for_an_agent_without_a_catalog() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "claude_code",
+            &crate::session_options::tests::claude("default"),
+        )
+        .await;
+        let legacy = || async { app_metadata_service::get_value(&db.conn, &storage_key("defaults.mode")).await.unwrap() };
+        app_metadata_service::upsert_value(&db.conn, &storage_key("defaults.mode"), "\"unattended\"")
+            .await
+            .unwrap();
+        migrate_default_mode(&db.conn).await;
+        assert_eq!(get(&db.conn).await.unwrap()["defaults.claude_code.mode"], "bypassPermissions");
+        assert_eq!(get(&db.conn).await.unwrap()["defaults.codex.mode"], Value::Null);
+        assert!(legacy().await.is_some(), "kept for Codex");
+        // The user picks Claude Code's own; a later run leaves it alone.
+        update(&db.conn, &Map::from_iter([("defaults.claude_code.mode".to_string(), Value::from("plan"))]))
+            .await
+            .unwrap();
+        // Codex's first catalog brings its migration, and the old key goes.
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "codex",
+            &crate::session_options::tests::codex("agent", "default"),
+        )
+        .await;
+        let all = get(&db.conn).await.unwrap();
+        assert_eq!(all["defaults.codex.mode"], "agent-full-access");
+        assert_eq!(all["defaults.claude_code.mode"], "plan");
+        assert!(legacy().await.is_none());
     }
 
     #[test]
