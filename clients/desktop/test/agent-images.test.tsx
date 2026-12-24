@@ -22,6 +22,7 @@ const workspace = {
   base_branch: "main",
   base_commit: null,
   removed: false,
+  checkout_kept: false,
   display_path: null,
 } as const;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);

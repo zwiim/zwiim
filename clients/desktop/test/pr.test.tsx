@@ -82,6 +82,7 @@ const worktree = (extra: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
   base_branch: "main",
   base_commit: "0123456",
   removed: false,
+  checkout_kept: false,
   is_git_repo: true,
   display_path: null,
   ...extra,

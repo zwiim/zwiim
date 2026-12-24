@@ -5,11 +5,13 @@
 // only once every stop succeeded. Uncommitted changes are discarded only when
 // confirmed. A workspace's folder on the host is never touched.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import type { WorkspaceInfo } from "@zwiim/sdk";
 import { useHostState } from "../app/hooks";
 import {
+  archiveConfirmText,
+  archiveKeepsCheckout,
   otherBlockers,
   removalError,
   removeWorkspace,
@@ -50,11 +52,19 @@ interface Removal {
 export function RemoveWorktree({ worktree, onDone, onCancel }: { worktree: WorkspaceInfo; onDone(): void; onCancel(): void }) {
   const hostName = useHostName();
   const branch = `⎇ ${worktree.branch ?? workspaceLabel(worktree)}`;
+  const [keepsCheckout, setKeepsCheckout] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void archiveKeepsCheckout(currentHost).then((keeps) => live && setKeepsCheckout(keeps));
+    return () => {
+      live = false;
+    };
+  }, []);
   const removal: Removal = {
     ask: removeWorktree,
     error: (e) => removalError(e, hostName),
     confirmTitle: `Archive ${branch}?`,
-    confirmText: `Its checkout is deleted from ${hostName} and its sessions stay readable. The branch stays unless ${hostName} is set to delete branches that merged or are pushed.`,
+    confirmText: archiveConfirmText(hostName, keepsCheckout),
     confirmLabel: "Archive",
     busyTitle: `Still running in ${branch}`,
     busyText: `${hostName} won't archive a worktree while agents or terminals run there.`,

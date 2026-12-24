@@ -1268,6 +1268,7 @@ describe("resetting to a message", () => {
       base_branch: "main",
       base_commit: null,
       removed: false,
+      checkout_kept: false,
       display_path: null,
       ...over,
     });

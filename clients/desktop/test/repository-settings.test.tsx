@@ -47,6 +47,7 @@ function root(id: string, name: string, over: Partial<WorkspaceInfo> = {}): Work
     base_branch: null,
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     display_path: `~/Projects/${name}`,
     ...over,
   };

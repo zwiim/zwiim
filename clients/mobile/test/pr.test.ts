@@ -179,6 +179,7 @@ describe("continuing after a merge", () => {
     base_branch: "main",
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     display_path: null,
     ...extra,
   });

@@ -775,8 +775,13 @@ export interface WorkspaceInfo {
   /** Worktrees only: the root branch and commit it was created from. */
   base_branch: string | null;
   base_commit: string | null;
-  /** A removed worktree, kept listed while it still holds sessions. */
+  /** A removed worktree, kept listed while it still holds sessions or its checkout. */
   removed: boolean;
+  /**
+   * A removed worktree that was hidden (revision 69): its checkout stays on
+   * the host and it is listed even without sessions.
+   */
+  checkout_kept: boolean;
   /**
    * Roots only: "~" or "~/Projects/zwiim" when inside the host user's home;
    * null for worktrees and roots outside home. Presentation only.
@@ -892,6 +897,8 @@ export interface WorktreeRemoved {
   branch_kept_reason?: string | null;
   /** How the repository's archive script ended, when one ran (revision 19). */
   archive_script?: ScriptRun;
+  /** The worktree was hidden, its checkout kept on the host (revision 69). */
+  checkout_kept?: boolean;
 }
 
 /** A named group of repositories. One level: a group never holds a group. */
@@ -3497,10 +3504,12 @@ export interface Operations {
   /**
    * `delete_branch` overrides `git.delete_branch_on_remove` for this call. `discard` (with `force`): the
    * uncommitted files the person saw; any other change is refused with `workspace_dirty`. Both
-   * `workspace.worktree_options`.
+   * `workspace.worktree_options`. `keep_checkout` (revision 69) overrides
+   * `git.archive_deletes_checkout`: true hides the worktree and keeps its checkout (uncommitted
+   * changes never refuse it), false deletes it, a hidden one too.
    */
   "workspace.remove_worktree": [
-    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[] },
+    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[]; keep_checkout?: boolean },
     WorktreeRemoved,
   ];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];

@@ -21,6 +21,7 @@ const W: WorkspaceInfo = {
   base_branch: null,
   base_commit: null,
   removed: false,
+  checkout_kept: false,
   display_path: null,
 };
 
