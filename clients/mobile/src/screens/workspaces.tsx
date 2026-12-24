@@ -215,25 +215,19 @@ function RemoveRoot({ root_id, onDone, onCancel }: { root_id: string; onDone(): 
  * to its worktrees (and New worktree), never its root. The tile holding
  * `selected` starts open, else the first. Choosing calls `onChoose`; it
  * doesn't change the chosen worktree. Without New workspace (switching only),
- * a workspace with no worktree isn't listed. With `onNoWorkspace`, a row above
- * the tree starts a chat that runs in no workspace (`noWorkspace`: it is chosen).
+ * a workspace with no worktree isn't listed.
  */
 export function WorkspaceTree({
   title = "Workspace",
   selected,
   onChoose,
   onNewWorkspace,
-  onNoWorkspace,
-  noWorkspace = false,
 }: {
   title?: string;
   selected: string | null;
   onChoose(workspace_id: string): void;
   /** Without it the tree only switches: no New workspace, no New worktree. */
   onNewWorkspace?(): void;
-  /** Offers No workspace: a chat that is moved into a worktree later. */
-  onNoWorkspace?(): void;
-  noWorkspace?: boolean;
 }) {
   const theme = useTheme();
   const hostName = useHostName();
@@ -376,25 +370,6 @@ export function WorkspaceTree({
         />
       ) : null}
       <ScrollView keyboardShouldPersistTaps="handled">
-        {onNoWorkspace && !query.trim() ? (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: noWorkspace }}
-            onPress={onNoWorkspace}
-            style={({ pressed }) => [styles.option, (noWorkspace || pressed) && { backgroundColor: theme.surface }]}
-            testID="tree-no-workspace"
-          >
-            <View style={styles.optionHead}>
-              <View style={[styles.dot, { backgroundColor: noWorkspace ? theme.accent : "transparent" }]} />
-              <T variant="headline" color={noWorkspace ? theme.accent : theme.fg} style={styles.flex}>
-                {COPY.noWorkspace}
-              </T>
-            </View>
-            <T variant="callout" color={theme.mut} style={styles.indent}>
-              {COPY.chatSub}
-            </T>
-          </Pressable>
-        ) : null}
         {sections.length === 0 ? (
           <T color={theme.mut} style={styles.none}>
             {query.trim()

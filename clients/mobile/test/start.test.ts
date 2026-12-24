@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   agentNote,
   canStart,
-  chatTarget,
   choiceValue,
   defaultAgent,
   draftLost,
@@ -91,8 +90,8 @@ describe("a first prompt with files", () => {
   });
 });
 
-describe("a chat", () => {
-  const chat: StartTarget = { kind: "free", label: "No workspace" };
+describe("a new chat", () => {
+  const chat: StartTarget = { kind: "free" };
   const base = { target: chat, agent: CLAUDE, picks: {}, prompt: "hi", client_message_id: "m" };
   const files = [{ type: "attachment" as const, attachment_id: "att-1" }];
 
@@ -119,15 +118,6 @@ describe("a chat", () => {
     const params = startParams({ target: ready("fix"), agent: CLAUDE, picks: {}, prompt: "hi", draft_id: "d1", client_message_id: "m" })!;
     expect(params.workspace_id).toBe("fix");
     expect(params).not.toHaveProperty("draft_id");
-  });
-
-  it("is the default only on a Host with chats and no workspace", () => {
-    const none = startTarget([], null);
-    expect(chatTarget(none, false, true)).toEqual(chat);
-    expect(chatTarget(none, false, false)).toBe(none);
-    expect(chatTarget(ready("fix"), false, true)).toEqual(ready("fix"));
-    expect(chatTarget(ready("fix"), true, true)).toEqual(chat);
-    expect(chatTarget(ready("fix"), true, false)).toEqual(ready("fix"));
   });
 
   it("says its draft is gone, not a workspace, when the start named one", () => {

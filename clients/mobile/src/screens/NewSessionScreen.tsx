@@ -7,7 +7,9 @@
 // runs is picked from the workspace tree, which can also add a workspace
 // (Browse Mac) or a worktree to start in. Never a root: started there, a
 // worktree is made first, as Desktop does (a plain folder becomes a
-// repository, asking before a large first commit).
+// repository, asking before a large first commit). From the Chats view's `+` it
+// is New chat (`chat`): no Workspace field, and the session starts with no
+// workspace, its files going to a draft.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
@@ -32,7 +34,6 @@ import {
   MODE_LABELS,
   agentNote,
   canStart,
-  chatTarget,
   choiceLabel,
   choiceValue,
   defaultAgent,
@@ -46,6 +47,7 @@ import {
   startParams,
   startTarget,
   type StartPicks,
+  type StartTarget,
 } from "../sessions/start";
 import { currentHost } from "../services";
 import { ChoiceList, Field, type Choice } from "../ui/choices";
@@ -72,13 +74,8 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   // The target starts as the worktree last opened from Workspaces; choosing here doesn't change it.
   const [targetId, setTargetId] = useState<string | null>(null);
-  // No workspace picked: a chat. The default on a Host with chats and nothing to start in.
-  const [chat, setChat] = useState(false);
-  const chats = supportsFreeSessions(view?.compat ?? null);
-  const pickWorkspace = (id: string) => {
-    setChat(false);
-    setTargetId(id);
-  };
+  // New chat, from the Sessions tab's Chats view: no workspace to choose, so nothing to make or pick first.
+  const chat = route.params?.chat === true && supportsFreeSessions(view?.compat ?? null);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [picks, setPicks] = useState<StartPicks>({});
   const [prompt, setPrompt] = useState("");
@@ -96,18 +93,18 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     if (live) void currentHost.refreshAgents().catch(() => {});
   }, [live]);
 
-  // A workspace just added from the tree (Browse Mac came back here with it). Keyed on the params, not the id:
-  // coming back with the same one again is still a choice, and leaves No workspace.
+  // A workspace just added from the tree (Browse Mac came back here with it).
   const added = route.params?.workspace_id;
   useEffect(() => {
-    if (added) pickWorkspace(added);
-  }, [route.params]);
+    if (added) setTargetId(added);
+  }, [added]);
 
   // Files' worktree (never a root), else the workspace chosen there.
-  const placed = targetId
-    ? startTarget(state.workspaces, targetId)
-    : filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
-  const target = chatTarget(placed, chat, chats);
+  const target: StartTarget = chat
+    ? { kind: "free" }
+    : targetId
+      ? startTarget(state.workspaces, targetId)
+      : filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
   const agents = useMemo(() => offeredAgents(state.agents), [state.agents]);
   const agent = agents?.find((a) => a.agent === (agentId ?? defaultAgent(agents))) ?? null;
   const options = startChoices(agent, picks);
@@ -206,7 +203,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   };
 
   let where: { text: string; color: string };
-  if (target.kind === "ready" || target.kind === "new_worktree" || target.kind === "free") where = { text: target.label, color: theme.fg };
+  if (target.kind === "ready" || target.kind === "new_worktree") where = { text: target.label, color: theme.fg };
   else if (target.kind === "removed")
     where = { text: target.label ? `${target.label} was archived` : "Workspace removed", color: theme.err };
   else if (target.kind === "none") where = { text: COPY.noWorkspaces, color: theme.mut };
@@ -254,7 +251,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   // selection; when done it becomes this session's target. Leaving drops it.
   const pending = useStartedClones((job) => {
     const id = job.worktree_id ?? job.workspace_id;
-    if (id) pickWorkspace(id);
+    if (id) setTargetId(id);
     // Close only if the sheet is still showing the New workspace flow (not
     // reopened for something else, like Model or the unattended confirm).
     if (picking === "new" || picking === "github") closeSheet();
@@ -266,19 +263,22 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
-      <ScreenHeader testID="new-session" title={COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
+      <ScreenHeader testID="new-session" title={chat ? COPY.newChat : COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
       <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={[styles.group, { backgroundColor: theme.surface }]}>
+            {chat ? null : (
+              <Field
+                first
+                label="Workspace"
+                value={where.text}
+                color={where.color}
+                onPress={state.workspaces !== null ? () => setPicking("workspace") : undefined}
+                testID="new-session-workspace"
+              />
+            )}
             <Field
-              first
-              label="Workspace"
-              value={where.text}
-              color={where.color}
-              onPress={state.workspaces !== null ? () => setPicking("workspace") : undefined}
-              testID="new-session-workspace"
-            />
-            <Field
+              first={chat}
               label="Agent"
               value={agents === null ? "Loading…" : agent ? agent.name + (agentNote(agent) ? ` · ${agentNote(agent)}` : "") : "None available"}
               color={agent?.available ? theme.fg : theme.mut}
@@ -390,7 +390,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           ) : (
             <Button
               tall
-              label="Start session"
+              label={chat ? "Start chat" : "Start session"}
               loading={starting}
               disabled={!ready || !live}
               onPress={() => void start()}
@@ -406,19 +406,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           <WorkspaceTree
             selected={target.kind === "ready" ? target.workspace.workspace_id : target.kind === "new_worktree" ? target.root.workspace_id : null}
             onChoose={(id) => {
-              pickWorkspace(id);
+              setTargetId(id);
               closeSheet();
             }}
             onNewWorkspace={canClone ? () => setPicking("new") : folder}
-            onNoWorkspace={
-              chats
-                ? () => {
-                    setChat(true);
-                    closeSheet();
-                  }
-                : undefined
-            }
-            noWorkspace={target.kind === "free"}
           />
         ) : picking === "new" ? (
           <NewWorkspaceChooser onFolder={folder} onGithub={() => setPicking("github")} />
@@ -426,7 +417,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           <GithubProjects
             onBack={() => setPicking("new")}
             onOpen={(workspace_id) => {
-              pickWorkspace(workspace_id);
+              setTargetId(workspace_id);
               closeSheet();
             }}
             choose={false}

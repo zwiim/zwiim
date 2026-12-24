@@ -21,25 +21,20 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText, currentWorkspace, workspaceLabel } from "../host/workspace";
-import { COPY, notConnectedText } from "../constants";
+import { notConnectedText } from "../constants";
 
 /** Where a new session would run. */
 export type StartTarget =
   | { kind: "loading" }
   /** No workspace on the host yet. */
   | { kind: "none" }
-  /** A chat: no workspace, so no worktree to make first. Its files go to a draft. */
-  | { kind: "free"; label: string }
+  /** A chat (New chat): no workspace, so no worktree to make first. Its files go to a draft. */
+  | { kind: "free" }
   /** The chosen worktree was removed (or is gone): choose another. */
   | { kind: "removed"; label: string | null }
   | { kind: "ready"; workspace: WorkspaceInfo; label: string }
   /** A root: Start makes a worktree from its branch (a plain folder becomes a repository first) and runs there. */
   | { kind: "new_worktree"; root: WorkspaceInfo; label: string };
-
-/** A chat instead of `placed`: picked on a Host that has chats, or the only place such a Host with no workspace offers. */
-export function chatTarget(placed: StartTarget, picked: boolean, supported: boolean): StartTarget {
-  return supported && (picked || placed.kind === "none") ? { kind: "free", label: COPY.noWorkspace } : placed;
-}
 
 /**
  * The workspace a new session starts in: the one chosen, while the host still
