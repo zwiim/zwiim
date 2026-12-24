@@ -205,7 +205,9 @@ pub(super) async fn switch(root: &str, branch: &str) -> Result<BranchOutcome, Gi
 /// The checkout of `root`'s repository that has `branch` checked out, as git
 /// lists it, if any.
 pub(super) async fn worktree_of_branch(root: &str, branch: &str) -> Option<String> {
-    let lines = git_lines(root, &["worktree", "list", "--porcelain", "-z"]).await.ok()?;
+    let lines = git_lines(root, &["worktree", "list", "--porcelain", "-z"])
+        .await
+        .ok()?;
     let wanted = format!("branch refs/heads/{branch}");
     let mut path = None;
     for line in lines {
