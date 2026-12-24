@@ -1,6 +1,6 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
-import { currentMode, isFullAccess, MODE_KIND, type ModesOption } from "@zwiim/sdk";
+import { currentMode, isFullAccess, MODE_KIND, type ChoiceOption, type ModesOption } from "@zwiim/sdk";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
@@ -14,17 +14,20 @@ const why = "text-muted-foreground text-xs whitespace-nowrap";
 
 /**
  * The settings under the divider: Thinking (only the levels on offer; ones the model can't use are
- * closed, with the reason), Fast where the model has it, and Mode: the agent's own modes, with what
+ * closed, with the reason), Fast where the model has it, Speed where the agent offers its own speeds
+ * (under its names, what each does on hover), and Mode: the agent's own modes, with what
  * the chosen one does in the agent's words, and Codex's Plan switch beside it.
  */
 export function PickerSettings({
   thinking,
   effort,
   fast,
+  speed = null,
   modes,
   plan,
   onEffort,
   onFast,
+  onSpeed = () => {},
   onMode,
   onPlan,
   children,
@@ -34,12 +37,15 @@ export function PickerSettings({
   effort: string | null;
   /** Null where the model has no fast mode. */
   fast: boolean | null;
+  /** The agent's own speeds for the model, the one in effect current; null where it has none. */
+  speed?: ChoiceOption | null;
   /** The agent's own modes, the one in effect current; null where the agent has none. */
   modes: ModesOption | null;
   /** Codex's plan switch; null without one. */
   plan: boolean | null;
   onEffort(value: string): void;
   onFast(on: boolean): void;
+  onSpeed?(value: string): void;
   onMode(value: string): void;
   onPlan(on: boolean): void;
   /** Below the settings: the question before a new chat. */
@@ -66,6 +72,18 @@ export function PickerSettings({
           </span>
         )}
       </div>
+      {speed && (
+        <div className={section}>
+          <span className={label}>Speed</span>
+          <SegmentedControl
+            size="sm"
+            label="Speed"
+            value={speed.current}
+            options={speed.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined }))}
+            onChange={onSpeed}
+          />
+        </div>
+      )}
       {(modes || plan != null) && (
         <div className={section}>
           <span className={label}>Mode</span>

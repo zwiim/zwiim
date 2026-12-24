@@ -485,6 +485,47 @@ describe("model picker", () => {
     expect(onChange).toHaveBeenLastCalledWith({ mode_id: "default" });
   });
 
+  describe("the agent's own speed", () => {
+    const SPEED: ChoiceOption = {
+      current: "off",
+      values: [
+        { value: "off", label: "Standard", description: "Default speed, normal usage" },
+        { value: "fast", label: "Fast", description: "1.5x speed, increased usage" },
+        { value: "ultrafast", label: "Ultrafast", description: "Fastest, most usage" },
+      ],
+    };
+    const speedRow = () => within(dialog()).queryByRole("radiogroup", { name: "Speed" });
+
+    it("lists the adapter's speeds under its names and sets one by value", () => {
+      const onChange = vi.fn();
+      render(picker({ options: { ...claudeOptions(), speed: SPEED }, started: true, onChange }));
+      open();
+      const radios = within(speedRow()!).getAllByRole("radio");
+      expect(radios.map((r) => [r.textContent, r.getAttribute("title")])).toEqual([
+        ["Standard", "Default speed, normal usage"],
+        ["Fast", "1.5x speed, increased usage"],
+        ["Ultrafast", "Fastest, most usage"],
+      ]);
+      expect(radios[0]!.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(radios[1]!);
+      expect(onChange).toHaveBeenCalledWith({ speed: "fast" });
+    });
+
+    it("names a speed other than the default in the chip", () => {
+      const { rerender } = render(picker({ options: { ...claudeOptions(), speed: SPEED } }));
+      expect(chip().getAttribute("aria-label")).toBe("Manual mode, Claude Code, Sonnet, Medium effort");
+      rerender(picker({ options: { ...claudeOptions(), speed: { ...SPEED, current: "fast" } } }));
+      expect(chip().getAttribute("aria-label")).toBe("Manual mode, Claude Code, Sonnet, Medium effort, Fast speed");
+      expect(within(chip()).getByText("Fast")).toBeTruthy();
+    });
+
+    it("has no Speed row where the model offers none", () => {
+      render(picker());
+      open();
+      expect(speedRow()).toBeNull();
+    });
+  });
+
   it("shows Codex's plan as its own switch", () => {
     const onChange = vi.fn();
     render(

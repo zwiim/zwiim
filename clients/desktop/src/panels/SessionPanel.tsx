@@ -26,6 +26,7 @@ import {
   isFullAccess,
   linkAgentMentions,
   modesOf,
+  speedFor,
   typedMentionParts,
   offersChatRewind,
   offersFork,
@@ -73,6 +74,7 @@ import { sessionState, type SessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
+import { startSpeed } from "./model-picker-state";
 import { FullAccessBanner, isPlanning, PlanBanner } from "./OptionsBar";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
@@ -138,7 +140,9 @@ export function offeredAgents(agents: readonly AgentSummary[]): AgentSummary[] {
  * without one). The mode is the agent's own one the Host shows (its start
  * mode, or the default chosen in Settings), unless one it offers was picked;
  * only a pick is sent. Codex's plan switch is sent only when flipped. Fast mode, where the chosen model offers it (`fastOn`: as
- * last chosen there, else null), starts as picked, else as remembered.
+ * last chosen there, else null), starts as picked, else as remembered. The
+ * agent's own speed (`speedOn`: the chosen model's) starts at its default, the
+ * first, and is sent only when picked.
  */
 export function newSessionOptions(
   advertised: SessionOptions,
@@ -147,6 +151,7 @@ export function newSessionOptions(
   effortOn: (model: string | null) => ChoiceOption | null = () => advertised.effort,
   hostDefaults?: AgentDefaults,
   fastOn: (model: string | null) => boolean | null = () => advertised.fast ?? null,
+  speedOn: (model: string | null) => ChoiceOption | null = () => advertised.speed ?? null,
 ): { shown: SessionOptions; request: OptionsRequest } {
   const request: OptionsRequest = {};
   const choose = (key: "model" | "effort", option: ChoiceOption | null) => {
@@ -167,10 +172,13 @@ export function newSessionOptions(
   const rememberedFast = fastOn(model?.current ?? null);
   const fast = rememberedFast === null ? null : (picks.fast ?? rememberedFast);
   if (fast !== null) request.fast = fast;
+  const speed = startSpeed(speedOn(model?.current ?? null), picks.speed);
+  if (speed.send) request.speed = speed.send;
   return {
     shown: {
       model,
       effort: choose("effort", effortOn(model?.current ?? null)),
+      speed: speed.shown,
       modes: modes && { ...modes, current: pickedMode ?? modes.current },
       plan: advertisedPlan === null ? null : (picks.plan ?? advertisedPlan),
       fast,
@@ -280,6 +288,7 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
           (model) => effortFor(summary, model),
           summary.defaults,
           (model) => (fastFor(summary, model) ? !!model && modelFast({ agent: summary.agent, model }) : null),
+          (model) => speedFor(summary, model),
         )
       : null;
   return {

@@ -1,4 +1,14 @@
-import { effortFor, fastFor, type AgentSummary, type ModesOption, type OptionsRequest, type OptionValue, type SessionOptions } from "@zwiim/sdk";
+import {
+  effortFor,
+  fastFor,
+  speedFor,
+  type AgentSummary,
+  type ChoiceOption,
+  type ModesOption,
+  type OptionsRequest,
+  type OptionValue,
+  type SessionOptions,
+} from "@zwiim/sdk";
 import { modelEffort, modelFast } from "../lib/prefs";
 
 export interface ModelRow {
@@ -158,6 +168,16 @@ export function thinkingFor(
   return { levels, note: levels.find((l) => l.reason)?.reason ?? null };
 }
 
+/**
+ * A new chat's speed: the one picked while the model offers it, else the agent's default (its first),
+ * never the last chat's. `send` is the pick, the only speed a new chat asks for.
+ */
+export function startSpeed(offered: ChoiceOption | null, pick: string | undefined): { shown: ChoiceOption | null; send?: string } {
+  if (!offered?.values.length) return { shown: null };
+  const send = offered.values.some((v) => v.value === pick) ? pick : undefined;
+  return { shown: { ...offered, current: send ?? offered.values[0]!.value }, send };
+}
+
 /** What was picked for a new chat while viewing its agent; the rest comes from the agent and this client. */
 export interface Draft {
   model?: string;
@@ -167,6 +187,8 @@ export interface Draft {
   /** Codex's plan switch. */
   plan?: boolean;
   fast?: boolean;
+  /** One of the agent's own speeds. */
+  speed?: string;
 }
 
 export interface NewChat {
@@ -178,6 +200,8 @@ export interface NewChat {
   /** Codex's plan switch; null without one. */
   plan: boolean | null;
   fast: boolean | null;
+  /** The model's own speeds, the one the chat starts at current; null without any. */
+  speed: ChoiceOption | null;
   /** What the new chat starts with. */
   request: OptionsRequest;
 }
@@ -209,5 +233,7 @@ export function newChatFor(target: AgentSummary, draft: Draft): NewChat {
   if (picked && picked !== offered?.current) request.mode_id = picked;
   if (advertisedPlan !== null && draft.plan !== undefined) request.plan = draft.plan;
   if (fast != null) request.fast = fast;
-  return { model, thinking, effort, modes, plan, fast, request };
+  const speed = startSpeed(model ? speedFor(target, model.value) : (target.options?.speed ?? null), draft.speed);
+  if (speed.send) request.speed = speed.send;
+  return { model, thinking, effort, modes, plan, fast, speed: speed.shown, request };
 }

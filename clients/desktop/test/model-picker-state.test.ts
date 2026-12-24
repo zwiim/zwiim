@@ -124,6 +124,16 @@ describe("newChatFor", () => {
     expect(newChatFor(claudeSummary, {}).request.mode_id).toBeUndefined();
     expect(newChatFor(claudeSummary, { mode_id: "gone" }).request.mode_id).toBeUndefined();
   });
+
+  it("starts at the agent's default speed unless one was picked", () => {
+    const speed = { current: "fast", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
+    const codex = { ...claudeSummary, options: { ...claudeSummary.options!, speed } } as AgentSummary;
+    expect(newChatFor(codex, {}).speed?.current).toBe("off");
+    expect(newChatFor(codex, {}).request.speed).toBeUndefined();
+    expect(newChatFor(codex, { speed: "fast" }).request.speed).toBe("fast");
+    expect(newChatFor(codex, { speed: "fast" }).speed?.current).toBe("fast");
+    expect(newChatFor(claudeSummary, { speed: "fast" }).request.speed).toBeUndefined();
+  });
 });
 
 describe("picker prefs", () => {

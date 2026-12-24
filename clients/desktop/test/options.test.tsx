@@ -176,6 +176,22 @@ describe("new session options", () => {
     expect(newSessionOptions(codexOptions(), rem, { plan: true }).request.plan).toBe(true);
   });
 
+  it("starts at the agent's default speed, and sends one only when picked", () => {
+    const speed = { current: "fast", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
+    const withSpeed = { ...codexOptions(), speed };
+    const rem = { model: null, effort: null };
+    const plain = newSessionOptions(withSpeed, rem, {});
+    expect(plain.shown.speed?.current).toBe("off");
+    expect(plain.request.speed).toBeUndefined();
+    expect(newSessionOptions(withSpeed, rem, { speed: "fast" }).request.speed).toBe("fast");
+    expect(newSessionOptions(withSpeed, rem, { speed: "fast" }).shown.speed?.current).toBe("fast");
+    expect(newSessionOptions(withSpeed, rem, { speed: "gone" }).request.speed).toBeUndefined();
+    // The chosen model's own speeds; none on a model without them.
+    const none = newSessionOptions(withSpeed, rem, { speed: "fast" }, undefined, undefined, undefined, () => null);
+    expect(none.shown.speed).toBeNull();
+    expect(none.request.speed).toBeUndefined();
+  });
+
   it("offers the chosen model's own effort, and none on a model without one", () => {
     const high = { current: "high", values: [{ value: "high", label: "High", description: null }] };
     const effortOn = (model: string | null) => (model === "opus" ? null : high);

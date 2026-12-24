@@ -142,6 +142,9 @@ export function ModelPicker({
   const modes = options.modes ?? null;
   const plan = options.plan ?? null;
   const fast = options.fast ?? null;
+  const speed = options.speed ?? null;
+  /** A speed other than the agent's default (its first) is named in the chip. */
+  const shownSpeed = speed && speed.current !== speed.values[0]?.value ? currentLabel(speed) : null;
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
   /** Narrower than its 500px where its column is (null: the full width). */
@@ -345,6 +348,10 @@ export function ModelPicker({
     setFavorites((n) => n + 1);
   }
 
+  function pickSpeed(value: string) {
+    if (value !== speed?.current) onChange({ speed: value });
+  }
+
   function toggleFast() {
     if (fast == null) return;
     if (model) rememberModelFast({ agent, model: model.current }, !fast);
@@ -405,6 +412,7 @@ export function ModelPicker({
     agentName,
     model && currentLabel(model),
     effort && `${currentLabel(effort)} effort`,
+    shownSpeed && `${shownSpeed} speed`,
     fast && "fast",
   ]
     .filter(Boolean)
@@ -465,6 +473,7 @@ export function ModelPicker({
         <AgentIcon agent={agent} name={agentName} size={18} />
         {model && <span className="min-w-0 truncate">{currentLabel(model)}</span>}
         {effort && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{currentLabel(effort)}</span>}
+        {shownSpeed && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{shownSpeed}</span>}
         {fast && <Zap aria-hidden className="text-brand size-3 shrink-0 fill-current" />}
         <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0" />
       </button>
@@ -557,10 +566,12 @@ export function ModelPicker({
                 thinking={newChat.thinking}
                 effort={newChat.effort}
                 fast={newChat.fast}
+                speed={newChat.speed}
                 modes={newChat.modes}
                 plan={newChat.plan}
                 onEffort={(v) => setDraft((d) => ({ ...d, effort: v }))}
                 onFast={(on) => setDraft((d) => ({ ...d, fast: on }))}
+                onSpeed={(v) => setDraft((d) => ({ ...d, speed: v }))}
                 onMode={(m) => setDraft((d) => ({ ...d, mode_id: m }))}
                 onPlan={(on) => setDraft((d) => ({ ...d, plan: on }))}
               >
@@ -583,10 +594,12 @@ export function ModelPicker({
                 thinking={thinkingFor(current, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
                 effort={effort?.current ?? null}
                 fast={fast}
+                speed={speed}
                 modes={modes}
                 plan={plan}
                 onEffort={pickEffort}
                 onFast={toggleFast}
+                onSpeed={pickSpeed}
                 onMode={pickMode}
                 onPlan={togglePlan}
               />

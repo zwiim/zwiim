@@ -1226,8 +1226,10 @@ where one disagrees with the sections above, the sections above win.
   ring beside send. A plan that stopped part way keeps its resume bar above.
 - Desktop's composer carries one options chip, bottom left: the agent's
   current mode's icon and label (accent in its full-access mode), the agent's
-  icon, the model in mono, the effort, an accent `⚡` while fast mode is on,
-  and `⌄`. Its name reads "Manual mode, Claude, Opus 5.5, High effort".
+  icon, the model in mono, the effort, the agent's speed in muted text when it
+  is not the agent's default (its first, such as "Fast"), an accent `⚡`
+  while fast mode is on, and `⌄`. Its name reads "Manual mode, Claude,
+  Opus 5.5, High effort" (", Fast speed" after the effort when one is set).
   It opens a panel upward, 440px wide: a search field, a column of icon-only
   agent tiles (a dot marks the agent in use, a ring the one being browsed; the
   column scrolls on its own), the list, `Effort ›`, `Mode ›` and `Fast` rows,
@@ -1242,7 +1244,11 @@ where one disagrees with the sections above, the sections above win.
   `Effort ›` and `Mode ›` open a side list of exactly what the agent reports
   for that model. `Fast` ("2x speed · more usage") is a switch that flips in
   place, shown only for a model that offers fast mode; it starts off, each
-  model remembers it, and a row with it on carries `⚡`. `Mode ›` lists the
+  model remembers it, and a row with it on carries `⚡`. Where the adapter
+  offers its own speeds for the model (codex-acp's Standard / Fast /
+  Ultrafast), a `Speed` row under Thinking shows them as the same small
+  segmented control, under the adapter's names with its descriptions on
+  hover; a new chat starts at the first unless one is picked. `Mode ›` lists the
   agent's own modes under its own names, each with its description; Codex's
   Plan is a switch row beside them. A new session starts in the agent's own
   start mode (Claude Code: Manual) unless Settings › Models chose one; picking
