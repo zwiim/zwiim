@@ -995,8 +995,9 @@ picks to 4.5:1.
    focus.
 2. Amber (`--warn`, `--warn-text`) means risk, and only warnings use it.
 3. `--done` and `--destructive` carry status, as in the mobile mapping above.
-4. **Exception: Auto mode stays brand blue** in the composer chip and its
-   banner. The user chose to keep today's composer as it is.
+4. **Exception: an agent's full-access mode stays brand blue** in the
+   composer chip and its banner. The user chose to keep today's composer as
+   it is.
 5. The sidebar stays uncolored. Nothing else is chromatic.
 
 **Switching.** A theme or palette switch suppresses transitions for one frame,
@@ -1223,10 +1224,10 @@ where one disagrees with the sections above, the sections above win.
   `Queue n` and `Context n%`, which open inline under the rail. A newly queued
   follow-up opens the queue. While the rail shows, its Context replaces the
   ring beside send. A plan that stopped part way keeps its resume bar above.
-- Desktop's composer carries one options chip, bottom left: the mode's icon
-  and label (accent when Auto), the agent's icon, the model in mono, the
-  effort, an accent `⚡` while fast mode is on, and `⌄`. Its name reads
-  "Auto mode, Claude, Opus 5.5, High effort".
+- Desktop's composer carries one options chip, bottom left: the agent's
+  current mode's icon and label (accent in its full-access mode), the agent's
+  icon, the model in mono, the effort, an accent `⚡` while fast mode is on,
+  and `⌄`. Its name reads "Manual mode, Claude, Opus 5.5, High effort".
   It opens a panel upward, 440px wide: a search field, a column of icon-only
   agent tiles (a dot marks the agent in use, a ring the one being browsed; the
   column scrolls on its own), the list, `Effort ›`, `Mode ›` and `Fast` rows,
@@ -1241,17 +1242,20 @@ where one disagrees with the sections above, the sections above win.
   `Effort ›` and `Mode ›` open a side list of exactly what the agent reports
   for that model. `Fast` ("2x speed · more usage") is a switch that flips in
   place, shown only for a model that offers fast mode; it starts off, each
-  model remembers it, and a row with it on carries `⚡`. Mode reads Ask / Plan / **Auto** (Auto is the `unattended`
-  mode on the wire). A new session starts in Auto wherever the agent offers
-  it; picking Auto takes one click, with no confirmation, and the composer
-  keeps its Auto note with **Ask first again**. Keys: In the session
+  model remembers it, and a row with it on carries `⚡`. `Mode ›` lists the
+  agent's own modes under its own names, each with its description; Codex's
+  Plan is a switch row beside them. A new session starts in the agent's own
+  start mode (Claude Code: Manual) unless Settings › Models chose one; picking
+  the agent's full-access mode takes one click, with no confirmation, and the
+  composer keeps its full-access note with **Ask first again** (the agent's
+  first ask-first mode). Keys: In the session
   composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
   back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
+  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
-  message as an error line above the composer. The phone says Auto too, but
-  still asks first.
+  message as an error line above the composer. The phone lists the agent's
+  modes too, but asks first before its full-access mode.
 - Desktop folds each turn's work (spec §6.3): everything from the user's
   message to the answer (thinking, tool calls, sub-agents and the messages
   between them) sits under one line, `10 tool calls · 2 messages` or `12 tool
@@ -1813,3 +1817,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-08 | Mobile: tapping a worktree opens its session without the drawer | User call: opening on Changes covered the chat the person came for; the side button opens the drawer in one tap |
 | 2026-12-11 | Mobile: connecting shows a step rail | User call: on mobile data a connect takes 5–15 s, and static grey rows read as stuck; a centred step line over breathing rows still read as vague. Of three mockups (step log, phone ↔ Mac route, step rail) the user picked the rail as the simplest: three parts that fill as connecting reaches the Mac, secures the connection and loads, with the step's name and `n of 3` under it. Its sweep is the one thing moving; skeleton rows stay still |
 | 2026-12-14 | Phone without an account; Allow on the Mac with matching digits | User call: no phone sign-in (App Store 4.8 without Sign in with Apple; no same-account rule). The Mac's owner allows each new phone; four digits from the pairing's own handshake show on both screens, so a phone that copied the QR is caught, and a second scan of one code warns |
+| 2026-12-24 | Desktop: the agent's own modes, by its names | Ask/Plan/Auto hid real modes (Claude's Accept edits and Auto read Ask; Codex's Read-only and Auto review were unreachable; Gemini had none, and its yolo read Ask). The picker lists exactly what the agent offers; kind only styles the full-access warning. New chats no longer default to full access. Supersedes 2026-10-17 |

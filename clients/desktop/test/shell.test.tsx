@@ -945,7 +945,8 @@ describe("workbench", () => {
     const options = (model: string, values: string[]) => ({
       model: { current: model, values: values.map((v) => ({ value: v, label: v, description: null })) },
       effort: null,
-      mode: { current: "normal", label: "", available: ["normal", "unattended"] },
+      mode: null,
+      modes: { current: "default", values: [{ value: "default", label: "Manual", description: null, kind: "standard" }] },
     });
     t.handlers["agent.list"] = () => [
       { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: options("opus", ["opus"]) },

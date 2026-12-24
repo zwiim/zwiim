@@ -5,7 +5,6 @@
 import { useEffect } from "react";
 import { effortFor, type AgentSummary, type AgentType, type HostSettingKey, type SessionMode } from "@zwiim/sdk";
 import { useController, useHost, useOnline } from "@/lib/host-context";
-import { MODE_LABEL } from "@/panels/OptionsBar";
 import { LoadError, useHostSettings, type HostValues } from "@/settings/host-settings";
 import { SegmentedRow, SelectRow, SettingGroup, SettingRow } from "@/settings/rows";
 
@@ -16,6 +15,9 @@ const PER_AGENT: { agent: AgentType; effortLabel: string }[] = [
 ];
 
 const MODES: SessionMode[] = ["normal", "plan", "unattended"];
+
+/** The Host-wide default mode's names, until per-agent modes replace it. */
+const MODE_LABEL: Record<SessionMode, string> = { normal: "Ask", plan: "Plan", unattended: "Auto" };
 
 /** The mode a new chat starts in while none is chosen. */
 const DEFAULT_MODE: SessionMode = "unattended";

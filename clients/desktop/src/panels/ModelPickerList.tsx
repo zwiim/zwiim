@@ -173,7 +173,7 @@ function Group({ id, label, aside, children }: { id: string; label: ReactNode; a
   );
 }
 
-const SETTING_KIND = { mode: "Mode", effort: "Thinking", fast: "Speed" } as const;
+const SETTING_KIND = { mode: "Mode", plan: "Mode", effort: "Thinking", fast: "Speed" } as const;
 
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 

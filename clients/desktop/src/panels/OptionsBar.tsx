@@ -1,18 +1,13 @@
 import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
+import { currentMode, isFullAccess, MODE_KIND, modeOfKind, type ModesOption, type OptionsRequest } from "@zwiim/sdk";
 import { cn } from "@/lib/utils";
 
-export const MODE_LABEL: Record<SessionMode, string> = {
-  normal: "Ask",
-  plan: "Plan",
-  unattended: "Auto",
-};
-
-export const MODE_ICON: Record<SessionMode, typeof ShieldCheck> = {
-  normal: ShieldCheck,
-  plan: ListChecks,
-  unattended: ShieldAlert,
-};
+/** A mode's icon, by the agent's own kind: plan, full access, or anything else (untagged too). */
+export function modeIcon(kind: string | null): typeof ShieldCheck {
+  if (kind === MODE_KIND.plan) return ListChecks;
+  if (kind === MODE_KIND.fullAccess) return ShieldAlert;
+  return ShieldCheck;
+}
 
 export function ControlSelect({
   label,
@@ -59,32 +54,33 @@ export function ControlSelect({
   );
 }
 
-/** While Auto (unattended) is on, the composer says so and offers the way back. */
-export function UnattendedBanner({
-  options,
+/** While the agent's full-access mode is on, the composer says so and offers the way back. */
+export function FullAccessBanner({
+  modes,
   disabled,
   onChange,
 }: {
-  options: SessionOptions;
+  modes: ModesOption | null;
   disabled: boolean;
   onChange(request: OptionsRequest): void;
 }) {
-  const mode = options.mode;
-  if (mode?.current !== "unattended") return null;
+  if (!isFullAccess(modes)) return null;
+  const label = currentMode(modes)?.label ?? "";
+  const ask = modeOfKind(modes, MODE_KIND.standard);
   return (
     <div
       className="border-brand/30 bg-brand-soft text-brand flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
       role="status"
-      data-testid="unattended-banner"
+      data-testid="full-access-banner"
     >
       <ShieldAlert className="size-3.5 shrink-0" />
-      <span className="flex-1">Auto — the agent runs commands and edits files without asking.</span>
-      {mode.available.includes("normal") && (
+      <span className="flex-1">{label} — the agent runs commands and edits files without asking.</span>
+      {ask && (
         <button
           type="button"
           className="rounded-sm font-medium underline-offset-2 hover:underline disabled:opacity-50"
           disabled={disabled}
-          onClick={() => onChange({ mode: "normal" })}
+          onClick={() => onChange({ mode_id: ask.value })}
         >
           Ask first again
         </button>

@@ -23,7 +23,9 @@ import {
   historyLaunches,
   historyReply,
   isClientError,
+  isFullAccess,
   linkAgentMentions,
+  modesOf,
   typedMentionParts,
   offersChatRewind,
   offersFork,
@@ -46,7 +48,6 @@ import {
   type RevertChoice,
   type SessionBackground,
   type SessionCommand,
-  type SessionMode,
   type SessionOptions,
   type SessionView,
   type TurnGroup,
@@ -72,7 +73,7 @@ import { sessionState, type SessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
-import { UnattendedBanner } from "./OptionsBar";
+import { FullAccessBanner } from "./OptionsBar";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
@@ -134,9 +135,9 @@ export function offeredAgents(agents: readonly AgentSummary[]): AgentSummary[] {
  * explicit picks, then the Host's defaults (shared by every device), then the
  * model/effort this client last chose for it — each only while still
  * offered. Effort is the chosen model's own (`effortOn`; none on a model
- * without one). Mode starts at the Host's default mode, else at Auto
- * (unattended) where the agent offers it, else at the agent's own mode,
- * unless picked. Fast mode, where the chosen model offers it (`fastOn`: as
+ * without one). The mode is the agent's own one the Host shows (its start
+ * mode, or the default chosen in Settings), unless one it offers was picked;
+ * only a pick is sent. Codex's plan switch is sent only when flipped. Fast mode, where the chosen model offers it (`fastOn`: as
  * last chosen there, else null), starts as picked, else as remembered.
  */
 export function newSessionOptions(
@@ -157,12 +158,11 @@ export function newSessionOptions(
     if (current) request[key] = current;
     return { ...option, current };
   };
-  const mode = advertised.mode;
-  const wantMode =
-    picks.mode ?? hostDefaults?.mode ?? (mode?.available.includes("unattended") ? "unattended" : undefined);
-  if (mode && wantMode && wantMode !== mode.current && mode.available.includes(wantMode)) {
-    request.mode = wantMode;
-  }
+  const modes = advertised.modes ?? null;
+  const pickedMode = modes?.values.some((v) => v.value === picks.mode_id) ? picks.mode_id : undefined;
+  if (modes && pickedMode && pickedMode !== modes.current) request.mode_id = pickedMode;
+  const advertisedPlan = advertised.plan ?? null;
+  if (advertisedPlan !== null && picks.plan !== undefined) request.plan = picks.plan;
   const model = choose("model", advertised.model);
   const rememberedFast = fastOn(model?.current ?? null);
   const fast = rememberedFast === null ? null : (picks.fast ?? rememberedFast);
@@ -171,7 +171,9 @@ export function newSessionOptions(
     shown: {
       model,
       effort: choose("effort", effortOn(model?.current ?? null)),
-      mode: mode && request.mode ? { ...mode, current: request.mode, label: "" } : mode,
+      mode: advertised.mode,
+      modes: modes && { ...modes, current: pickedMode ?? modes.current },
+      plan: advertisedPlan === null ? null : (picks.plan ?? advertisedPlan),
       fast,
     },
     request,
@@ -237,7 +239,13 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   const [waited, setWaited] = useState<string | null>(null);
   if (settingUp && settingUp.agent !== waited) setWaited(settingUp.agent);
   const summary = agents?.find((a) => a.agent === agent) ?? null;
-  const advertised = summary?.options ?? null;
+  const compat = useHost((s) => s.connection.compat);
+  const listedOptions = summary?.options ?? null;
+  // The agent's own modes show only on a Host that reports them.
+  const advertised = useMemo(
+    () => listedOptions && { ...listedOptions, modes: modesOf(listedOptions, compat) },
+    [listedOptions, compat],
+  );
   // A supported agent that has not run on this host yet: the host learns its
   // options in the background, so read the agents again until they arrive.
   const learning = !!summary?.available && summary.support === "supported" && !advertised;
@@ -298,7 +306,7 @@ export function useNewSessionAgent(seed: NewChatSeed | null = null) {
   };
 }
 
-const NO_OPTIONS: SessionOptions = { model: null, effort: null, mode: null };
+const NO_OPTIONS: SessionOptions = { model: null, effort: null, mode: null, modes: null };
 
 /** The value after `current` in `values`, wrapping; null when there is nothing else to pick. */
 function nextValue(values: readonly string[], current: string): string | null {
@@ -347,9 +355,9 @@ function useOptionKeys(
       if (!value) return;
       if (agent && options.model) rememberModelEffort({ agent, model: options.model.current }, value);
       change({ effort: value });
-    } else if (mode && options.mode) {
-      const value = nextValue(options.mode.available, options.mode.current);
-      if (value) change({ mode: value as SessionMode });
+    } else if (mode && options.modes) {
+      const value = nextValue(options.modes.values.map((v) => v.value), options.modes.current);
+      if (value) change({ mode_id: value });
     }
   }
   return { handle, onKey };
@@ -543,8 +551,8 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
         offline={!online}
         waitingFor={settingUp?.name ?? null}
         heldGoes={picker.heldGoes}
-        unattended={start?.shown.mode?.current === "unattended"}
-        banner={start && <UnattendedBanner options={start.shown} disabled={!online} onChange={picker.pick} />}
+        fullAccess={isFullAccess(start?.shown.modes ?? null)}
+        banner={start && <FullAccessBanner modes={start.shown.modes ?? null} disabled={!online} onChange={picker.pick} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
         onOptionKey={optionKeys.onKey}
         commands={picker.commands}
@@ -960,7 +968,12 @@ function OpenSession({
   const first = shown[0];
   const last = shown[shown.length - 1];
 
-  const options = view?.options && !removed ? view.options : null;
+  const listedOptions = view?.options && !removed ? view.options : null;
+  // The agent's own modes show only on a Host that reports them.
+  const options = useMemo(
+    () => listedOptions && { ...listedOptions, modes: modesOf(listedOptions, compat) },
+    [listedOptions, compat],
+  );
   const optionsDisabled = running || starting || !online || optionsBusy;
   const optionsLock = running ? "Options change between turns" : starting ? "The agent is starting…" : null;
   // A lock message ("Options change between turns") is stale once the lock lifts.
@@ -1211,7 +1224,7 @@ function OpenSession({
           busy={running && !canFollowUp}
           queueing={canFollowUp && (running || followUps.length > 0)}
           steerable={canSteer && running}
-          unattended={options?.mode?.current === "unattended"}
+          fullAccess={isFullAccess(options?.modes ?? null)}
           commands={view?.commands ?? agentCommands}
           canDelegate={view?.delegation !== false}
           terminal={running ? null : terminal}
@@ -1299,8 +1312,8 @@ function OpenSession({
           }
           banner={
             options && (
-              <UnattendedBanner
-                options={options}
+              <FullAccessBanner
+                modes={options.modes ?? null}
                 disabled={optionsDisabled}
                 onChange={(req) => void changeOptions(req)}
               />
@@ -1766,8 +1779,8 @@ function Composer(props: {
    * chose, and Mod+Shift+Enter does the other.
    */
   steerable?: boolean;
-  /** Unattended is on: the frame says so. */
-  unattended?: boolean;
+  /** The agent's full-access mode is on: the frame says so. */
+  fullAccess?: boolean;
   /** First in the composer's top gutter: the way back down the chat. */
   top?: React.ReactNode;
   /** Above the composer: confirmations and errors. */
@@ -1952,7 +1965,7 @@ function Composer(props: {
         <div
           className={cn(
             "bg-card ease-std relative rounded-2xl shadow-lg ring-1 transition-shadow duration-120",
-            props.unattended ? "ring-brand/50" : "ring-border focus-within:ring-ring/60",
+            props.fullAccess ? "ring-brand/50" : "ring-border focus-within:ring-ring/60",
           )}
           data-testid="composer"
           onKeyDown={props.onOptionKey}

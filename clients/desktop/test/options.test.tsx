@@ -4,24 +4,33 @@ import {
   HostClient,
   HostController,
   ZwiimClientError,
-  type SessionMode,
+  type ModesOption,
   type SessionOptions,
   type SessionSnapshot,
 } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { agentChoices, rememberAgentChoices } from "@/lib/prefs";
-import { UnattendedBanner } from "@/panels/OptionsBar";
+import { FullAccessBanner } from "@/panels/OptionsBar";
 import { newSessionOptions, SessionPanel, type NewChatSeed } from "@/panels/SessionPanel";
 import { hint, shortcut } from "@/lib/shortcuts";
 import { FakeTransport, tick } from "./fakes";
 
 afterEach(cleanup);
 
-const opts = (
-  mode: SessionMode = "normal",
-  available: SessionMode[] = ["normal", "plan", "unattended"],
-  model = "sonnet",
-): SessionOptions => ({
+const CLAUDE_MODES: ModesOption = {
+  current: "default",
+  values: [
+    { value: "default", label: "Manual", description: "Asks before edits", kind: "standard" },
+    { value: "plan", label: "Plan", description: "Plans, edits nothing", kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
+const GEMINI_MODES: ModesOption = {
+  current: "yolo",
+  values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
+};
+
+const opts = (mode = "default", model = "sonnet"): SessionOptions => ({
   model: {
     current: model,
     values: [
@@ -30,7 +39,8 @@ const opts = (
     ],
   },
   effort: { current: "low", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] },
-  mode: { current: mode, label: mode === "normal" ? "Manual" : "", available },
+  mode: null,
+  modes: { ...CLAUDE_MODES, current: mode },
 });
 
 const codexOptions = (): SessionOptions => ({
@@ -42,7 +52,15 @@ const codexOptions = (): SessionOptions => ({
     ],
   },
   effort: { current: "medium", values: [{ value: "medium", label: "Medium", description: null }, { value: "high", label: "High", description: null }] },
-  mode: { current: "normal", label: "", available: ["normal", "unattended"] },
+  mode: null,
+  modes: {
+    current: "workspace-write",
+    values: [
+      { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
+      { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
+    ],
+  },
+  plan: false,
 });
 
 const snapshot = (options: SessionOptions, status = "connected"): SessionSnapshot => ({
@@ -57,14 +75,22 @@ const snapshot = (options: SessionOptions, status = "connected"): SessionSnapsho
   commands: [],
 });
 
-const chip = () => screen.getByRole("button", { name: /^(Ask|Auto|Plan) mode, / }) as HTMLButtonElement;
+const chip = () => screen.getByRole("button", { name: /^[^,]+ mode, / }) as HTMLButtonElement;
 const composerBox = () => screen.getByTestId("composer").querySelector("textarea")!;
 const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 
-/** Opens the picker and returns the Mode or Thinking radio for `item`. */
-function pick(row: "Mode" | "Thinking", item: string) {
+/** Opens the picker and returns the Thinking radio for `item`. */
+function pick(row: "Thinking", item: string) {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
   return within(within(dialog()).getByRole("radiogroup", { name: row })).queryByRole("radio", { name: item });
+}
+
+/** Opens the picker and picks the agent's mode labelled `label`. */
+function pickMode(label: string) {
+  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
+  const select = within(dialog()).getByRole("combobox", { name: "Mode" }) as HTMLSelectElement;
+  const option = [...select.options].find((o) => o.textContent === label)!;
+  fireEvent.change(select, { target: { value: option.value } });
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
@@ -73,30 +99,38 @@ function model(name: string) {
   return within(screen.getByRole("listbox", { name: /models$/ })).getAllByRole("option", { name: new RegExp(`^${name}`) }).at(-1)!;
 }
 
-describe("unattended banner", () => {
-  it("makes the Auto state obvious and easy to leave", () => {
+describe("full access banner", () => {
+  it("makes the agent's full-access mode obvious and easy to leave", () => {
     const onChange = vi.fn();
-    render(<UnattendedBanner options={opts("unattended")} disabled={false} onChange={onChange} />);
-    expect(screen.getByTestId("unattended-banner").textContent).toContain("without asking");
+    render(<FullAccessBanner modes={{ ...CLAUDE_MODES, current: "bypassPermissions" }} disabled={false} onChange={onChange} />);
+    expect(screen.getByTestId("full-access-banner").textContent).toContain(
+      "Bypass permissions — the agent runs commands and edits files without asking.",
+    );
     fireEvent.click(screen.getByText("Ask first again"));
-    expect(onChange).toHaveBeenCalledWith({ mode: "normal" });
+    expect(onChange).toHaveBeenCalledWith({ mode_id: "default" });
+  });
+
+  it("says nothing for a mode the agent did not tag full access", () => {
+    render(<FullAccessBanner modes={GEMINI_MODES} disabled={false} onChange={() => {}} />);
+    expect(screen.queryByTestId("full-access-banner")).toBeNull();
   });
 });
 
 describe("new session options", () => {
-  it("starts from remembered model/effort when still offered, and Auto mode unless picked", () => {
-    const a = newSessionOptions(opts(), { model: "opus", effort: "gone" }, {});
-    expect(a.request).toEqual({ model: "opus", effort: "low", mode: "unattended" });
-    expect(a.shown.mode?.current).toBe("unattended");
-    // Without Auto on offer, the agent's own mode stays.
-    const ask = newSessionOptions(opts("normal", ["normal", "plan"]), { model: null, effort: null }, {});
-    expect(ask.request.mode).toBeUndefined();
-    expect(ask.shown.mode?.current).toBe("normal");
-    const b = newSessionOptions(opts(), { model: null, effort: null }, { mode: "plan", effort: "high" });
-    expect(b.request).toEqual({ model: "sonnet", effort: "high", mode: "plan" });
-    expect(b.shown.mode?.current).toBe("plan");
+  it("starts in the mode the Host shows, and sends a mode only when picked", () => {
+    const rem = { model: "opus", effort: "gone" };
+    const a = newSessionOptions(opts(), rem, {});
+    expect(a.request).toEqual({ model: "opus", effort: "low" });
+    expect(a.request.mode_id).toBeUndefined();
+    expect(a.shown.modes?.current).toBe("default");
+    const b = newSessionOptions(opts(), { model: null, effort: null }, { mode_id: "plan", effort: "high" });
+    expect(b.request).toEqual({ model: "sonnet", effort: "high", mode_id: "plan" });
+    expect(b.shown.modes?.current).toBe("plan");
     // A mode the agent does not offer is never requested.
-    expect(newSessionOptions(opts("normal", ["normal"]), { model: null, effort: null }, { mode: "unattended" }).request.mode).toBeUndefined();
+    expect(newSessionOptions(opts(), rem, { mode_id: "gone" }).request.mode_id).toBeUndefined();
+    // Codex's plan switch is sent only when flipped.
+    expect(newSessionOptions(codexOptions(), rem, {}).request.plan).toBeUndefined();
+    expect(newSessionOptions(codexOptions(), rem, { plan: true }).request.plan).toBe(true);
   });
 
   it("offers the chosen model's own effort, and none on a model without one", () => {
@@ -104,9 +138,9 @@ describe("new session options", () => {
     const effortOn = (model: string | null) => (model === "opus" ? null : high);
     const opus = newSessionOptions(opts(), { model: "opus", effort: "low" }, {}, effortOn);
     expect(opus.shown.effort).toBeNull();
-    expect(opus.request).toEqual({ model: "opus", mode: "unattended" });
+    expect(opus.request).toEqual({ model: "opus" });
     const sonnet = newSessionOptions(opts(), { model: "opus", effort: "low" }, { model: "sonnet" }, effortOn);
-    expect(sonnet.request).toEqual({ model: "sonnet", effort: "high", mode: "unattended" });
+    expect(sonnet.request).toEqual({ model: "sonnet", effort: "high" });
   });
 
   it("starts fast mode as picked, else as last chosen on the model, and sends none where the model offers none", () => {
@@ -122,22 +156,23 @@ describe("new session options", () => {
 
   it("prefers picks, then the Host's defaults, then what this client remembered", () => {
     const remembered = { model: "sonnet", effort: "high" };
-    const host = { model: "opus", effort: "low", mode: "plan" as const };
-    expect(newSessionOptions(opts(), remembered, {}, undefined, host).request).toEqual({
+    // The Host's default mode is already its listed current one, and the Host applies it on start.
+    const host = { model: "opus", effort: "low", mode: null, mode_id: "plan" };
+    expect(newSessionOptions(opts("plan"), remembered, {}, undefined, host).request).toEqual({
       model: "opus",
       effort: "low",
-      mode: "plan",
     });
-    expect(newSessionOptions(opts(), remembered, { model: "sonnet", mode: "unattended" }, undefined, host).request).toEqual({
+    expect(newSessionOptions(opts("plan"), remembered, {}, undefined, host).shown.modes?.current).toBe("plan");
+    expect(newSessionOptions(opts(), remembered, { model: "sonnet", mode_id: "bypassPermissions" }, undefined, host).request).toEqual({
       model: "sonnet",
       effort: "low",
-      mode: "unattended",
+      mode_id: "bypassPermissions",
     });
     // A Host default the agent no longer offers falls through to the remembered choice.
     const gone = { model: "haiku", effort: null, mode: null };
     expect(newSessionOptions(opts(), { model: "opus", effort: null }, {}, undefined, gone).request.model).toBe("opus");
-    // No Host mode: Auto where offered, as before.
-    expect(newSessionOptions(opts(), remembered, {}, undefined, gone).request.mode).toBe("unattended");
+    // No new chat defaults to full access.
+    expect(newSessionOptions(opts(), remembered, {}, undefined, gone).request.mode_id).toBeUndefined();
   });
 
   it("sends the chosen options with the first message", async () => {
@@ -158,13 +193,13 @@ describe("new session options", () => {
     );
     await tick();
     expect(chip().getAttribute("aria-label")).toContain("Opus");
-    fireEvent.click(pick("Mode", "Plan")!);
+    pickMode("Plan");
     expect(chip().getAttribute("aria-label")).toBe("Plan mode, Claude Code, Opus, Low effort");
     const box = screen.getByPlaceholderText(/^Describe the task/);
     fireEvent.change(box, { target: { value: "go" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await tick();
-    expect(t.calls.find((c) => c.op === "session.start")!.params.options).toEqual({ model: "opus", effort: "low", mode: "plan" });
+    expect(t.calls.find((c) => c.op === "session.start")!.params.options).toEqual({ model: "opus", effort: "low", mode_id: "plan" });
     controller.dispose();
   });
 
@@ -237,9 +272,9 @@ describe("new session options", () => {
   it("starts a new chat the picker asked for with that agent and its picks", async () => {
     const { t, controller } = await newSession([claude(), codex()], {
       agent: "codex",
-      request: { model: "gpt-5.5-mini", effort: "high", mode: "normal" },
+      request: { model: "gpt-5.5-mini", effort: "high", mode_id: "workspace-write" },
     });
-    expect(chip().getAttribute("aria-label")).toBe("Ask mode, Codex, GPT-5.5 mini, High effort");
+    expect(chip().getAttribute("aria-label")).toBe("Workspace access mode, Codex, GPT-5.5 mini, High effort");
     // Applied as a pick is: remembered for Codex too.
     expect(agentChoices("codex")).toEqual({ model: "gpt-5.5-mini", effort: "high" });
     const params = await send(t);
@@ -263,10 +298,10 @@ describe("new session options", () => {
     fireEvent.click(chip());
     fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
     fireEvent.click(model("GPT-5\\.5$"));
-    expect(chip().getAttribute("aria-label")).toBe("Auto mode, Codex, GPT-5.5, Medium effort");
+    expect(chip().getAttribute("aria-label")).toBe("Workspace access mode, Codex, GPT-5.5, Medium effort");
     const params = await send(t);
     expect(params.agent).toBe("codex");
-    expect(params.options).toEqual({ model: "gpt-5.5", effort: "medium", mode: "unattended" });
+    expect(params.options).toEqual({ model: "gpt-5.5", effort: "medium" });
     controller.dispose();
   });
 
@@ -284,9 +319,9 @@ describe("new session options", () => {
     fireEvent.click(pick("Thinking", "Max")!);
     expect(chip().getAttribute("aria-label")).toContain("Max effort");
     fireEvent.click(model("Opus"));
-    expect(chip().getAttribute("aria-label")).toBe("Auto mode, Claude Code, Opus, High effort");
+    expect(chip().getAttribute("aria-label")).toBe("Manual mode, Claude Code, Opus, High effort");
     const params = await send(t);
-    expect(params.options).toEqual({ model: "opus", effort: "high", mode: "unattended" });
+    expect(params.options).toEqual({ model: "opus", effort: "high" });
     controller.dispose();
   });
 
@@ -332,7 +367,7 @@ describe("new session options", () => {
     const box = screen.getByPlaceholderText(/^Describe the task/);
     fireEvent.keyDown(box, { key: ">", code: "Period", ctrlKey: true, shiftKey: true });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
-    expect(chip().getAttribute("aria-label")).toBe("Ask mode, Claude Code, Sonnet, High effort");
+    expect(chip().getAttribute("aria-label")).toBe("Plan mode, Claude Code, Sonnet, High effort");
     controller.dispose();
   });
 });
@@ -355,7 +390,7 @@ describe("open session options", () => {
 
   it("changes options between turns only", async () => {
     const t = new FakeTransport();
-    t.handlers["session.set_options"] = (p) => ({ session_id: "s1", options: opts("normal", undefined, p.model) });
+    t.handlers["session.set_options"] = (p) => ({ session_id: "s1", options: opts("default", p.model) });
     const { controller, frame } = await open(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts(), "prompting") });
     // The agent's options live in the composer, next to send/stop.
@@ -393,7 +428,7 @@ describe("open session options", () => {
     const t = new FakeTransport();
     t.handlers["session.set_options"] = (p) => ({
       session_id: "s1",
-      options: { ...opts(p.mode ?? "normal"), effort: { ...opts().effort!, current: p.effort ?? "low" } },
+      options: { ...opts(p.mode_id ?? "default"), effort: { ...opts().effort!, current: p.effort ?? "low" } },
     });
     const { controller, frame } = await open(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot(opts()) });
@@ -406,7 +441,7 @@ describe("open session options", () => {
     expect(t.calls.filter((c) => c.op === "session.set_options").at(-1)!.params).toEqual({ session_id: "s1", effort: "high" });
     fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
     await tick();
-    expect(t.calls.filter((c) => c.op === "session.set_options").at(-1)!.params).toEqual({ session_id: "s1", mode: "plan" });
+    expect(t.calls.filter((c) => c.op === "session.set_options").at(-1)!.params).toEqual({ session_id: "s1", mode_id: "plan" });
     controller.dispose();
   });
 

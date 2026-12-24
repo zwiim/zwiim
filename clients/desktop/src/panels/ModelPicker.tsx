@@ -1,6 +1,6 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { ChevronDown, Search, Zap } from "lucide-react";
-import type { AgentSummary, ChoiceOption, OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
+import { currentMode, isFullAccess, type AgentSummary, type ChoiceOption, type OptionsRequest, type SessionOptions } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
 import { Button } from "@/components/ui/button";
 import { rememberModelEffort, rememberModelFast, toggleFavoriteModel } from "@/lib/prefs";
@@ -12,7 +12,7 @@ import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
 import { PickerSettings } from "./ModelPickerSettings";
 import { newChatFor, thinkingFor, type Draft } from "./model-picker-state";
-import { MODE_ICON, MODE_LABEL } from "./OptionsBar";
+import { modeIcon } from "./OptionsBar";
 
 /** The label of the current value, or the raw value the agent holds when it no longer lists it. */
 function currentLabel(option: ChoiceOption): string {
@@ -91,7 +91,7 @@ export function panelBounds(chip: HTMLElement): { left: number; right: number } 
 /** The controls in `root` that Tab reaches, in order. */
 function tabbable(root: HTMLElement | null): HTMLElement[] {
   if (!root) return [];
-  return [...root.querySelectorAll<HTMLElement>("input, button, [tabindex]")].filter(
+  return [...root.querySelectorAll<HTMLElement>("input, button, select, [tabindex]")].filter(
     (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled,
   );
 }
@@ -138,7 +138,9 @@ export function ModelPicker({
   handle?: Ref<{ toggle(): void }>;
 }) {
   const hint = disabled && disabledReason ? disabledReason : undefined;
-  const { mode, model, effort } = options;
+  const { model, effort } = options;
+  const modes = options.modes ?? null;
+  const plan = options.plan ?? null;
   const fast = options.fast ?? null;
   const [open, setOpen] = useState(false);
   const [alignEnd, setAlignEnd] = useState(false);
@@ -184,10 +186,12 @@ export function ModelPicker({
   const isSelected = (e: Entry) =>
     e.setting
       ? e.setting.kind === "mode"
-        ? mode?.current === e.setting.value
+        ? modes?.current === e.setting.value
         : e.setting.kind === "effort"
           ? effort?.current === e.setting.value
-          : !!fast
+          : e.setting.kind === "plan"
+            ? !!plan
+            : !!fast
       : asking
         ? e.agent === browsed.agent && e.model === (draft.model ?? null)
         : e.agent === agent && e.model != null && e.model === model?.current;
@@ -301,7 +305,8 @@ export function ModelPicker({
     if (e.setting) {
       const { kind, value } = e.setting;
       if (kind === "fast") return toggleFast();
-      return kind === "effort" ? pickEffort(value) : pickMode(value as SessionMode);
+      if (kind === "plan") return togglePlan();
+      return kind === "effort" ? pickEffort(value) : pickMode(value);
     }
     if (e.agent !== agent) {
       const owner = browsable.find((a) => a.agent === e.agent)!;
@@ -351,8 +356,12 @@ export function ModelPicker({
     if (value !== effort?.current) onChange({ effort: value });
   }
 
-  function pickMode(value: SessionMode) {
-    if (value !== mode?.current) onChange({ mode: value });
+  function pickMode(value: string) {
+    if (value !== modes?.current) onChange({ mode_id: value });
+  }
+
+  function togglePlan() {
+    if (plan != null) onChange({ plan: !plan });
   }
 
   function onPanelKey(e: KeyboardEvent<HTMLDivElement>) {
@@ -388,10 +397,11 @@ export function ModelPicker({
     }
   }
 
-  const unattended = mode?.current === "unattended";
-  const ModeIcon = mode ? MODE_ICON[mode.current] : null;
+  const fullAccess = isFullAccess(modes);
+  const shownMode = currentMode(modes);
+  const ModeIcon = shownMode ? modeIcon(shownMode.kind) : null;
   const chipLabel = [
-    mode && `${MODE_LABEL[mode.current]} mode`,
+    shownMode && `${shownMode.label} mode`,
     agentName,
     model && currentLabel(model),
     effort && `${currentLabel(effort)} effort`,
@@ -437,15 +447,15 @@ export function ModelPicker({
       >
         {/* Short of room, the mode's word and the effort give way before the model's name (the mode keeps its
             icon); the chip's label and title still say all of it. */}
-        {mode && ModeIcon && (
+        {shownMode && ModeIcon && (
           <span
             className={cn(
               "flex h-[22px] min-w-[27px] shrink-[4] items-center gap-1 rounded-md px-2 text-2xs font-medium",
-              unattended ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
+              fullAccess ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground",
             )}
           >
             <ModeIcon aria-hidden className="size-[11px] shrink-0" />
-            <span className="truncate">{MODE_LABEL[mode.current]}</span>
+            <span className="truncate">{shownMode.label}</span>
           </span>
         )}
         <AgentIcon agent={agent} name={agentName} size={18} />
@@ -540,14 +550,15 @@ export function ModelPicker({
             </div>
             {newChat ? (
               <PickerSettings
-                agentName={browsed.name}
                 thinking={newChat.thinking}
                 effort={newChat.effort}
                 fast={newChat.fast}
-                mode={newChat.mode}
+                modes={newChat.modes}
+                plan={newChat.plan}
                 onEffort={(v) => setDraft((d) => ({ ...d, effort: v }))}
                 onFast={(on) => setDraft((d) => ({ ...d, fast: on }))}
-                onMode={(m) => setDraft((d) => ({ ...d, mode: m }))}
+                onMode={(m) => setDraft((d) => ({ ...d, mode_id: m }))}
+                onPlan={(on) => setDraft((d) => ({ ...d, plan: on }))}
               >
                 {asking && (
                   <div className="bg-card text-muted-foreground mt-1.5 flex items-center gap-2 rounded-popover py-1.5 pr-2 pl-3 text-xs">
@@ -565,14 +576,15 @@ export function ModelPicker({
               </PickerSettings>
             ) : (
               <PickerSettings
-                agentName={agentName}
                 thinking={thinkingFor(current, agentName, model && { value: model.current, label: currentLabel(model) }, effort)}
                 effort={effort?.current ?? null}
                 fast={fast}
-                mode={mode}
+                modes={modes}
+                plan={plan}
                 onEffort={pickEffort}
                 onFast={toggleFast}
                 onMode={pickMode}
+                onPlan={togglePlan}
               />
             )}
             <div role="status" aria-live="polite" className="sr-only">
