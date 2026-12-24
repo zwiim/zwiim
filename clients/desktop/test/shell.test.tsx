@@ -813,6 +813,14 @@ describe("workbench", () => {
     expect(review.parentElement!.className).not.toContain("invisible");
     expect(within(review).getAllByTestId("review-row").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("a.txt");
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
+
+    // Another worktree and back: the review asked for there is not shown again.
+    fireEvent.click(screen.getByText("repo-w1"));
+    await tick();
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    const back = screen.queryByTestId("diff-review");
+    expect(back === null || back.parentElement!.className.includes("invisible")).toBe(true);
     c.dispose();
   });
 
