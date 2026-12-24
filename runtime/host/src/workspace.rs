@@ -131,7 +131,12 @@ fn is_removed_worktree(row: &folder::Model) -> bool {
 /// Whether Folder `row` is a hidden worktree: archived, its checkout kept on
 /// disk (the folder still has its `.git` entry).
 fn is_hidden_worktree(row: &folder::Model) -> bool {
-    is_removed_worktree(row) && Path::new(&row.path).join(".git").symlink_metadata().is_ok()
+    is_removed_worktree(row) && has_checkout(&row.path)
+}
+
+/// Whether folder `path` still holds a checkout (its `.git` entry).
+fn has_checkout(path: &str) -> bool {
+    Path::new(path).join(".git").symlink_metadata().is_ok()
 }
 
 /// Whether checkout `path` is a hidden worktree's, however it is spelled.
@@ -1398,6 +1403,8 @@ pub async fn remove_worktree_discarding(
     // Re-read under the gate: a concurrent removal may have finished first.
     let (wt, registered_branch) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let hidden = wt.deleted_at.is_some();
+    // A checkout already gone has nothing to keep: it is deleted instead.
+    let keep_checkout = keep_checkout && has_checkout(&wt.path);
     let root = folder::Entity::find_by_id(root_id)
         .filter(folder::Column::DeletedAt.is_null())
         .one(&db.conn)
@@ -4117,6 +4124,45 @@ mod tests {
         assert!(!git(Path::new(&repo), &["worktree", "list"]).contains(&wt.path));
         // Its branch is free again.
         git(Path::new(&repo), &["switch", "-q", &branch]);
+    }
+
+    #[tokio::test]
+    async fn hiding_a_worktree_whose_checkout_is_gone_deletes_it() {
+        use crate::git_harness::checkpoint::{self, CheckpointKey, Phase, Saved};
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let folder = resolve(&db.conn, &wt.workspace_id).await.unwrap();
+        let conv = seed_conversation(&db, folder.id, AgentType::ClaudeCode).await;
+        let sid = crate::db::entities::conversation::Entity::find_by_id(conv)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .session_id
+            .unwrap();
+        let key = CheckpointKey {
+            session_id: sid.clone(),
+            ordinal: 1,
+        };
+        let saved = checkpoint::save(Path::new(&wt.path), &key, Phase::Start, None).await;
+        assert!(matches!(saved, Saved::Ref { .. }), "{saved:?}");
+        std::fs::remove_dir_all(&wt.path).unwrap();
+
+        // Nothing to keep: removed as a delete would.
+        let removed = hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("removed");
+        assert!(!removed.checkout_kept);
+        let refs = git(
+            Path::new(&repo),
+            &["for-each-ref", "--format=%(refname)", "refs/zwiim/"],
+        );
+        assert!(!refs.contains(&sid), "{refs}");
+        assert!(!git(Path::new(&repo), &["worktree", "list"]).contains(&wt.path));
     }
 
     #[tokio::test]
