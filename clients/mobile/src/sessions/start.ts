@@ -201,10 +201,18 @@ export function startParams(input: StartInput): OpParams<"session.start"> | null
   };
 }
 
-/** Why a start failed, and what to do. Nothing was created unless it says so. */
-export function startError(e: unknown, hostName: string, agentName: string | null, free = false): string {
-  // A chat has no workspace to be gone: its draft is what the Host lost, or a start already took.
-  if (free && (isClientError(e, "not_found") || isClientError(e, "invalid_input"))) return ATTACHMENT_GONE_MESSAGE;
+/**
+ * Whether a start that named the draft `draft_id` failed because the Host lost it (`not_found`, a restart) or a
+ * start already took it (`invalid_input`, say one it finished after the phone gave up). The files then go up
+ * again, to a new draft.
+ */
+export function draftLost(e: unknown, draft_id: string | undefined): boolean {
+  return !!draft_id && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
+}
+
+/** Why a start failed, and what to do. `draft_id` is the draft the start named. Nothing was created unless it says so. */
+export function startError(e: unknown, hostName: string, agentName: string | null, draft_id?: string): string {
+  if (draftLost(e, draft_id)) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "workspace_removed")) return "That worktree was archived. Choose another workspace.";
   if (isClientError(e, "not_found")) return `That workspace is gone from ${hostName}. Choose another.`;
   if (isClientError(e, "root_workspace")) return "Sessions run in a worktree, not the workspace folder. Choose a worktree.";

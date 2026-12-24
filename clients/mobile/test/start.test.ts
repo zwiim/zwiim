@@ -1,4 +1,4 @@
-import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
+import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type AttachmentTarget, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
   agentNote,
@@ -6,6 +6,7 @@ import {
   chatTarget,
   choiceValue,
   defaultAgent,
+  draftLost,
   filesTarget,
   modeChoosable,
   modeValue,
@@ -17,6 +18,7 @@ import {
   startTarget,
   type StartTarget,
 } from "../src/sessions/start";
+import { EMPTY_PENDING, pendingReducer, uploadPending, type DraftRef, type PendingAction, type PendingFile, type PendingState } from "../src/attachments/pending";
 import { worktreeChoices } from "../src/host/workspace";
 import { worktreeSessions } from "../src/sessions/worktree";
 
@@ -128,12 +130,52 @@ describe("a chat", () => {
     expect(chatTarget(ready("fix"), true, false)).toEqual(ready("fix"));
   });
 
-  it("says its draft is gone, not a workspace", () => {
-    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null, true)).toBe(
-      "An attachment is no longer available. Attach it again.",
-    );
-    expect(startError(new ZwiimClientError("invalid_input", "taken", 400), "Mac", null, true)).toMatch(/Attach it again/);
+  it("says its draft is gone, not a workspace, when the start named one", () => {
+    const gone = "An attachment is no longer available. Attach it again.";
+    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null, "d1")).toBe(gone);
+    expect(startError(new ZwiimClientError("invalid_input", "taken", 400), "Mac", null, "d1")).toBe(gone);
     expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null)).toMatch(/workspace is gone/);
+  });
+
+  it("blames no draft when a text-only start was refused", () => {
+    // Nothing was attached, so nothing is to be attached again.
+    expect(startError(new ZwiimClientError("invalid_input", "no", 400), "Mac", null)).toBe("Couldn't start the session. Try again.");
+    expect(draftLost(new ZwiimClientError("invalid_input", "no", 400), undefined)).toBe(false);
+  });
+
+  it("loses its draft only to a refusal that names it", () => {
+    expect(draftLost(new ZwiimClientError("not_found", "x", 404), "d1")).toBe(true);
+    expect(draftLost(new ZwiimClientError("invalid_input", "x", 400), "d1")).toBe(true);
+    expect(draftLost(new ZwiimClientError("network", "x", 0), "d1")).toBe(false);
+    expect(draftLost(new ZwiimClientError("agent_not_installed", "x", 400), "d1")).toBe(false);
+  });
+
+  it("goes up again to a new draft after the Host lost the first", async () => {
+    const draft: DraftRef = { current: null };
+    let state: PendingState = pendingReducer(EMPTY_PENDING, {
+      type: "add",
+      files: [{ id: "a", name: "a.pdf", size: 1, mime_type: "application/pdf", uri: "file:///a.pdf" }],
+    });
+    const dispatch = (a: PendingAction) => (state = pendingReducer(state, a));
+    const targets: unknown[] = [];
+    const put = (draft_id: string) => async (_f: PendingFile, to: AttachmentTarget) => {
+      targets.push(to);
+      return { attachment_id: `att-${draft_id}`, name: "a.pdf", size: 1, mime_type: "application/pdf", draft_id };
+    };
+    const describe = () => "x";
+
+    const first = (await uploadPending(state.files, { draft: true }, put("d1"), dispatch, describe, draft))!;
+    const request = startParams({ ...base, files: first, draft_id: draft.current ?? undefined })!;
+    expect(request.draft_id).toBe("d1");
+
+    // The start is refused: the draft is dropped, and the file goes to a new one.
+    const refusal = new ZwiimClientError("not_found", "gone", 404);
+    expect(draftLost(refusal, request.draft_id)).toBe(true);
+    draft.current = null;
+    dispatch({ type: "forget_uploads" });
+    const again = (await uploadPending(state.files, { draft: true }, put("d2"), dispatch, describe, draft))!;
+    expect(targets).toEqual([{ draft: true }, { draft: true }]);
+    expect(startParams({ ...base, files: again, draft_id: draft.current ?? undefined })?.draft_id).toBe("d2");
   });
 });
 

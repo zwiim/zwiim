@@ -36,6 +36,7 @@ import {
   choiceLabel,
   choiceValue,
   defaultAgent,
+  draftLost,
   filesTarget,
   modeChoosable,
   modeValue,
@@ -141,6 +142,8 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
       workspace = target.workspace;
     }
     const made = target.kind === "new_worktree";
+    // The draft the start names, once it is sent.
+    let draft_id: string | undefined;
     try {
       // The files go into the workspace the session runs in (a chat's draft), before it starts.
       const files = chosen.length > 0 ? await attachments.upload(workspace?.workspace_id ?? { draft: true }) : [];
@@ -162,16 +165,14 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
         setStarting(false);
         return;
       }
+      draft_id = request.draft_id;
       const session_id = await currentHost.startSession(request);
       // From a session's `+`: back to it, now showing the new one (one Session deep).
       if (navigation.getState().routes.some((r) => r.name === "Session")) navigation.popTo("Session", { session_id, started: true });
       else navigation.replace("Session", { session_id, started: true });
     } catch (e) {
-      // The Host lost the chat's draft, or a start already took it: the files go up again, to a new one.
-      const draftGone =
-        target.kind === "free" && attachments.draft.current && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
-      if (isClientError(e, "attachment_not_found") || draftGone) attachments.forgetUploads();
-      const text = startError(e, name, agent?.name ?? null, target.kind === "free");
+      if (isClientError(e, "attachment_not_found") || draftLost(e, draft_id)) attachments.forgetUploads();
+      const text = startError(e, name, agent?.name ?? null, draft_id);
       setError(made ? `The worktree was created, but the session didn't start. ${text}` : text);
       setStarting(false);
     }
