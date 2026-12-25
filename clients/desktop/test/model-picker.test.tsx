@@ -955,6 +955,9 @@ describe("model picker", () => {
     render(picker());
     open();
     const gemini = agentChip({ name: "Gemini CLI, not installed" });
+    // Only its icon dims; the name keeps the chip's readable text color.
+    expect(gemini.className).not.toContain("opacity-");
+    expect(gemini.firstElementChild!.className).toContain("opacity-40");
     fireEvent.click(gemini);
     expect(gemini.getAttribute("aria-pressed")).toBe("true");
     expect(within(list()).getByText(/not installed/)).toBeTruthy();
