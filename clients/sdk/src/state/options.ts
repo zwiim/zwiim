@@ -15,13 +15,13 @@ export function effortFor(agent: AgentSummary, model: string | null | undefined)
 
 /**
  * The speeds a new session of `agent` can choose on `model`; null when that
- * model offers none. Like effort, it belongs to the model; for a model that
- * hasn't run here, the agent-wide speed is the best guess.
+ * model offers none. Like effort, it belongs to the model, but unlike effort
+ * there is no guess for a model that hasn't run here: its speeds are unknown,
+ * and a speed it lacks would do nothing. No model given: the agent's own.
  */
 export function speedFor(agent: AgentSummary, model: string | null | undefined): ChoiceOption | null {
-  const known = agent.speed_by_model ?? {};
-  if (model != null && Object.prototype.hasOwnProperty.call(known, model)) return known[model] ?? null;
-  return agent.options?.speed ?? null;
+  if (model == null) return agent.options?.speed ?? null;
+  return agent.speed_by_model?.[model] ?? null;
 }
 
 /**

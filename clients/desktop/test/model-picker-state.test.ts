@@ -127,7 +127,8 @@ describe("newChatFor", () => {
 
   it("starts at the agent's default speed unless one was picked", () => {
     const speed = { current: "fast", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
-    const codex = { ...claudeSummary, options: { ...claudeSummary.options!, speed } } as AgentSummary;
+    // The speeds the start model (opus) offered when it ran here.
+    const codex = { ...claudeSummary, options: { ...claudeSummary.options!, speed }, speed_by_model: { opus: speed } } as AgentSummary;
     expect(newChatFor(codex, {}).speed?.current).toBe("off");
     expect(newChatFor(codex, {}).request.speed).toBeUndefined();
     expect(newChatFor(codex, { speed: "fast" }).request.speed).toBe("fast");

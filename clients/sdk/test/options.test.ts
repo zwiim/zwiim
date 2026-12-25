@@ -352,7 +352,7 @@ describe("speed", () => {
     expect(v.options?.speed?.values.map((x) => x.label)).toEqual(["Standard", "Fast"]);
   });
 
-  it("offers each model's own speeds, the agent-wide ones for a model not run here", () => {
+  it("offers each model's own speeds, and none for a model not run here", () => {
     const agent = {
       agent: "codex",
       name: "Codex",
@@ -367,7 +367,9 @@ describe("speed", () => {
     } as AgentSummary;
     expect(speedFor(agent, "gpt-5.5")).toEqual(SPEED);
     expect(speedFor(agent, "mini")).toBeNull();
-    expect(speedFor(agent, "new")).toEqual(SPEED);
+    // A model not run here: its speeds are unknown, so none is offered.
+    expect(speedFor(agent, "new")).toBeNull();
+    expect(speedFor(agent, null)).toEqual(SPEED);
     expect(speedFor({ ...agent, speed_by_model: undefined, options: { model: null, effort: null } }, "x")).toBeNull();
   });
 });
