@@ -339,7 +339,7 @@ const GEMINI_MODES: ModesOption = {
   ask_first: "default",
   values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
-const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 70, capabilities });
+const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 71, capabilities });
 
 describe("speed", () => {
   const SPEED = { current: "off", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };

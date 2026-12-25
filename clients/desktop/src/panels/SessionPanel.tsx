@@ -37,6 +37,7 @@ import {
   type AttachmentBlock,
   type AgentSummary,
   type AgentType,
+  type AttachmentTarget,
   type ChoiceOption,
   type ForkTarget,
   type HistoryTurn,
@@ -55,6 +56,7 @@ import {
   waitingTranscript,
 } from "@zwiim/sdk";
 import { PendingAttachments, TranscriptChip } from "@/attachments/AttachmentChip";
+import { CHAT_STARTERS, CHATS_HEADING, CHATS_SUB, LANDING_OUT_MS, WORKTREE_STARTERS, WORKTREE_SUB } from "@/constants";
 import { RevertDialog } from "@/components/RevertDialog";
 import { pastedFiles } from "@/attachments/long-paste";
 import { UPLOAD_FAILED_MESSAGE, usePendingAttachments } from "@/attachments/usePendingAttachments";
@@ -78,6 +80,7 @@ import { startSpeed } from "./model-picker-state";
 import { FullAccessBanner, isPlanning, PlanBanner } from "./OptionsBar";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
+import { MovedBanner } from "./chats/MovedBanner";
 import { ContinuedCard, ForkedFromRow, ForkStart } from "./ContinuedCard";
 import { dropForkedDraft, EMPTY_DRAFT, forkedDraft, keepForkedDraft, type ComposerDraft } from "./forkedDraft";
 import { PlanStrip } from "./PlanStrip";
@@ -93,6 +96,8 @@ import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
 import { NewChatCard } from "./NewChatCard";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
+import { LandingHeading, Starters, WherePicker, WorktreeChip } from "./Landing";
+import { worktreeLabel } from "./Sidebar";
 import {
   BackgroundWaiting,
   carriedBlocks,
@@ -399,17 +404,21 @@ export function NewSessionControls({
   );
 }
 
-/** `session.start` for a new session's first message. */
+/**
+ * `session.start` for a new session's first message; with no `workspace_id` it is a free session, which runs in
+ * the `draft_id` its first message's files were uploaded to, when it has one.
+ */
 export function startParams(
   picker: ReturnType<typeof useNewSessionAgent>,
-  workspace_id: string,
+  workspace_id: string | null,
   blocks: PromptBlock[],
   client_message_id: string,
+  draft_id?: string | null,
 ): OpParams<"session.start"> | null {
   if (picker.agent === null) return null;
   const options = picker.start?.request ?? {};
   return {
-    workspace_id,
+    ...(workspace_id === null ? (draft_id ? { draft_id } : {}) : { workspace_id }),
     agent: picker.agent,
     blocks,
     client_message_id,
@@ -429,12 +438,13 @@ interface AgentTerminal {
  * shown over the composer. Only for an agent the host installed, so its CLI
  * is there. A new command replaces the workspace's last one.
  */
-function useAgentTerminal(workspaceId: string, agent: AgentType | null | undefined): AgentTerminal | null {
+function useAgentTerminal(workspaceId: string | null, agent: AgentType | null | undefined): AgentTerminal | null {
   const controller = useController();
   const terminals = useContext(AgentTerminalsContext);
   const summary = useHost((s) => s.agents?.find((a) => a.agent === agent) ?? null);
   const offered = useHost((s) => hasCapability(s.connection.compat, "terminal.agent"));
-  if (!terminals || !offered || !summary?.adapter?.installed || summary.adapter.source !== "managed") return null;
+  // A free session has no workspace to open a terminal in.
+  if (!workspaceId || !terminals || !offered || !summary?.adapter?.installed || summary.adapter.source !== "managed") return null;
   return {
     agentName: summary.name,
     async run(command) {
@@ -452,11 +462,22 @@ function useAgentTerminal(workspaceId: string, agent: AgentType | null | undefin
 }
 
 export function SessionPanel(props: {
-  workspaceId: string;
+  /** Null: a free session, which has no workspace. */
+  workspaceId: string | null;
   sessionId: string | null;
-  onSessionStarted(id: string): void;
+  /** A session started or handed off; `workspaceId` is the worktree a new chat was started in, when it was given one. */
+  onSessionStarted(id: string, workspaceId?: string): void;
+  /**
+   * The session whose first message just went from a landing, and what clears it: that session's thread opens with
+   * its composer fading into the dock and taking focus (the Swap), once. Held by the owner, since the thread may
+   * open in another column than the landing was.
+   */
+  arrived?: string | null;
+  onArrive?(id: string | null): void;
+  /** Something to tell of this session, above its composer: why a move could not do all it was asked. */
+  notice?: string | null;
   /** A session that may be in another workspace: a fork, or the one it came from. */
-  onOpenSession?(workspaceId: string, id: string): void;
+  onOpenSession?(workspaceId: string | null, id: string): void;
   /** A repository-folder session's Continue: a new worktree for its root. */
   onContinue?(): void;
   /** The model picker's "new chat with another agent": show a new session that starts with `agent` and `request`. */
@@ -468,6 +489,7 @@ export function SessionPanel(props: {
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
   const root = useHost(
     (s) =>
+      props.workspaceId !== null &&
       hasCapability(s.connection.compat, "workspace.publish") &&
       s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.parent_workspace_id === null,
   );
@@ -488,7 +510,13 @@ export function SessionPanel(props: {
       );
     }
     return (
-      <NewSession key={`${props.workspaceId}/${props.newChat?.n ?? ""}`} workspaceId={props.workspaceId} seed={props.newChat ?? null} onStarted={props.onSessionStarted} />
+      <NewSession
+        key={`${props.workspaceId ?? "free"}/${props.newChat?.n ?? ""}`}
+        workspaceId={props.workspaceId}
+        seed={props.newChat ?? null}
+        onStarted={props.onSessionStarted}
+        onArrive={props.onArrive}
+      />
     );
   }
   return (
@@ -500,6 +528,9 @@ export function SessionPanel(props: {
       root={root}
       onContinue={props.onContinue}
       onSessionStarted={props.onSessionStarted}
+      notice={props.notice}
+      arrived={props.arrived === props.sessionId}
+      onArrived={() => props.onArrive?.(null)}
       onOpenSession={props.onOpenSession}
       onNewChat={props.onNewChat}
     />
@@ -523,37 +554,61 @@ function ContinueButton({ onContinue }: { onContinue?(): void }) {
   );
 }
 
-function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; seed: NewChatSeed | null; onStarted(id: string): void }) {
+function NewSession({
+  workspaceId,
+  seed,
+  onStarted,
+  onArrive,
+}: {
+  /** Null: a new chat, which can pick a worktree to run in before its first message. */
+  workspaceId: string | null;
+  seed: NewChatSeed | null;
+  onStarted(id: string, workspaceId?: string): void;
+  onArrive?(id: string): void;
+}) {
   const controller = useController();
   const online = useOnline();
   const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId) ?? null);
   const picker = useNewSessionAgent(seed);
   const { agents, agent, start, settingUp } = picker;
-  const terminal = useAgentTerminal(workspaceId, agent);
-  const agentName = agents?.find((a) => a.agent === agent)?.name ?? null;
+  // A new chat starts with no place, never the last one's; picking a worktree makes it a regular session there.
+  const [where, setWhere] = useState<string | null>(null);
+  const place = workspaceId ?? where;
+  const terminal = useAgentTerminal(place, agent);
   const optionKeys = useOptionKeys(start?.shown ?? null, null, agent, picker.pick, () => {});
+  // A starter replaces what is in the composer; each pick is a new `n`.
+  const [fill, setFill] = useState<{ text: string; n: number } | null>(null);
   // The palette and the menu bar open the picker too (the composer reads ⌘. itself).
   useShortcut("model-picker", () => optionKeys.handle.current?.toggle(), agent !== null);
+  // Sending fades the landing where it stands, while the session starts; the thread shows once both are done.
+  const [leaving, setLeaving] = useState(false);
+  const chat = workspaceId === null;
+  const name = workspace ? (workspace.parent_workspace_id === null ? (workspace.alias ?? workspace.name) : worktreeLabel(workspace)) : null;
   return (
-    <div className="flex h-full flex-col">
-      {/* Nothing to say until the person types: one muted line above the composer, no title block. */}
-      <div className="flex flex-1 flex-col items-center justify-end gap-2 px-6 pb-3 text-center">
-        {agents === null && <p className="text-muted-foreground text-xs">Checking which agents this host can run…</p>}
-        {agents !== null && agent === null && settingUp && (
-          <p className="text-muted-foreground text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
-        )}
-        {agents !== null && agent === null && !settingUp && <NoAgents />}
-        {agentName && workspace && (
-          <p className="text-muted-foreground text-ui" data-testid="new-session-hint">
-            Ask {agentName} anything in {workspace.alias ?? workspace.name}
-          </p>
-        )}
-      </div>
+    <div
+      className={cn("flex h-full flex-col justify-center pb-24", leaving && "animate-landing-out pointer-events-none")}
+      data-testid="landing"
+    >
+      <LandingHeading
+        title={chat ? CHATS_HEADING : <>New session in <span className="font-mono text-xl">{name}</span></>}
+        sub={chat ? CHATS_SUB : WORKTREE_SUB}
+      />
+      {agents === null && <p className="text-muted-foreground px-6 pb-2 text-center text-xs">Checking which agents this host can run…</p>}
+      {agents !== null && agent === null && settingUp && (
+        <p className="text-muted-foreground px-6 pb-2 text-center text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
+      )}
+      {agents !== null && agent === null && !settingUp && (
+        <div className="flex justify-center px-6 pb-2">
+          <NoAgents />
+        </div>
+      )}
       <Composer
-        workspaceId={workspaceId}
+        workspaceId={place}
+        landing
+        fill={fill}
         initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
-        autoFocus={!!seed?.text}
+        autoFocus={chat || !!seed?.text}
         placeholder={offline ?? "Describe the task. Ask for a task list to track progress"}
         disabled={agent === null && !settingUp}
         offline={!online}
@@ -569,15 +624,32 @@ function NewSession({ workspaceId, seed, onStarted }: { workspaceId: string; see
             </>
           )
         }
+        leading={chat ? <WherePicker value={where} onChange={setWhere} disabled={!online} /> : name && <WorktreeChip name={name} />}
         controls={<NewSessionControls picker={picker} disabled={!online} handle={optionKeys.handle} />}
         onOptionKey={optionKeys.onKey}
         commands={picker.commands}
         terminal={terminal}
-        notice={<AgentTerminalCard workspaceId={workspaceId} />}
-        onSend={async (blocks, client_message_id) => {
-          const params = startParams(picker, workspaceId, blocks, client_message_id);
-          if (params) onStarted(await controller.startSession(params));
+        notice={place && <AgentTerminalCard workspaceId={place} />}
+        onSend={async (blocks, client_message_id, _steer, draft_id) => {
+          const params = startParams(picker, place, blocks, client_message_id, draft_id);
+          if (!params) return;
+          const faded = prefersReducedMotion() ? null : new Promise((done) => setTimeout(done, LANDING_OUT_MS));
+          if (faded) setLeaving(true);
+          try {
+            const [id] = await Promise.all([controller.startSession(params), faded]);
+            onArrive?.(id);
+            if (where) onStarted(id, where);
+            else onStarted(id);
+          } catch (e) {
+            setLeaving(false);
+            throw e;
+          }
         }}
+      />
+      <Starters
+        label="Starters"
+        starters={chat ? CHAT_STARTERS : WORKTREE_STARTERS}
+        onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}
       />
     </div>
   );
@@ -606,10 +678,14 @@ function OpenSession({
   root,
   onContinue,
   onSessionStarted,
+  arrived,
+  onArrived,
+  notice: told,
   onOpenSession,
   onNewChat,
 }: {
-  workspaceId: string;
+  /** Null: a free session, which has no workspace. */
+  workspaceId: string | null;
   sessionId: string;
   removed: boolean;
   /** It ran in the repository folder: read-only, with Continue in place of the composer. */
@@ -617,24 +693,40 @@ function OpenSession({
   onContinue?(): void;
   /** A plan was handed off to a new session in this workspace. */
   onSessionStarted(id: string): void;
-  onOpenSession?(workspaceId: string, id: string): void;
+  /** Its first message went from a landing: see `SessionPanel`'s `arrived`. */
+  arrived: boolean;
+  onArrived?(): void;
+  notice?: string | null;
+  onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
+  // Opened by the first message of a landing: its composer takes the dock with a fade, and the focus, once.
+  const [arrivedNow] = useState(arrived);
+  useEffect(() => {
+    if (arrived) onArrived?.();
+  }, [arrived, onArrived]);
   const controller = useController();
   const online = useOnline();
   // Offline the message can still be written; it says why it can't go yet.
   const offline = useHost((s) => offlinePlaceholder(s.connection, false));
   const view = useHost((s) => s.sessions[sessionId]);
-  const summary = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId));
+  const summary = useHost((s) =>
+    (workspaceId === null ? s.freeSessions : s.sessionsByWorkspace[workspaceId])?.find((x) => x.session_id === sessionId),
+  );
+  // No workspace: no plan hand-off, retry, continue, revert or fork (the Host refuses them).
+  const free = workspaceId === null;
+  // Where this chat went: the list is the Host's latest word (a destination that was deleted clears it); the open
+  // view only stands in until the list has the chat.
+  const movedTo = free ? (summary ? (summary.moved_to ?? null) : (view?.movedTo ?? null)) : null;
   const agentName = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? null);
-  const handOff = useHost((s) => hasCapability(s.connection.compat, "session.plan_hand_off"));
-  const canRetry = useHost((s) => hasCapability(s.connection.compat, "session.retry"));
+  const handOff = useHost((s) => !free && hasCapability(s.connection.compat, "session.plan_hand_off"));
+  const canRetry = useHost((s) => !free && hasCapability(s.connection.compat, "session.retry"));
   const planned = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
   const canFollowUp = useHost((s) => hasCapability(s.connection.compat, "session.follow_ups"));
   const canSteer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
-  const canFork = useHost((s) => offersFork(s.connection.compat));
+  const canFork = useHost((s) => !free && offersFork(s.connection.compat));
   const followUps = summary?.follow_ups ?? NO_FOLLOW_UPS;
   const compat = useHost((s) => s.connection.compat);
   // Before its agent announces them (or while it is away), the commands it
@@ -894,6 +986,7 @@ function OpenSession({
       root={root}
       archived={gone}
       cardShown={unreachable}
+      free={free}
       onOpenSession={onSessionStarted}
       onNotice={setPlanNotice}
     />
@@ -1059,9 +1152,10 @@ function OpenSession({
                 <Loader2 className="size-3 animate-spin" /> Loading the conversation…
               </p>
             )}
+            {movedTo && <MovedBanner moved={movedTo} onOpen={onOpenSession} />}
             {view?.forkedFrom && <ForkedFromRow from={view.forkedFrom} onOpenSession={onOpenSession} />}
             {empty &&
-              (view.forkedFrom ? (
+              (view.forkedFrom && workspaceId ? (
                 <ForkStart workspaceId={workspaceId} worktree={view.forkedFrom.worktree} />
               ) : (
                 <p className="text-muted-foreground py-10 text-center">No messages yet.</p>
@@ -1091,7 +1185,7 @@ function OpenSession({
                       turn={turns[i]!}
                       group={i !== runningEnd ? footers.get(i) : undefined}
                       fork={forks.get(i)}
-                      onRevert={removed ? undefined : askReset}
+                      onRevert={removed || free ? undefined : askReset}
                       revertDisabled={running || !online}
                       background={view?.background ?? null}
                       ended={i !== runningEnd}
@@ -1219,6 +1313,7 @@ function OpenSession({
           putRef={composerPut}
           onOptionKey={optionKeys.onKey}
           handoffChat={sessionId}
+          arrived={arrivedNow}
           transcript={waitingTranscript(view)}
           onRemoveTranscript={() => controller.removeTranscript(sessionId)}
           top={jumpToLatest}
@@ -1247,7 +1342,12 @@ function OpenSession({
           terminal={running ? null : terminal}
           notice={
             <>
-              <AgentTerminalCard workspaceId={workspaceId} />
+              {told && (
+                <p className="text-muted-foreground text-xs" role="status" data-testid="session-notice">
+                  {told}
+                </p>
+              )}
+              {workspaceId && <AgentTerminalCard workspaceId={workspaceId} />}
               {steerQueued && (
                 <p className="text-muted-foreground text-xs" role="status" data-testid="steer-queued">
                   The agent could not take it mid-turn, so it waits in the queue.
@@ -1776,13 +1876,24 @@ const COMPOSER_TEXT = "text-body px-4 pt-3.5 pb-1";
  * toolbar the agent's options and send (or stop while it works).
  */
 function Composer(props: {
-  /** Where attached files are uploaded. */
-  workspaceId: string;
+  /**
+   * Where attached files are uploaded, and whose connectors show. Null: a free
+   * session, whose files go into the session itself (`handoffChat`) once it
+   * exists, and before its first send, on a landing, into a draft that
+   * `onSend` is given.
+   */
+  workspaceId: string | null;
   placeholder: string;
   /** What the message and its files start as. */
   initialDraft?: ComposerDraft;
   /** The message box takes focus once shown (a task handed over from the palette). */
   autoFocus?: boolean;
+  /** On a landing, in the middle of the page: the box is three lines tall to start. */
+  landing?: boolean;
+  /** The thread was just opened by a landing's first message: the composer fades up into its dock and takes focus. */
+  arrived?: boolean;
+  /** Replaces the message with `text` and focuses the box; each new `n` does it again (a starter). */
+  fill?: { text: string; n: number } | null;
   /** Kept up to date with the message and its files, for the panel to read. */
   draftRef?: React.RefObject<ComposerDraft>;
   /** Set to what adds text to the message, after what is written (an MCP App's message). */
@@ -1842,8 +1953,8 @@ function Composer(props: {
   canDelegate?: boolean;
   /** Where a command the agent does not run itself runs. */
   terminal?: AgentTerminal | null;
-  /** `steer`: into the running turn rather than after it. */
-  onSend(blocks: PromptBlock[], clientMessageId: string, steer: boolean): Promise<void>;
+  /** `steer`: into the running turn rather than after it. `draftId`: where the files of a landing's first message went. */
+  onSend(blocks: PromptBlock[], clientMessageId: string, steer: boolean, draftId?: string): Promise<void>;
 }) {
   const [text, setText] = useState(props.initialDraft?.text ?? "");
   const [sending, setSending] = useState(false);
@@ -1871,7 +1982,21 @@ function Composer(props: {
       putRef.current = null;
     };
   }, [putRef]);
-  const canAttach = attachments.enabled && !props.disabled && !props.offline && !sending;
+  const fillN = props.fill?.n ?? 0;
+  useEffect(() => {
+    const filled = props.fill?.text;
+    if (!fillN || filled === undefined) return;
+    setText(filled);
+    // With the caret after it, once the box shows it.
+    const frame = requestAnimationFrame(() => {
+      area.current?.focus();
+      area.current?.setSelectionRange(filled.length, filled.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fillN]);
+  const uploadTo: AttachmentTarget | null =
+    props.workspaceId ?? (props.handoffChat ? { session_id: props.handoffChat } : props.landing ? { draft: true } : null);
+  const canAttach = attachments.enabled && uploadTo !== null && !props.disabled && !props.offline && !sending;
   const agentTerminal = props.terminal;
   const delegation = useDelegationAgents();
   const mentionable = props.canDelegate === false ? null : delegation.agents;
@@ -1917,7 +2042,7 @@ function Composer(props: {
     setError(null);
     try {
       // Files go first; one that does not upload holds the message back.
-      const files = attaching ? await attachments.upload(props.workspaceId) : [];
+      const files = attaching && uploadTo ? await attachments.upload(uploadTo) : [];
       if (files === null) {
         setError(UPLOAD_FAILED_MESSAGE);
         return;
@@ -1932,12 +2057,15 @@ function Composer(props: {
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),
         ...files,
       ];
-      await props.onSend(blocks, crypto.randomUUID(), steer);
+      await props.onSend(blocks, crypto.randomUUID(), steer, attachments.draft.current ?? undefined);
       setText("");
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
     } catch (e) {
-      if (isClientError(e, "attachment_not_found")) attachments.forgetUploads();
+      // The Host lost the draft the start named (`not_found`) or a start already took it (`invalid_input`, say
+      // one it finished after the client gave up): the files go up again, to a new draft.
+      const draftGone = attachments.draft.current && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
+      if (isClientError(e, "attachment_not_found") || draftGone) attachments.forgetUploads();
       setError(errorMessage(e));
     } finally {
       setSending(false);
@@ -1975,7 +2103,7 @@ function Composer(props: {
   }
 
   return (
-    <div className="shrink-0 px-6 pt-1 pb-4">
+    <div className={cn("shrink-0 px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
       <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
         {props.top}
         <HostDownloads />
@@ -2048,10 +2176,11 @@ function Composer(props: {
           {colored && <TypedMentions parts={colored} className={COMPOSER_TEXT} layer={layer} />}
           <textarea
             ref={area}
-            autoFocus={props.autoFocus}
+            autoFocus={props.autoFocus || props.arrived}
             // The composer's ring shows its focus.
             className={cn(
-              "placeholder:text-muted-foreground relative block max-h-60 min-h-12 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
+              "placeholder:text-muted-foreground relative block max-h-60 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
+              props.landing ? "min-h-16" : "min-h-12",
               COMPOSER_TEXT,
               colored && "caret-foreground text-transparent",
             )}
@@ -2116,7 +2245,7 @@ function Composer(props: {
               <Button
                 size="icon-sm"
                 variant="ghost"
-                title={`Attach files (${hint("attach")})`}
+                title={uploadTo ? `Attach files (${hint("attach")})` : "Files can be attached after the first message"}
                 aria-label="Attach files"
                 disabled={!canAttach || sending}
                 onClick={() => fileInput.current?.click()}

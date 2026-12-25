@@ -19,17 +19,17 @@ export function ClearProfileDialog({
 }: {
   tab: BrowserTab;
   scope: BrowserClearScope;
-  /** The workspace on screen, whose repository setting a chat's tab follows. */
-  workspaceId: string;
+  /** The workspace on screen, whose repository setting a chat's tab follows; null: none, so the shared profile. */
+  workspaceId: string | null;
   onClose(): void;
 }) {
   const controller = useController();
-  const [profile, setProfile] = useState<Profile>(tab.owner.kind === "session" ? null : "shared");
+  const [profile, setProfile] = useState<Profile>(tab.owner.kind === "session" && workspaceId !== null ? null : "shared");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (tab.owner.kind !== "session") return;
+    if (tab.owner.kind !== "session" || workspaceId === null) return;
     let gone = false;
     controller.client.request("repository.settings.get", { workspace_id: workspaceId }).then(
       (s) => !gone && setProfile(s.values["browser.profile"] === "own" ? "own" : "shared"),

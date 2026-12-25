@@ -84,6 +84,28 @@ describe("turn alerts", () => {
     expect(chime).not.toHaveBeenCalled();
   });
 
+  it("notifies when a chat with no workspace finishes too", () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const notify = vi.fn(async () => {});
+    const store = createHostStore();
+    const chat = (status: SessionStatus) => ({ ...session("c", status), workspace_id: null });
+    store.dispatch({ type: "host_event", event: { seq: 1, type: "session.changed", payload: { session: chat("in_progress") } } });
+    function Watcher() {
+      useTurnAlerts({ notifier: { notify } } as unknown as NativeBridge);
+      return null;
+    }
+    render(
+      <HostProvider value={{ store } as unknown as HostController}>
+        <Watcher />
+      </HostProvider>,
+    );
+    act(() =>
+      store.dispatch({ type: "host_event", event: { seq: 2, type: "session.changed", payload: { session: chat("pending_review") } } }),
+    );
+    expect(notify).toHaveBeenCalledWith("The agent finished", "Task c");
+    expect(indexSessions({}, [chat("pending_review")]).get("c")?.status).toBe("pending_review");
+  });
+
   it("does not notify the window the user is looking at, or a stopped turn", () => {
     const notify = vi.fn(async () => {});
     vi.spyOn(document, "hasFocus").mockReturnValue(true);

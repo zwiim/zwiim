@@ -107,17 +107,22 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 71 and shows the agent's own modes", () => {
+    expect(CLIENT_REVISION).toBe(71);
+    expect(CLIENT_CAPABILITIES).toContain("session.native_modes");
+  });
+
+  it("speaks revision 70 and reads a refused /clear and a usage limit", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(70);
+  });
+
+  it("speaks revision 69 and starts sessions with no workspace", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(69);
+    expect(CLIENT_CAPABILITIES).toContain("session.free");
+  });
+
   it("speaks revision 68 and lists a browser tab's downloads", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(68);
-  });
-
-  it("speaks revision 69 and reads a refused /clear and a usage limit", () => {
-    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(68);
-  });
-
-  it("speaks revision 70 and shows the agent's own modes", () => {
-    expect(CLIENT_REVISION).toBe(70);
-    expect(CLIENT_CAPABILITIES).toContain("session.native_modes");
   });
 
   it("speaks revision 67 and answers devices waiting to pair", () => {

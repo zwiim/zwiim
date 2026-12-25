@@ -5,6 +5,7 @@ import type { HostConnectionView } from "../src/host/connection";
 import { CurrentHost, type CurrentHostState } from "../src/host/current";
 import {
   archiveBusyText,
+  deleteError,
   otherBlockers,
   removalError,
   removeWorkspace,
@@ -354,6 +355,7 @@ describe("the current host", () => {
       store: null,
       workspaceId: null,
       foldedGroups: [],
+      sessionsView: "workspaces",
       dismissedClones: new Set(),
     });
     expect(await s.prefs.lastHost()).toBeNull();
@@ -492,6 +494,7 @@ describe("how the connection reads", () => {
       store: null,
       workspaceId: null,
       foldedGroups: [],
+      sessionsView: "workspaces",
       dismissedClones: new Set(),
       ...over,
     });
@@ -1058,6 +1061,53 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     await current.clear();
   });
 
+  it("deletes a chat; the Host's removal takes it out of the list", async () => {
+    const { current, s } = await host();
+    const b = s.w.host.backend;
+    const chat = {
+      session_id: "c1",
+      workspace_id: null,
+      title: "A chat",
+      agent: "claude_code" as const,
+      status: "completed" as const,
+      live: false,
+      created_at: new Date(1_700_000_000_000).toISOString(),
+      updated_at: new Date(1_700_000_000_000).toISOString(),
+    };
+    const chats = () => current.state.store!.getState().freeSessions.map((x) => x.session_id);
+    b.feedEvent("session.changed", { session: chat as never });
+    await waitFor(() => chats().length === 1);
+    b.handlers["session.delete"] = () => {
+      setTimeout(() => b.feedEvent("session.removed", { session_id: "c1", workspace_id: null }), 0);
+      return {};
+    };
+    await current.deleteSession("c1");
+    await waitFor(() => chats().length === 0);
+    expect(b.requests.filter((r) => r.op === "session.delete").map((r) => r.params)).toEqual([{ session_id: "c1" }]);
+    await current.clear();
+  });
+
+  it("says why a chat did not delete", () => {
+    const e = (code: string) => new ZwiimClientError(code, "x", 409);
+    expect(deleteError(e("turn_in_progress"), "Mac")).toBe("The agent is still working. Stop it or wait, then delete.");
+    expect(deleteError(e("unknown_outcome"), "Mac")).toMatch(/Not sure the chat was deleted.*Mac/);
+    expect(deleteError(e("network"), "Mac")).toBe("Not connected to Mac. Try again when it's back.");
+    expect(deleteError(e("nope"), "Mac")).toBe("Couldn't delete the chat. Try again.");
+  });
+
+  it("moves a chat into a worktree: the fork names the worktree, and only a move does", async () => {
+    const { current, s } = await host();
+    s.w.host.backend.handlers["session.fork"] = () => ({ session_id: "n1", workspace_id: "fix" });
+    expect(await current.forkSession("a", "t1", "worktree", "fix")).toEqual({ session_id: "n1", workspace_id: "fix" });
+    await current.forkSession("a", "t1", "current");
+    const forks = s.w.host.backend.requests.filter((r) => r.op === "session.fork").map((r) => r.params);
+    expect(forks).toEqual([
+      { session_id: "a", turn_id: "t1", target: "worktree", workspace_id: "fix" },
+      { session_id: "a", turn_id: "t1", target: "current" },
+    ]);
+    await current.clear();
+  });
+
   it("names the blocking sessions, stops them, then removes; Files moves to the workspace", async () => {
     const { current, calls } = await host();
     const first = await removeWorktree(current, "fix");
@@ -1300,6 +1350,24 @@ describe("workspace groups", () => {
       expect(creates(b)).toHaveLength(1);
       await current.clear();
     });
+  });
+
+  it("keeps the Sessions tab's view on the phone, per host", async () => {
+    const { s, current } = await host();
+    expect(current.state.sessionsView).toBe("workspaces");
+    current.chooseSessionsView("chats");
+    expect(current.state.sessionsView).toBe("chats");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.prefs.sessionViews()).toEqual({ [s.entry.host_id]: "chats" });
+    await current.clear();
+
+    const again = s.launch();
+    await again.open(s.entry);
+    await waitFor(() => again.state.workspaceId !== undefined && again.state.sessionsView === "chats");
+    again.chooseSessionsView("workspaces");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(await s.prefs.sessionViews()).toEqual({});
+    await again.clear();
   });
 
   it("keeps folds on the phone, per host, and forgets deleted groups", async () => {

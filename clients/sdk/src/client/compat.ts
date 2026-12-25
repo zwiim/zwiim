@@ -14,6 +14,7 @@
 // The SDK decides; it never updates anything. `update_required` names the
 // side to update so the app can send the user to the right place.
 
+import { FREE_SESSION_CAPABILITY } from "../constants";
 import type { HostHello } from "../types/protocol";
 import { isClientError } from "./errors";
 
@@ -21,7 +22,7 @@ import { isClientError } from "./errors";
 export const PROTOCOL_MAJOR = 1;
 
 /** Protocol revision this client speaks. Bump with the Host's revision. */
-export const CLIENT_REVISION = 70;
+export const CLIENT_REVISION = 71;
 
 /** Oldest Host revision this client can work with. */
 export const MIN_HOST_REVISION = 1;
@@ -104,6 +105,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "connector.import",
   "settings.delegation",
   "connector.stdio",
+  FREE_SESSION_CAPABILITY,
   "session.native_modes",
 ];
 

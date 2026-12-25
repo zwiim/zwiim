@@ -142,6 +142,19 @@ describe("HostController", () => {
     expect(t.store.getState().sessions.s1!.forkedFrom).toEqual(forked_from);
   });
 
+  it("keeps where a free session was moved to", async () => {
+    const t = setup();
+    const moved_to = { session_id: "s2", workspace_id: "w1", title: "Chat" };
+    t.transport.handlers["session.history"] = (p: { session_id: string }) => ({ session_id: p.session_id, turns: [], moved_to });
+    t.client.start();
+    await flush();
+    t.transport.channel.open();
+    await flush();
+    t.controller.openSession("s1");
+    await flush();
+    expect(t.store.getState().sessions.s1!.movedTo).toEqual(moved_to);
+  });
+
   it("keeps a fork's worktree and its waiting transcript, until the Host drops the transcript", async () => {
     const t = setup();
     const forked_from = { session_id: "s0", title: "Old", worktree: { repository: "repo", name: "manali", branch: "manali", files: 12 } };
@@ -856,6 +869,18 @@ describe("HostController", () => {
     expect(t.transport.requests.at(-1)?.params).toEqual({ session_id: "s1", turn_id: "turn-2", target: "current" });
     expect(t.transport.requests.at(-1)?.options).toEqual({ mutating: true });
     expect(MUTATING_OPS.has("session.fork")).toBe(true);
+  });
+
+  it("moves a free session into a worktree, naming it", async () => {
+    const t = setup();
+    t.transport.handlers["session.fork"] = () => ({ session_id: "s2", workspace_id: "w1" });
+    await t.controller.forkSession("s1", "turn-1", "worktree", "w1");
+    expect(t.transport.requests.at(-1)?.params).toEqual({
+      session_id: "s1",
+      turn_id: "turn-1",
+      target: "worktree",
+      workspace_id: "w1",
+    });
   });
 
   it("adds a workspace by its folder names under the host's home", async () => {

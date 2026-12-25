@@ -16,6 +16,7 @@ import type {
   PinnedHost,
   Preferences,
   SecureStore,
+  SessionsView,
   ThemeChoice,
 } from "./capabilities";
 import { APPEARANCE_KEY, COPY, SIDE_BUTTON_KEY } from "../constants";
@@ -129,6 +130,7 @@ const MODES = "connection-modes";
 const LAST_HOST = "last-host";
 const WORKSPACES = "workspaces";
 const FOLDED_GROUPS = "folded-groups";
+const SESSION_VIEWS = "session-views";
 const PAIRED_HOSTS = "paired-hosts";
 const isWorkspaceId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const isTheme = (v: unknown): v is ThemeChoice => v === "system" || v === "dark" || v === "light";
@@ -201,6 +203,22 @@ export class VaultPreferences implements Preferences, AppearancePrefs, LayoutPre
     if (group_ids.length) folded[hostId] = group_ids.filter(isWorkspaceId);
     else delete folded[hostId];
     await this.#vault.setItemAsync(FOLDED_GROUPS, JSON.stringify(folded));
+  }
+
+  /** Only Chats is kept: Workspaces is the default. Unreadable entries read as absent. */
+  async sessionViews(): Promise<Record<string, SessionsView>> {
+    const o = parse(await this.#vault.getItemAsync(SESSION_VIEWS)) ?? {};
+    const views: Record<string, SessionsView> = {};
+    for (const [hostId, view] of Object.entries(o)) if (isHostId(hostId) && view === "chats") views[hostId] = view;
+    return views;
+  }
+
+  async setSessionsView(hostId: string, view: SessionsView): Promise<void> {
+    if (!isHostId(hostId)) throw new Error(COPY.notAHostId);
+    const views = await this.sessionViews();
+    if (view === "chats") views[hostId] = view;
+    else delete views[hostId];
+    await this.#vault.setItemAsync(SESSION_VIEWS, JSON.stringify(views));
   }
 
   /** Unreadable ids are left out; an unreadable list reads as never kept. */

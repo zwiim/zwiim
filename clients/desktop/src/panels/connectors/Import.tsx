@@ -3,7 +3,7 @@ import { ChevronLeft, Loader2, X } from "lucide-react";
 import { hasCapability, type ImportCandidate, type ImportItem, type ImportResult } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { LOCAL_NEEDS_MACOS, packageLine } from "@/lib/connectors";
+import { agentsIn, grantPlace, LOCAL_NEEDS_MACOS, packageLine, type Root } from "@/lib/connectors";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 import { asChoice, FolderRow, type FolderDraft } from "./Folders";
@@ -100,7 +100,7 @@ function useChoices(chosen: ImportCandidate[]) {
 async function importAndAllow(
   controller: ReturnType<typeof useController>,
   items: ImportItem[],
-  root: string,
+  root: Root,
 ): Promise<Record<string, Outcome>> {
   const r = await controller.importConnectors(items);
   const made: Record<string, Outcome> = {};
@@ -110,7 +110,7 @@ async function importAndAllow(
     try {
       await controller.setConnectorGrant({
         connector_id: result.connector_id,
-        workspace_id: root,
+        ...grantPlace(root),
         default_policy: "ask",
         new_tools: "ask",
       });
@@ -275,7 +275,7 @@ export function ImportOne({
   onDone,
 }: {
   server: ImportCandidate;
-  root: string;
+  root: Root;
   footnote: React.ReactNode;
   onBack(): void;
   onClose(): void;
@@ -367,8 +367,8 @@ export function ImportAll({
 }: {
   scan: Scan | null;
   failed: string | null;
-  root: string;
-  rootName: string;
+  root: Root;
+  rootName: string | null;
   onBack(): void;
   onClose(): void;
   /** The connectors made, so the list shows them. */
@@ -549,7 +549,7 @@ export function ImportAll({
         )}
       </div>
       <footer className="border-border flex h-14 shrink-0 items-center gap-2 border-t px-6">
-        <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">Agents in {rootName} can use them once imported</span>
+        <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{agentsIn(rootName)} can use them once imported</span>
         {done ? (
           <Button size="sm" onClick={() => void onDone(imported)}>
             Done

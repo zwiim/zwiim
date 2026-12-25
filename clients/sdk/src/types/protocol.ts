@@ -50,6 +50,8 @@ export type HostErrorCode =
   | "no_conflicts"
   /** `session.start` / `session.send` / `terminal.spawn` / `workspace.run_script` in a root: sessions run in a worktree. */
   | "root_workspace"
+  /** Plan approval, retry, continue, revert and fork on a free session, which has no workspace. */
+  | "free_session"
   /** `workspace.run_script`: the repository has no such script. Details `{ script }`. */
   | "script_not_set"
   /** `workspace.add` with `publish`: GitHub did not take the repository. Details `{ created_on_github }`. */
@@ -1023,6 +1025,8 @@ export interface UploadedAttachment {
   name: string;
   size: number;
   mime_type: string;
+  /** Given for an upload to a draft: pass it to `session.start`, or to the next upload to the draft. */
+  draft_id?: string;
 }
 
 export interface GitStatusEntry {
@@ -1245,15 +1249,15 @@ export interface SessionOptions {
   /**
    * The agent's own speed choice for the current model, under its names
    * (codex-acp's Standard / Fast / Ultrafast); null when the model offers none,
-   * absent before revision 70. Claude's fast mode is `fast`, not this.
+   * absent before revision 71. Claude's fast mode is `fast`, not this.
    */
   speed?: ChoiceOption | null;
   /**
    * The agent's own modes, by native id; null when it offers none, absent
-   * before revision 70. Capability `session.native_modes`.
+   * before revision 71. Capability `session.native_modes`.
    */
   modes?: ModesOption | null;
-  /** Whether Codex's plan switch is on; null without one, absent before revision 70. */
+  /** Whether Codex's plan switch is on; null without one, absent before revision 71. */
   plan?: boolean | null;
   /**
    * Whether the agent's fast mode is on; null where the model offers none,
@@ -1272,7 +1276,7 @@ export interface SessionOptions {
 export interface OptionsRequest {
   model?: string;
   effort?: string;
-  /** One of the agent's own speeds, by value. From revision 70. */
+  /** One of the agent's own speeds, by value. From revision 71. */
   speed?: string;
   /** One of the agent's own modes, by native id. Capability `session.native_modes`. */
   mode_id?: string;
@@ -1351,7 +1355,7 @@ export interface AgentSummary {
   fast_by_model?: Record<string, boolean>;
   /**
    * The speeds a new session can choose on each model that has run here;
-   * null for a model that offers none. Absent before revision 70.
+   * null for a model that offers none. Absent before revision 71.
    */
   speed_by_model?: Record<string, ChoiceOption | null>;
   /** The slash commands it offered in its last session here; null before its first. */
@@ -1435,14 +1439,14 @@ export interface RecentProject {
 export interface AgentDefaults {
   model: string | null;
   effort: string | null;
-  /** One of the agent's own modes, by native id. From revision 70. */
+  /** One of the agent's own modes, by native id. From revision 71. */
   mode_id?: string | null;
 }
 
 /**
  * The Host's settings, shared by every device. Keys: `defaults.agent`,
  * `defaults.claude_code.model` / `.effort`,
- * `defaults.codex.model` / `.effort`, from revision 70 (capability
+ * `defaults.codex.model` / `.effort`, from revision 71 (capability
  * `session.native_modes`) `defaults.claude_code.mode` / `defaults.codex.mode`
  * (one of the agent's own modes, by native id), and from revision 17 (capability
  * `settings.git`) `git.branch_prefix` (`github` | `custom`),
@@ -1642,6 +1646,19 @@ export interface SessionSummary {
    * the next prompt. Absent otherwise. Revision 57+.
    */
   attention?: SessionAttention;
+  /**
+   * Where a free session was moved to (`session.fork` with target `worktree`):
+   * the newest session forked from it into a worktree. Absent while it has
+   * not moved. Capability `session.free`.
+   */
+  moved_to?: MovedTo;
+}
+
+/** The session a free session was moved into. */
+export interface MovedTo {
+  session_id: string;
+  workspace_id: string;
+  title: string | null;
 }
 
 export type SessionAttention = "needs_you" | "failed";
@@ -2073,8 +2090,12 @@ export type HistoryBlock =
       background?: "completed" | "failed" | "stopped" | null;
     };
 
-/** Where a forked session runs: this worktree, or a new one holding the files as at the turn. */
-export type ForkTarget = "current" | "new_worktree";
+/**
+ * Where a forked session runs: this worktree, a new one holding the files as
+ * at the turn, or (`worktree`, a free session's only target) an existing one
+ * named by the fork's `workspace_id`, with its files as they are.
+ */
+export type ForkTarget = "current" | "new_worktree" | "worktree";
 
 /** What a fork to a new worktree made. `files` counts the files in the copy. */
 export interface ForkWorktree {
@@ -2150,6 +2171,8 @@ export interface SessionHistory {
   continued_in?: { session_id: string } | null;
   /** The session this one was forked from. Absent before revision 29. */
   forked_from?: ForkedFrom | null;
+  /** Where this free session was moved to; null while it has not moved. Capability `session.free`. */
+  moved_to?: MovedTo | null;
   /**
    * The transcript the next message carries, until a turn delivers it; a
    * message can be sent with this alone. Absent before revision 30.
@@ -2370,7 +2393,7 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "workspace.diff_changed"; payload: { workspace_id: string } }
   | { type: "workspace.layout"; payload: { layout: WorkspaceLayout } }
   | { type: "session.changed"; payload: { session: SessionSummary } }
-  | { type: "session.removed"; payload: { session_id: string; workspace_id: string } }
+  | { type: "session.removed"; payload: { session_id: string; workspace_id: string | null } }
   | { type: "terminal.changed"; payload: { terminal: TerminalInfo } }
   | { type: "terminal.removed"; payload: { terminal_id: string } }
   | { type: "workspace.pr_changed"; payload: { workspace_id: string } & PrEntry }
@@ -3469,8 +3492,24 @@ export interface Operations {
    * `file_too_large_for_remote`.
    */
   "files.download": [{ workspace_id: string; path: string; offset?: number; length?: number; guard_hidden?: boolean }, FileDownload];
-  /** Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block. */
-  "attachments.upload": [{ workspace_id: string; name: string; data: string }, UploadedAttachment];
+  /**
+   * Store a file (base64, up to 10 MB) in the workspace for an `attachment` prompt block, or,
+   * with `session_id`, in that session's own folder (a free session has no workspace), or in a
+   * draft for a free session's first message: `draft: true` starts one and the answer's
+   * `draft_id` names it, `draft_id` adds to it (capability `session.free`). Exactly one of
+   * `workspace_id`, `session_id`, `draft` and `draft_id`.
+   */
+  "attachments.upload": [
+    {
+      workspace_id?: string;
+      session_id?: string;
+      draft?: true;
+      draft_id?: string;
+      name: string;
+      data: string;
+    },
+    UploadedAttachment,
+  ];
   "git.status": [{ workspace_id: string; show_all_untracked?: boolean }, GitStatusEntry[]];
   "git.log": [
     {
@@ -3588,11 +3627,17 @@ export interface Operations {
   "terminal.snapshot": [{ terminal_id: string }, TerminalSnapshot];
   "session.start": [
     {
-      workspace_id: string;
+      /** Absent: a free session with no workspace (capability `session.free`). */
+      workspace_id?: string;
       agent: AgentType;
       blocks: PromptBlock[];
       client_message_id?: string;
       options?: OptionsRequest;
+      /**
+       * A free session only: the draft its first message's attachments were uploaded to. The
+       * session runs in that draft's folder; `invalid_input` with a `workspace_id`.
+       */
+      draft_id?: string;
     },
     { session_id: string },
   ];
@@ -3636,9 +3681,12 @@ export interface Operations {
    * Start a new session from a turn with `fork_targets`, leaving this session
    * as it was. `session_id` is the NEW session. Capability `session.fork`.
    * `fork_unavailable` when the turn can't be forked to `target` now.
+   * `workspace_id` names the worktree of target `worktree` (a free session's
+   * last exchange; capability `session.free`) and is given for no other
+   * target.
    */
   "session.fork": [
-    { session_id: string; turn_id: string; target: ForkTarget },
+    { session_id: string; turn_id: string; target: ForkTarget; workspace_id?: string },
     { session_id: string; workspace_id: string },
   ];
   /**

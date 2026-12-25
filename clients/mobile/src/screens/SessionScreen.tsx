@@ -64,7 +64,8 @@ import { connectionText } from "../host/status";
 import { withPrompt } from "../host/pr";
 import { contextLabel } from "../host/workspace";
 import { canDragSideButton, invertedListInset } from "../sessions/side-button";
-import { requestTitle, sessionItem, type SessionItem } from "../sessions/model";
+import { findSession, requestTitle, sessionItem, type SessionItem } from "../sessions/model";
+import { moveBlocked, placeName } from "../sessions/move";
 import { sessionToOpen, worktreeSessions } from "../sessions/worktree";
 import {
   clock,
@@ -92,12 +93,12 @@ import {
 import { forkDisabledNote, forkedSendError, forkError, forkNote, type TurnFork } from "../sessions/fork";
 import { canReset, oneReset, revertError } from "../sessions/revert";
 import { offeredAgents } from "../sessions/start";
-import { stopAgentError } from "../host/removal";
+import { deleteError, stopAgentError } from "../host/removal";
 import { offeredCommands } from "../sessions/commands";
 import { agentName, lockedNote } from "../sessions/controls";
 import { currentHost } from "../services";
 import { Button, EmptyState, Sheet, SkeletonRows, T } from "../ui/components";
-import { ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
+import { ArrowUpRight, ChevronDown, ChevronLeft, Ellipsis, Icon } from "../ui/icons";
 import { Markdown } from "../ui/markdown";
 import {
   AgentImageChip,
@@ -125,7 +126,7 @@ import {
   ToolSheet,
   UserMessage,
 } from "../ui/session";
-import { sideButton, space, TAP } from "../ui/tokens";
+import { HIT_SLOP_LINK, sideButton, space, TAP } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { useHostName } from "./HostFrame";
 import { RequestCard, RequestSheet } from "./requests";
@@ -133,9 +134,10 @@ import { ComposerChips, SessionMenuSheet, SessionOptionsSheet } from "./SessionC
 import { PrPill } from "./PrPanel";
 import { useWorktreeTools, WorktreeSideButton, WorktreeToolsDrawer } from "./WorktreeTools";
 import { AgentUiCard } from "../agent-ui/card";
+import { MoveChatSheet } from "./MoveChatSheet";
 import { SessionStrip } from "./SessionStrip";
 import { WorkspaceTree } from "./workspaces";
-import { COPY, MS_PER_SECOND, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
+import { COPY, MS_PER_SECOND, notConnectedText, STRICT_LIST, TRANSCRIPT_PAGE } from "../constants";
 
 /** When this phone first saw each running turn; the protocol carries no times. */
 const turnStarts = new Map<string, number>();
@@ -149,7 +151,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const state = useHostState();
   const item = useMemo(
     () => sessionItem(state, session_id, currentHost.requestSeenAt),
-    [state.workspaces, state.sessionsByWorkspace, state.sessions, session_id],
+    [state.workspaces, state.sessionsByWorkspace, state.freeSessions, state.sessions, session_id],
   );
   // The worktree's tools: the side button over the transcript, and the drawer it opens.
   const wt = useWorktreeTools(item?.workspace_id ?? null, { session_id });
@@ -163,6 +165,8 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
   const [stopAgent, setStopAgent] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const agent = agentName(state.agents, item?.agent);
   const back = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
   // An edited file opens on its own screen while its worktree is still there.
@@ -180,11 +184,13 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
 
   const keyboard = useKeyboardShown();
   const [switching, setSwitching] = useState(false);
-  // Put into the composer, not sent: Live re-reads the draft and puts the cursor there.
+  // The draft was changed for the user: Live re-reads it, and for text put there to send, puts the cursor there.
   const [draftRevision, setDraftRevision] = useState(0);
+  const [focusRevision, setFocusRevision] = useState(0);
   const askFix = (prompt: string) => {
     currentHost.setDraft(session_id, withPrompt(currentHost.draft(session_id), prompt));
     setDraftRevision((r) => r + 1);
+    setFocusRevision((r) => r + 1);
     setTool(null);
   };
   const showButton = !!item && !!workspace && !keyboard;
@@ -220,6 +226,17 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
     setOptionsOpen(false);
     navigation.setParams({ session_id: id, started: undefined });
   };
+  // A chat that moved: the new session opens over it with what was typed here, which the chat no longer holds.
+  const moved = (id: string) => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    currentHost.setDraft(id, currentHost.draft(session_id));
+    currentHost.setDraft(session_id, "");
+    setDraftRevision((r) => r + 1);
+    navigation.push("Session", { session_id: id, started: true });
+  };
+  const moveReason = item?.free
+    ? moveBlocked({ chat: findSession(state, session_id) ?? undefined, view, online: connected, workspaces: state.workspaces })
+    : null;
   const startIn = (workspace_id: string) => navigation.navigate("NewSession", { workspace_id });
   const toWorktree = (workspace_id: string) => {
     const there = worktreeSessions(state, workspace_id)?.sessions ?? [];
@@ -230,7 +247,8 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
 
   // The history's rows stay the same objects while only the live turn changes.
   const [build] = useState(transcriptBuilder);
-  const canRetry = hasCapability(connection?.compat ?? null, "session.retry");
+  // The Host refuses retry and Continue in a chat, which has no workspace.
+  const canRetry = hasCapability(connection?.compat ?? null, "session.retry") && !item?.free;
   const rows = useMemo(() => build(view, canRetry), [build, view, canRetry]);
   const text = connectionText(connection);
 
@@ -262,6 +280,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         resettable={canReset(workspace)}
         continueBlocked={blocked}
         draftRevision={draftRevision}
+        focusRevision={focusRevision}
         listInsetRight={showButton ? sideButton.width + space.xs : 0}
         overlay={sideButtonOverlay}
       />
@@ -284,7 +303,7 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
                 accessibilityRole="button"
                 accessibilityLabel={`${where}. Switch worktree`}
                 onPress={() => setSwitching(true)}
-                hitSlop={{ top: 11, bottom: 11 }}
+                hitSlop={HIT_SLOP_LINK}
                 style={styles.where}
                 testID="session-worktree"
               >
@@ -295,6 +314,23 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
               </Pressable>
               {wt.head.pill && workspace ? <PrPill look={wt.head.pill} onPress={() => setTool("pr")} /> : null}
             </View>
+          ) : item?.movedTo ? (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => navigation.push("Session", { session_id: item.movedTo!.session_id })}
+              hitSlop={HIT_SLOP_LINK}
+              style={styles.where}
+              testID="session-moved-to"
+            >
+              <Icon icon={ArrowUpRight} color={theme.accent} size={14} />
+              <T variant="callout" color={theme.accent} numberOfLines={1} style={styles.whereText}>
+                {COPY.movedTo} {placeName(item.movedTo.workspace_id, state.workspaces)}
+              </T>
+            </Pressable>
+          ) : item?.free ? (
+            <T variant="callout" color={theme.mut} numberOfLines={1} testID="session-chat">
+              {COPY.chat}
+            </T>
           ) : null}
         </View>
         {item ? (
@@ -343,6 +379,24 @@ export function SessionScreen({ route, navigation }: NativeStackScreenProps<Root
         connected={connected}
         onStopAgent={() => setStopAgent(true)}
         onNewSession={worktree && !worktree.removed ? () => startIn(worktree.workspace_id) : undefined}
+        chat={item?.free ? { blocked: moveReason, onMove: () => setMoving(true), onDelete: () => setDeleting(true) } : undefined}
+      />
+      <DeleteChatSheet
+        key={`delete-${session_id}`}
+        visible={deleting && !!item?.free}
+        session_id={session_id}
+        hostName={name}
+        onClose={() => setDeleting(false)}
+        onDeleted={back}
+      />
+      <MoveChatSheet
+        key={`move-${session_id}`}
+        visible={moving && !!item?.free}
+        onClose={() => setMoving(false)}
+        session_id={session_id}
+        hostName={name}
+        connected={connected}
+        onMoved={moved}
       />
       <SessionOptionsSheet
         key={`options-${session_id}`}
@@ -413,13 +467,71 @@ function StopAgentSheet({
   );
 }
 
+/**
+ * Delete a chat: its transcript and the files in its folder go from the Host.
+ * Leaves the screen once the Host has deleted it; never retried.
+ */
+function DeleteChatSheet({
+  visible,
+  session_id,
+  hostName,
+  onClose,
+  onDeleted,
+}: {
+  visible: boolean;
+  session_id: string;
+  hostName: string;
+  onClose(): void;
+  onDeleted(): void;
+}) {
+  const theme = useTheme();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [run] = useState(() => oneReset<void>());
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  // Once, however often Delete is tapped: a second would be refused by the Host, and leave the screen twice.
+  const remove = () =>
+    run(async () => {
+      setDeleting(true);
+      setError(null);
+      try {
+        await currentHost.deleteSession(session_id);
+        close();
+        onDeleted();
+      } catch (e) {
+        setError(deleteError(e, hostName));
+      } finally {
+        setDeleting(false);
+      }
+    });
+  // The Host's removal can arrive before its reply and take the chat off the screen: the sheet stays for the reply.
+  return (
+    <Sheet visible={visible || deleting || error !== null} onClose={close}>
+      <T variant="title">Delete this chat?</T>
+      <T color={theme.mut} testID="delete-chat-body">
+        Its messages and the files in its folder on {hostName} are removed.
+      </T>
+      {error ? (
+        <T color={theme.err} testID="delete-chat-error">
+          {error}
+        </T>
+      ) : null}
+      <Button tall kind="destructive" label={COPY.delete} loading={deleting} onPress={() => void remove()} testID="delete-chat-confirm" />
+      <Button tall kind="secondary" label={COPY.cancel} onPress={close} />
+    </Sheet>
+  );
+}
+
 function sendError(e: unknown, hostName: string): string {
   const refused = forkedSendError(e);
   if (refused) return refused;
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait.";
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't send that. Try again.";
 }
 
@@ -431,7 +543,7 @@ function Ticking({ on, children }: { on: boolean; children(now: number): ReactNo
 
 function stopError(e: unknown, hostName: string): string {
   if (isClientError(e, "unknown_outcome")) return COPY.unsureRefreshed;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't stop the agent. Try again.";
 }
 
@@ -456,6 +568,7 @@ const Live = memo(function Live({
   overlay,
   listInsetRight = 0,
   draftRevision = 0,
+  focusRevision = 0,
 }: {
   item: SessionItem;
   view: SessionView | undefined;
@@ -474,8 +587,10 @@ const Live = memo(function Live({
   overlay?: ReactNode;
   /** Room kept on the right of the transcript for what `overlay` puts there. */
   listInsetRight?: number;
-  /** Raised when the draft was changed for the user (Ask the agent to fix it): read it again and focus. */
+  /** Raised when the draft was changed for the user (Ask the agent to fix it, a move): read it again. */
   draftRevision?: number;
+  /** Raised with it when the user is to send what was put there: put the cursor in the composer. */
+  focusRevision?: number;
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
@@ -488,7 +603,7 @@ const Live = memo(function Live({
   const request = view?.pendingRequest ?? null;
   // The plan's meter, resume panel and links; nothing of it on a Host without progress.
   const showsPlan = hasCapability(connection?.compat ?? null, "agent.progress");
-  const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan");
+  const canContinue = hasCapability(connection?.compat ?? null, "session.continue_plan") && !item.free;
   const ui: PlanUi = showsPlan && view ? derivePlanUi(view) : { kind: "none" };
   const [stepsOpen, setStepsOpen] = useState(false);
   // A long transcript draws its newest page, and a page more each time it's scrolled to the top.
@@ -546,7 +661,7 @@ const Live = memo(function Live({
   const [startingFiles] = useState(() => takeForkedFiles(session_id));
   const attachments = usePendingAttachments(hostName, startingFiles);
   const workspace_id = item.workspace_id;
-  const canAttach = attachments.enabled && workspace_id !== null;
+  const canAttach = attachments.enabled;
   const transcript = waitingTranscript(view);
 
   // Stop holds until the host ends the turn.
@@ -596,8 +711,8 @@ const Live = memo(function Live({
     setUnsure(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      // Files first, into this session's worktree; the message names them.
-      const files = withFiles ? await attachments.upload(workspace_id!) : [];
+      // Files first, into this session's worktree (a chat's own folder); the message names them.
+      const files = withFiles ? await attachments.upload(workspace_id ?? { session_id }) : [];
       if (files === null) {
         setNotice(UPLOAD_FAILED_MESSAGE);
         return;
@@ -981,7 +1096,7 @@ const Live = memo(function Live({
           status={<Ticking on={ticking}>{nowBar}</Ticking>}
           onStop={running && connected ? () => void stop() : undefined}
           stopping={stopping}
-          focusRequest={draftRevision}
+          focusRequest={focusRevision}
         />
       </View>
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />
@@ -1022,6 +1137,7 @@ const Live = memo(function Live({
           visible={reviewing && connected}
           onClose={() => setReviewing(false)}
           session_id={session_id}
+          free={item.free}
           request={request}
           hostName={hostName}
         />
@@ -1077,11 +1193,11 @@ function ForkedFrom({
   onOpenSession(id: string): void;
 }) {
   const state = useHostState();
-  const listed = listedTitle(state.sessionsByWorkspace, from.session_id);
+  const listed = findSession(state, from.session_id);
   return (
     <ForkedFromRow
-      title={from.title || listed || null}
-      onOpen={listed !== undefined ? () => onOpenSession(from.session_id) : undefined}
+      title={from.title || listed?.title || null}
+      onOpen={listed ? () => onOpenSession(from.session_id) : undefined}
     />
   );
 }

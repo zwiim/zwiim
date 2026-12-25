@@ -22,12 +22,16 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { contextLabel, contextText, currentWorkspace, workspaceLabel } from "../host/workspace";
+import type { SessionsView } from "../platform/capabilities";
+import { COPY, notConnectedText } from "../constants";
 
 /** Where a new session would run. */
 export type StartTarget =
   | { kind: "loading" }
   /** No workspace on the host yet. */
   | { kind: "none" }
+  /** A chat (New chat): no workspace, so no worktree to make first. Its files go to a draft. */
+  | { kind: "free" }
   /** The chosen worktree was removed (or is gone): choose another. */
   | { kind: "removed"; label: string | null }
   | { kind: "ready"; workspace: WorkspaceInfo; label: string }
@@ -48,6 +52,12 @@ export function startTarget(workspaces: readonly WorkspaceInfo[] | null, chosen:
   }
   const w = currentWorkspace(workspaces, null) ?? workspaces.find((x) => !x.removed && x.kind === "root");
   return w ? liveTarget(workspaces, w) : { kind: "none" };
+}
+
+/** What the Sessions tab's start row says under its title: where New session would start, or what a chat is. */
+export function startRowSub(target: StartTarget, view: SessionsView): string {
+  if (view === "chats") return COPY.chatSub;
+  return target.kind === "ready" || target.kind === "new_worktree" ? `in ${target.label}` : COPY.pickWorktree;
 }
 
 /**
@@ -173,22 +183,25 @@ export interface StartInput {
   prompt: string;
   /** The uploaded files, after the text. */
   files?: readonly PromptBlock[];
+  /** A chat's draft the files went to; given with a `free` target only. */
+  draft_id?: string;
   client_message_id: string;
 }
 
-/** Whether Start can go: a live target (or a root to make a worktree in), a runnable agent, a prompt or a file. */
+/** Whether Start can go: a live target (a root to make a worktree in, or a chat), a runnable agent, a prompt or a file. */
 export function canStart({ target, agent, prompt, files = [] }: StartInput): boolean {
-  return (target.kind === "ready" || target.kind === "new_worktree") && !!agent?.available && (!!prompt.trim() || files.length > 0);
+  const places = target.kind === "ready" || target.kind === "new_worktree" || target.kind === "free";
+  return places && !!agent?.available && (!!prompt.trim() || files.length > 0);
 }
 
 /** The `session.start` request, or null while something is missing or the worktree isn't made yet. */
 export function startParams(input: StartInput): OpParams<"session.start"> | null {
-  const { target, agent, picks, prompt, files = [], client_message_id } = input;
-  if (target.kind !== "ready" || !agent || !canStart(input)) return null;
+  const { target, agent, picks, prompt, files = [], draft_id, client_message_id } = input;
+  if ((target.kind !== "ready" && target.kind !== "free") || !agent || !canStart(input)) return null;
   const text = prompt.trim();
   const options = startOptions(startChoices(agent, picks), picks);
   return {
-    workspace_id: target.workspace.workspace_id,
+    ...(target.kind === "ready" ? { workspace_id: target.workspace.workspace_id } : draft_id ? { draft_id } : {}),
     agent: agent.agent,
     blocks: [...(text ? [{ type: "text" as const, text }] : []), ...files],
     client_message_id,
@@ -196,8 +209,18 @@ export function startParams(input: StartInput): OpParams<"session.start"> | null
   };
 }
 
-/** Why a start failed, and what to do. Nothing was created unless it says so. */
-export function startError(e: unknown, hostName: string, agentName: string | null): string {
+/**
+ * Whether a start that named the draft `draft_id` failed because the Host lost it (`not_found`, a restart) or a
+ * start already took it (`invalid_input`, say one it finished after the phone gave up). The files then go up
+ * again, to a new draft.
+ */
+export function draftLost(e: unknown, draft_id: string | undefined): boolean {
+  return !!draft_id && (isClientError(e, "not_found") || isClientError(e, "invalid_input"));
+}
+
+/** Why a start failed, and what to do. `draft_id` is the draft the start named. Nothing was created unless it says so. */
+export function startError(e: unknown, hostName: string, agentName: string | null, draft_id?: string): string {
+  if (draftLost(e, draft_id)) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "workspace_removed")) return "That worktree was archived. Choose another workspace.";
   if (isClientError(e, "not_found")) return `That workspace is gone from ${hostName}. Choose another.`;
   if (isClientError(e, "root_workspace")) return "Sessions run in a worktree, not the workspace folder. Choose a worktree.";
@@ -205,6 +228,6 @@ export function startError(e: unknown, hostName: string, agentName: string | nul
   if (isClientError(e, "attachment_not_found")) return ATTACHMENT_GONE_MESSAGE;
   if (isClientError(e, "option_unavailable")) return "The agent no longer offers that option. Choose again.";
   if (isClientError(e, "unknown_outcome")) return "Not sure the session started. Check Sessions before starting again.";
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't start the session. Try again.";
 }

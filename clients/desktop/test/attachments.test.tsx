@@ -11,7 +11,7 @@ import {
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { LONG_PASTE_CHARS, pastedFiles } from "@/attachments/long-paste";
-import { EMPTY_PENDING, needsUpload, pendingReducer, type PendingState } from "@/attachments/pending";
+import { EMPTY_PENDING, needsUpload, pendingReducer, uploadKey, type PendingState } from "@/attachments/pending";
 import { UPLOAD_FAILED_MESSAGE } from "@/attachments/usePendingAttachments";
 import { FileLinksContext, type FileLinks } from "@/components/Markdown";
 import { HostProvider } from "@/lib/host-context";
@@ -64,6 +64,15 @@ describe("pending attachments", () => {
       ["ready", undefined],
       ["failed", undefined],
     ]);
+  });
+
+  it("names a draft as its own place: not a workspace, another draft or one not yet made", () => {
+    let s = pendingReducer(EMPTY_PENDING, { type: "add", files: [entry("a")] });
+    s = pendingReducer(s, { type: "uploaded", id: "a", attachment_id: "x1", workspace_id: uploadKey({ draft_id: "d1" }) });
+    expect(needsUpload(s.files[0]!, { draft_id: "d1" })).toBe(false);
+    expect(needsUpload(s.files[0]!, { draft_id: "d2" })).toBe(true);
+    expect(needsUpload(s.files[0]!, { draft: true })).toBe(true);
+    expect(needsUpload(s.files[0]!, "w1")).toBe(true);
   });
 });
 

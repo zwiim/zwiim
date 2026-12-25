@@ -586,7 +586,7 @@ pub async fn preferred_values(db: &DatabaseConnection, session_id: &str) -> BTre
 }
 
 /// The native options `agent` advertised most recently. A Grok catalog kept
-/// before revision 70 still tags its synthesized effort `mode`; it is effort.
+/// before revision 71 still tags its synthesized effort `mode`; it is effort.
 async fn agent_catalog(db: &DatabaseConnection, agent: &str) -> Option<Vec<SessionConfigOptionInfo>> {
     let mut catalog: Vec<SessionConfigOptionInfo> = read_json(db, &agent_key(agent)).await?;
     if agent == "grok" {
@@ -618,7 +618,7 @@ async fn model_efforts(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
 /// Set once Grok's mistagged model efforts are forgotten.
 const GROK_EFFORTS_CLEANED_KEY: &str = "zwiim.agent_model_effort_cleaned:grok";
 
-/// Before revision 70 Grok's synthesized effort was tagged `mode`, so every
+/// Before revision 71 Grok's synthesized effort was tagged `mode`, so every
 /// Grok model that ran was saved as offering no effort. Forget those once, at
 /// Host start, so each is learned again; entries saved since are kept.
 pub async fn forget_mistagged_grok_efforts(db: &DatabaseConnection) {
@@ -1796,7 +1796,7 @@ pub(crate) mod tests {
         assert_eq!(predicted_start(&db.conn, "codex").await, None);
     }
 
-    /// Grok's effort was tagged `mode` before revision 70, so every Grok model
+    /// Grok's effort was tagged `mode` before revision 71, so every Grok model
     /// was learned as having none. Those are forgotten once, to be learned again.
     #[tokio::test]
     async fn grok_efforts_learned_while_mistagged_are_forgotten_once() {

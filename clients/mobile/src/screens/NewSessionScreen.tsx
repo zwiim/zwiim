@@ -7,10 +7,12 @@
 // runs is picked from the workspace tree, which can also add a workspace
 // (Browse Mac) or a worktree to start in. Never a root: started there, a
 // worktree is made first, as Desktop does (a plain folder becomes a
-// repository, asking before a large first commit).
+// repository, asking before a large first commit). From the Chats view's `+` it
+// is New chat (`chat`): no Workspace field, and the session starts with no
+// workspace, its files going to a draft.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { randomUUID } from "expo-crypto";
@@ -20,6 +22,7 @@ import {
   isFullAccess,
   largeFolderDetails,
   modesOf,
+  supportsFreeSessions,
   type LargeFolderDetails,
   type ModeValue,
   type PromptBlock,
@@ -38,6 +41,7 @@ import {
   confirmBeforeStart,
   choiceValue,
   defaultAgent,
+  draftLost,
   filesTarget,
   modeChoosable,
   modeValue,
@@ -47,13 +51,15 @@ import {
   startParams,
   startTarget,
   type StartPicks,
+  type StartTarget,
 } from "../sessions/start";
+import { filterChoices, noModelMatch } from "../sessions/controls";
 import { currentHost } from "../services";
 import { ChoiceList, Field, type Choice } from "../ui/choices";
 import { Button, ScreenHeader, Sheet, T } from "../ui/components";
 import { Paperclip } from "../ui/icons";
 import { AttachSheet, PendingFiles } from "../ui/session";
-import { radius, space, type } from "../ui/tokens";
+import { radius, SHEET_LIST_MAX, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { worktreeError } from "../host/workspace";
 import { useHostName } from "./HostFrame";
@@ -74,6 +80,8 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   // The target starts as the worktree last opened from Workspaces; choosing here doesn't change it.
   const [targetId, setTargetId] = useState<string | null>(null);
+  // New chat, from the Sessions tab's Chats view: no workspace to choose, so nothing to make or pick first.
+  const chat = route.params?.chat === true && supportsFreeSessions(view?.compat ?? null);
   const [agentId, setAgentId] = useState<string | null>(null);
   const [picks, setPicks] = useState<StartPicks>({});
   const [prompt, setPrompt] = useState("");
@@ -84,6 +92,8 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const [confirmed, setConfirmed] = useState<string | null>(null);
   /** The yes asked for comes from Start, which carries on after it. */
   const [startAfter, setStartAfter] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
+  const { height } = useWindowDimensions();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [large, setLarge] = useState<LargeFolderDetails | null>(null);
@@ -103,9 +113,11 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   }, [added]);
 
   // Files' worktree (never a root), else the workspace chosen there.
-  const target = targetId
-    ? startTarget(state.workspaces, targetId)
-    : filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
+  const target: StartTarget = chat
+    ? { kind: "free" }
+    : targetId
+      ? startTarget(state.workspaces, targetId)
+      : filesTarget(state.workspaces, workspaceId, state.sessionsByWorkspace);
   const agents = useMemo(() => offeredAgents(state.agents), [state.agents]);
   const agent = agents?.find((a) => a.agent === (agentId ?? defaultAgent(agents))) ?? null;
   const options = startChoices(agent, picks);
@@ -122,7 +134,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
 
   const start = async (allowLarge = false, yes: string | null = confirmed) => {
-    if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree")) return;
+    if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree" && target.kind !== "free")) return;
     // Starting in the agent's full-access mode asks first, as switching to it does.
     if (confirmBeforeStart(modes, mode, yes) && shownMode) {
       setConfirming(shownMode);
@@ -131,7 +143,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     }
     setStarting(true);
     setError(null);
-    let workspace: WorkspaceInfo;
+    let workspace: WorkspaceInfo | null = null;
     // A root: make a worktree first, as Desktop does (a plain folder becomes a
     // repository). Once made it is the target, so trying again only starts the session.
     if (target.kind === "new_worktree") {
@@ -146,37 +158,41 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
         return;
       }
       setTargetId(workspace.workspace_id);
-    } else {
+    } else if (target.kind === "ready") {
       workspace = target.workspace;
     }
     const made = target.kind === "new_worktree";
+    // The draft the start names, once it is sent.
+    let draft_id: string | undefined;
     try {
-      // The files go into the workspace the session runs in, before it starts.
-      const files = chosen.length > 0 ? await attachments.upload(workspace.workspace_id) : [];
+      // The files go into the workspace the session runs in (a chat's draft), before it starts.
+      const files = chosen.length > 0 ? await attachments.upload(workspace?.workspace_id ?? { draft: true }) : [];
       if (files === null) {
         setError(made ? `The worktree was created. ${UPLOAD_FAILED_MESSAGE}` : UPLOAD_FAILED_MESSAGE);
         setStarting(false);
         return;
       }
       const request = startParams({
-        target: { kind: "ready", workspace, label: "" },
+        target: workspace ? { kind: "ready", workspace, label: "" } : target,
         agent,
         picks,
         prompt,
         files,
+        draft_id: files.length > 0 ? (attachments.draft.current ?? undefined) : undefined,
         client_message_id: randomUUID(),
       });
       if (!request) {
         setStarting(false);
         return;
       }
+      draft_id = request.draft_id;
       const session_id = await currentHost.startSession(request);
       // From a session's `+`: back to it, now showing the new one (one Session deep).
       if (navigation.getState().routes.some((r) => r.name === "Session")) navigation.popTo("Session", { session_id, started: true });
       else navigation.replace("Session", { session_id, started: true });
     } catch (e) {
-      if (isClientError(e, "attachment_not_found")) attachments.forgetUploads();
-      const text = startError(e, name, agent?.name ?? null);
+      if (isClientError(e, "attachment_not_found") || draftLost(e, draft_id)) attachments.forgetUploads();
+      const text = startError(e, name, agent?.name ?? null, draft_id);
       setError(made ? `The worktree was created, but the session didn't start. ${text}` : text);
       setStarting(false);
     }
@@ -234,7 +250,11 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     sheet = {
       title: picking === "model" ? "Model" : "Effort",
       current: choiceValue(option, picks[picking]),
-      items: option.values.map((v) => ({ value: v.value, label: v.label, detail: v.description })),
+      items: (picking === "model" ? filterChoices(option.values, modelQuery) : option.values).map((v) => ({
+        value: v.value,
+        label: v.label,
+        detail: v.description,
+      })),
       choose: (v) => setPicks((p) => ({ ...p, [picking]: v })),
     };
   } else if (picking === "mode" && modes) {
@@ -259,6 +279,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     setPicking(null);
     setConfirming(null);
     setStartAfter(false);
+    setModelQuery("");
   };
   const canClone = useCanClone();
   // This screen's own clone: started with choose: false, so Files keeps its
@@ -277,19 +298,22 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   return (
     <View style={[styles.page, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
-      <ScreenHeader testID="new-session" title={COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
+      <ScreenHeader testID="new-session" title={chat ? COPY.newChat : COPY.newSession} subtitle={`on ${name}`} onBack={close} close />
       <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : "height"}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={[styles.group, { backgroundColor: theme.surface }]}>
+            {chat ? null : (
+              <Field
+                first
+                label="Workspace"
+                value={where.text}
+                color={where.color}
+                onPress={state.workspaces !== null ? () => setPicking("workspace") : undefined}
+                testID="new-session-workspace"
+              />
+            )}
             <Field
-              first
-              label="Workspace"
-              value={where.text}
-              color={where.color}
-              onPress={state.workspaces !== null ? () => setPicking("workspace") : undefined}
-              testID="new-session-workspace"
-            />
-            <Field
+              first={chat}
               label="Agent"
               value={agents === null ? "Loading…" : agent ? agent.name + (agentNote(agent) ? ` · ${agentNote(agent)}` : "") : "None available"}
               color={agent?.available ? theme.fg : theme.mut}
@@ -401,7 +425,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
           ) : (
             <Button
               tall
-              label="Start session"
+              label={chat ? "Start chat" : "Start session"}
               loading={starting}
               disabled={!ready || !live}
               onPress={() => void start()}
@@ -461,7 +485,29 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
         ) : sheet ? (
           <>
             <T variant="title">{sheet.title}</T>
+            {picking === "model" ? (
+              <TextInput
+                value={modelQuery}
+                onChangeText={setModelQuery}
+                placeholder={COPY.searchModels}
+                placeholderTextColor={theme.faint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                returnKeyType="search"
+                style={[type.body, styles.search, { color: theme.fg, backgroundColor: theme.surface }]}
+                accessibilityLabel={COPY.searchModels}
+                testID="new-model-search"
+              />
+            ) : null}
+            {picking === "model" && sheet.items.length === 0 ? (
+              <T color={theme.mut} testID="new-model-empty">
+                {noModelMatch(modelQuery)}
+              </T>
+            ) : null}
             <ChoiceList
+              // A long list scrolls inside the sheet instead of running past a small screen.
+              style={{ maxHeight: Math.round(height * SHEET_LIST_MAX) }}
               items={sheet.items}
               current={sheet.current}
               onChoose={(value) => {
@@ -486,4 +532,5 @@ const styles = StyleSheet.create({
   footer: { paddingHorizontal: space.lg, paddingTop: space.md, gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth },
   confirm: { flexDirection: "row", gap: space.sm, justifyContent: "flex-end" },
   attach: { alignItems: "flex-start" },
+  search: { height: TAP, borderRadius: radius.md, paddingHorizontal: space.md },
 });

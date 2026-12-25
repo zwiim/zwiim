@@ -337,14 +337,23 @@ pub async fn blockers(state: &AppState) -> Blockers {
     let starts = crate::session::workspaces_starting();
     if !starts.is_empty() {
         let ids: Vec<String> = starts.iter().map(|(id, _)| id.clone()).collect();
+        // A start in a workspace is keyed by its `workspace_id`, one in a
+        // free session's chat folder by the folder's path.
         let ours = folder::Entity::find()
-            .filter(folder::Column::WorkspaceId.is_in(ids))
+            .filter(
+                Condition::any()
+                    .add(folder::Column::WorkspaceId.is_in(ids.clone()))
+                    .add(folder::Column::Path.is_in(ids)),
+            )
             .filter(folder::Column::DeletedAt.is_null())
             .all(&state.db.conn)
             .await;
         match ours {
             Ok(rows) => {
-                let ours: Vec<_> = rows.into_iter().filter_map(|f| f.workspace_id).collect();
+                let ours: Vec<_> = rows
+                    .into_iter()
+                    .map(|f| f.workspace_id.unwrap_or(f.path))
+                    .collect();
                 b.starting += starts
                     .iter()
                     .filter(|(id, _)| ours.contains(id))
