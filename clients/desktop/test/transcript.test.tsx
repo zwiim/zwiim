@@ -696,6 +696,7 @@ describe("reset to a message", () => {
     base_branch: "main",
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     display_path: null,
   };
   const said = (id: string, text: string, revertible?: boolean): HistoryTurn => ({
@@ -1432,6 +1433,7 @@ describe("changed files", () => {
     base_branch: "main",
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     display_path: null,
   } as const;
   const links = () => ({ workspace, open: vi.fn(), openDiff: vi.fn() });
@@ -2909,6 +2911,7 @@ describe("file links", () => {
     base_branch: "main",
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     display_path: null,
   } as const;
   const root = { ...worktree, name: "zwiim", kind: "root", parent_workspace_id: null, display_path: "~/Developer/zwiim" } as const;

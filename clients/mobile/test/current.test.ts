@@ -5,6 +5,8 @@ import type { HostConnectionView } from "../src/host/connection";
 import { CurrentHost, type CurrentHostState } from "../src/host/current";
 import {
   archiveBusyText,
+  archiveConfirmText,
+  archiveKeepsCheckout,
   deleteError,
   otherBlockers,
   removalError,
@@ -13,6 +15,7 @@ import {
   stopAgentError,
   stopThenRemove,
   workspaceRemovalError,
+  type SettingsHost,
 } from "../src/host/removal";
 import { changeRequest } from "../src/sessions/controls";
 import { agentSignInRow, connectionText, connectStep, hostProblem, hostRowState } from "../src/host/status";
@@ -1162,6 +1165,24 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     );
     expect(archiveBusyText({ live_sessions: 0, terminals: 0, session_ids: [] })).toBe("Work is still running — stop them to archive.");
     expect(removalError(new Error("boom"), "Studio Mac")).toBe("Couldn't archive the worktree. Try again.");
+  });
+
+  it("says what archiving does only once the host's setting is known", async () => {
+    const answering = (values: Record<string, unknown> | Error): SettingsHost => ({
+      request: (async () => {
+        if (values instanceof Error) throw values;
+        return { values };
+      }) as SettingsHost["request"],
+    });
+    expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": false }))).toBe(true);
+    expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": true }))).toBe(false);
+    expect(await archiveKeepsCheckout(answering({ "git.archive_deletes_checkout": null }))).toBe(false);
+    expect(await archiveKeepsCheckout(answering(new Error("old host")))).toBeNull();
+    expect(archiveConfirmText("Studio Mac", null)).toBe("It's archived on Studio Mac and its sessions stay readable.");
+    expect(archiveConfirmText("Studio Mac", true)).toBe("It's hidden and stays on Studio Mac. Its sessions stay readable.");
+    expect(archiveConfirmText("Studio Mac", false)).toBe(
+      "Its checkout is deleted from Studio Mac and its sessions stay readable. The branch stays unless Studio Mac is set to delete branches that merged or are pushed.",
+    );
   });
 });
 

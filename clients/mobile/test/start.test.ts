@@ -33,6 +33,7 @@ const ws = (id: string, over: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
   base_branch: null,
   base_commit: null,
   removed: false,
+  checkout_kept: false,
   is_git_repo: true,
   display_path: null,
   ...over,

@@ -631,6 +631,7 @@ async fn take_back(host: &ForkHost<'_>, workspace_id: &str, branch: Option<&str>
         workspace_id,
         true,
         None,
+        false,
     )
     .await;
     if let Err(e) = removed {

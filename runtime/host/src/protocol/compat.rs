@@ -1127,7 +1127,21 @@ use serde::{Deserialize, Serialize};
 /// with `OptionsRequest.speed`; `agent.list` entries carry `speed_by_model`,
 /// whose `current` (and a new session's) is the speed it starts at. A
 /// Host before this sends no `speed`, so clients show it only when present.
-pub const PROTOCOL_REVISION: u32 = 71;
+///
+/// 72 (archive keeps the checkout): `settings` gains
+/// `git.archive_deletes_checkout` (a boolean; unset is on). Off, archiving a
+/// worktree hides it: the same refusals but no `workspace_dirty` (nothing is
+/// lost), the archive script still runs, and its checkout stays on disk,
+/// locked in git, with its branch and checkpoints. `workspace.remove_worktree`
+/// takes `keep_checkout`, over the setting, and replies `checkout_kept`; with
+/// `keep_checkout: false` it also deletes a hidden worktree for good (its
+/// uncommitted changes refused as before, the archive script not run again),
+/// and hiding one again is `invalid_input`. A workspace carries
+/// `checkout_kept`, true for a hidden worktree, which `workspace.list` and the
+/// host feed keep listing (`removed: true`) even without sessions.
+/// `workspace.remove` archives its worktrees as the setting says; hiding
+/// them, their changes never refuse it. Older clients ignore the fields.
+pub const PROTOCOL_REVISION: u32 = 72;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1599,6 +1613,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn keeping_the_checkout_is_revision_72() {
+        // `git.archive_deletes_checkout`, `keep_checkout` and `checkout_kept`.
+        const _: () = assert!(PROTOCOL_REVISION >= 72);
     }
 
     #[test]

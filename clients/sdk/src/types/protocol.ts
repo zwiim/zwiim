@@ -777,8 +777,13 @@ export interface WorkspaceInfo {
   /** Worktrees only: the root branch and commit it was created from. */
   base_branch: string | null;
   base_commit: string | null;
-  /** A removed worktree, kept listed while it still holds sessions. */
+  /** A removed worktree, kept listed while it still holds sessions or its checkout. */
   removed: boolean;
+  /**
+   * A removed worktree that was hidden: its checkout stays on the host and it
+   * is listed even without sessions. Absent before revision 72.
+   */
+  checkout_kept?: boolean;
   /**
    * Roots only: "~" or "~/Projects/zwiim" when inside the host user's home;
    * null for worktrees and roots outside home. Presentation only.
@@ -894,6 +899,8 @@ export interface WorktreeRemoved {
   branch_kept_reason?: string | null;
   /** How the repository's archive script ended, when one ran (revision 19). */
   archive_script?: ScriptRun;
+  /** The worktree was hidden, its checkout kept on the host (revision 72). */
+  checkout_kept?: boolean;
 }
 
 /** A named group of repositories. One level: a group never holds a group. */
@@ -1474,7 +1481,10 @@ export interface AgentDefaults {
  * `browser.search_engine`, where the address bar sends a search (one of
  * `SEARCH_ENGINES`; unset is Google), and from revision 65 (capability
  * `settings.delegation`) `delegation.enabled`, whether an agent may hand a
- * task to another agent on this computer (unset is off, and reads `false`).
+ * task to another agent on this computer (unset is off, and reads `false`),
+ * and from revision 72 `git.archive_deletes_checkout`, whether archiving a
+ * worktree deletes its folder (unset is on; off, archive hides it and keeps
+ * the checkout on disk).
  * Null when unset.
  */
 export type HostSettingKey =
@@ -1488,6 +1498,7 @@ export type HostSettingKey =
   | "git.branch_prefix"
   | "git.branch_prefix_custom"
   | "git.delete_branch_on_remove"
+  | "git.archive_deletes_checkout"
   | "prompts.pull_request"
   | "prompts.branch_name"
   | "terminal.scrollback"
@@ -3579,10 +3590,12 @@ export interface Operations {
   /**
    * `delete_branch` overrides `git.delete_branch_on_remove` for this call. `discard` (with `force`): the
    * uncommitted files the person saw; any other change is refused with `workspace_dirty`. Both
-   * `workspace.worktree_options`.
+   * `workspace.worktree_options`. `keep_checkout` (revision 72) overrides
+   * `git.archive_deletes_checkout`: true hides the worktree and keeps its checkout (uncommitted
+   * changes never refuse it), false deletes it, a hidden one too.
    */
   "workspace.remove_worktree": [
-    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[] },
+    { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[]; keep_checkout?: boolean },
     WorktreeRemoved,
   ];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];

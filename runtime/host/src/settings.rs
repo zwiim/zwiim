@@ -56,6 +56,7 @@ const LEGACY_DEFAULT_MODE: &str = "defaults.mode";
 pub const BRANCH_PREFIX: &str = "git.branch_prefix";
 pub const BRANCH_PREFIX_CUSTOM: &str = "git.branch_prefix_custom";
 pub const DELETE_BRANCH_ON_REMOVE: &str = "git.delete_branch_on_remove";
+pub const ARCHIVE_DELETES_CHECKOUT: &str = "git.archive_deletes_checkout";
 pub const PROMPT_PULL_REQUEST: &str = "prompts.pull_request";
 pub const PROMPT_BRANCH_NAME: &str = "prompts.branch_name";
 pub const TERMINAL_SCROLLBACK: &str = "terminal.scrollback";
@@ -88,6 +89,7 @@ const KEYS: &[(&str, Kind)] = &[
     (BRANCH_PREFIX, Kind::PrefixSource),
     (BRANCH_PREFIX_CUSTOM, Kind::Prefix),
     (DELETE_BRANCH_ON_REMOVE, Kind::Bool),
+    (ARCHIVE_DELETES_CHECKOUT, Kind::Bool),
     (PROMPT_PULL_REQUEST, Kind::Prompt),
     (PROMPT_BRANCH_NAME, Kind::Prompt),
     (TERMINAL_SCROLLBACK, Kind::Scrollback),
@@ -346,6 +348,12 @@ pub async fn browser_timeline_limits(db: &DatabaseConnection) -> crate::browser:
 /// Whether removing a worktree also deletes its branch, when no work is lost.
 pub async fn delete_branch_on_remove(db: &DatabaseConnection) -> bool {
     read_bool(db, DELETE_BRANCH_ON_REMOVE).await
+}
+
+/// Whether archiving a worktree deletes its folder. On unless turned off;
+/// off, archive hides the worktree and keeps its checkout on disk.
+pub async fn archive_deletes_checkout(db: &DatabaseConnection) -> bool {
+    !matches!(read_value(db, ARCHIVE_DELETES_CHECKOUT).await, Some(Value::Bool(false)))
 }
 
 /// Whether a plain `git push` in a worktree sets its branch's upstream. On
@@ -758,6 +766,7 @@ mod tests {
         assert!(check("git.branch_prefix_custom", &Value::from("team/ashish")).is_ok());
         assert!(check("git.delete_branch_on_remove", &Value::from(true)).is_ok());
         assert!(check("git.delete_branch_on_remove", &Value::from("true")).is_err());
+        assert!(check("git.archive_deletes_checkout", &Value::from(false)).is_ok());
         assert!(check("prompts.pull_request", &Value::from("Draft PRs only.\nKeep it short.")).is_ok());
         assert!(check("prompts.pull_request", &Value::from(" \n ")).is_err());
         assert!(check("prompts.branch_name", &Value::from("x".repeat(MAX_PROMPT))).is_ok());
@@ -786,6 +795,17 @@ mod tests {
         assert!(check("browser.search_engine", &Value::from("bing")).is_err());
         assert!(check("browser.search_engine", &Value::from(true)).is_err());
         assert!(check("git.push_sets_upstream", &Value::from(false)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn archive_deletes_checkout_is_on_unless_turned_off() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        assert!(archive_deletes_checkout(&db.conn).await);
+        for on in [false, true] {
+            let values = Map::from_iter([(ARCHIVE_DELETES_CHECKOUT.to_string(), Value::from(on))]);
+            update(&db.conn, &values).await.unwrap();
+            assert_eq!(archive_deletes_checkout(&db.conn).await, on);
+        }
     }
 
     #[test]

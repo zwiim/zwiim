@@ -26,6 +26,7 @@ const ws = (id: string, extra: Partial<WorkspaceInfo> = {}): WorkspaceInfo => ({
   base_branch: id === "root" ? null : "main",
   base_commit: null,
   removed: false,
+  checkout_kept: false,
   is_git_repo: true,
   display_path: null,
   ...extra,

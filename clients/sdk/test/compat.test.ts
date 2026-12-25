@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 72 and archives a worktree keeping its checkout", () => {
+    expect(CLIENT_REVISION).toBe(72);
+  });
+
   it("speaks revision 71 and shows the agent's own modes", () => {
-    expect(CLIENT_REVISION).toBe(71);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(71);
     expect(CLIENT_CAPABILITIES).toContain("session.native_modes");
   });
 

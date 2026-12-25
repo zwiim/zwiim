@@ -68,6 +68,7 @@ mod tests {
     use super::*;
     use crate::db::service::folder_service::{add_folder_with_parent, soft_delete_folder};
     use crate::db::test_helpers::fresh_in_memory_db;
+    use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
     #[tokio::test]
     async fn each_worktree_keeps_its_own_free_block() {
@@ -99,7 +100,15 @@ mod tests {
         let d = wt("d").await.unwrap();
         let pd = port_of(&db.conn, d.id).await.unwrap();
         assert_eq!(pd, pb, "the lowest free block");
-        assert_eq!(wt("b").await.unwrap().id, b.id);
+        // Restored as restore does: the row itself, never by opening its path.
+        let mut back = folder::Entity::find_by_id(b.id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        back.deleted_at = sea_orm::Set(None);
+        back.update(&db.conn).await.unwrap();
         let again = port_of(&db.conn, b.id).await.unwrap();
         assert!(![pa, pc, pd].contains(&again));
     }

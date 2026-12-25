@@ -34,6 +34,7 @@ const W1: WorkspaceInfo = {
   base_branch: null,
   base_commit: null,
   removed: false,
+  checkout_kept: false,
   display_path: null,
 };
 const PLAIN: WorkspaceInfo = { ...W1, workspace_id: "p1", name: "notes", is_git_repo: false, branch: null };

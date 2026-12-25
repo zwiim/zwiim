@@ -242,6 +242,7 @@ describe("previewing a file", () => {
       base_branch: null,
       base_commit: null,
       removed: false,
+      checkout_kept: false,
       display_path: "~/notes",
     };
     expect(notGitProblem(plain)).toEqual({
@@ -277,6 +278,7 @@ describe("the workspace Files and Terminal show", () => {
     base_branch: null,
     base_commit: null,
     removed: false,
+    checkout_kept: false,
     is_git_repo: true,
     display_path: null,
     ...over,

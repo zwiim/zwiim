@@ -3289,6 +3289,23 @@ fn parse_worktrees(stdout: &str) -> Vec<(String, Option<String>)> {
     entries
 }
 
+/// The checkouts git registers for repository `repo_path`, each with its
+/// branch (see [`parse_worktrees`]), a missing or locked one included.
+pub(crate) async fn list_worktrees(
+    repo_path: &str,
+) -> Result<Vec<(String, Option<String>)>, AppCommandError> {
+    let output = crate::process::tokio_command("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    if !output.status.success() {
+        return Err(git_command_error("worktree list", &output.stderr));
+    }
+    Ok(parse_worktrees(&String::from_utf8_lossy(&output.stdout)))
+}
+
 /// Resolve where `branch` is checked out and which registered folder owns that
 /// directory. Canonicalizes both the worktree path (from git) and every folder
 /// path (from the DB) so symlinked / non-canonical paths still match — this
@@ -3301,18 +3318,8 @@ pub async fn resolve_worktree_folder_core(
 ) -> Result<WorktreeResolution, AppCommandError> {
     ensure_git_repo(&repo_path)?;
 
-    let output = crate::process::tokio_command("git")
-        .args(["worktree", "list", "--porcelain"])
-        .current_dir(&repo_path)
-        .output()
-        .await
-        .map_err(AppCommandError::io)?;
-    if !output.status.success() {
-        return Err(git_command_error("worktree list", &output.stderr));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let wt_path = parse_worktrees(&stdout)
+    let wt_path = list_worktrees(&repo_path)
+        .await?
         .into_iter()
         .find(|(_, b)| b.as_deref() == Some(branch.as_str()))
         .map(|(p, _)| p);
@@ -3550,6 +3557,48 @@ pub(crate) async fn remove_worktree_checkout(
         if !pruned.status.success() {
             return Err(git_command_error("worktree prune", &pruned.stderr));
         }
+    }
+    Ok(())
+}
+
+/// Why git keeps a hidden worktree's registration: `git worktree prune`,
+/// `git gc` and other tools leave a locked worktree alone.
+const ARCHIVE_LOCK_REASON: &str = "Archived in Zwiim";
+
+/// `git worktree lock` on `worktree_path`, run from `repo_path`, so the
+/// checkout of a hidden worktree stays registered. Already locked is done.
+pub(crate) async fn lock_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let locked = crate::process::tokio_command("git")
+        .args(["worktree", "lock", "--reason", ARCHIVE_LOCK_REASON, worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    let stderr = String::from_utf8_lossy(&locked.stderr);
+    if !locked.status.success() && !stderr.contains("already locked") {
+        return Err(git_command_error("worktree lock", &locked.stderr));
+    }
+    Ok(())
+}
+
+/// `git worktree unlock` on `worktree_path`, run from `repo_path`. Not
+/// locked is done.
+pub(crate) async fn unlock_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let unlocked = crate::process::tokio_command("git")
+        .args(["worktree", "unlock", worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    let stderr = String::from_utf8_lossy(&unlocked.stderr);
+    if !unlocked.status.success() && !stderr.contains("not locked") {
+        return Err(git_command_error("worktree unlock", &unlocked.stderr));
     }
     Ok(())
 }
@@ -8014,6 +8063,55 @@ mod tests {
     /// `deleted_at` is the one field that must be cleared: both cwd lookups
     /// filter on it, so leaving a soft-deleted row deleted would break the very
     /// resume the row is created for. Reviving it must still not open it.
+    /// An archived worktree: a worktree row under a root, soft-deleted.
+    async fn archived_worktree(db: &AppDatabase, path: &str) -> i32 {
+        let root = open_folder_core(db, format!("{path}-root")).await.expect("open root");
+        let wt = open_worktree_folder_core(db, path.into(), root.id)
+            .await
+            .expect("open worktree");
+        folder_service::soft_delete_folder(&db.conn, wt.id)
+            .await
+            .expect("archive");
+        wt.id
+    }
+
+    #[tokio::test]
+    async fn opening_an_archived_worktree_path_never_revives_it() {
+        let db = fresh_in_memory_db().await;
+        let path = "/tmp/zwiim-archived-open";
+        let id = archived_worktree(&db, path).await;
+
+        assert!(folder_service::add_folder(&db.conn, path).await.is_err());
+        assert!(folder_service::add_folder_with_parent(&db.conn, path, None)
+            .await
+            .is_err());
+        assert!(folder_service::ensure_folder_for_path(&db.conn, path)
+            .await
+            .is_err());
+        assert!(
+            folder_service::get_folder_by_id(&db.conn, id)
+                .await
+                .expect("by id")
+                .is_none(),
+            "the archived worktree stays archived"
+        );
+    }
+
+    #[tokio::test]
+    async fn reopening_a_removed_root_still_revives_it() {
+        let db = fresh_in_memory_db().await;
+        let opened = open_folder_core(&db, "/tmp/zwiim-removed-root".into())
+            .await
+            .expect("open root");
+        folder_service::soft_delete_folder(&db.conn, opened.id)
+            .await
+            .expect("remove");
+        let reopened = open_folder_core(&db, "/tmp/zwiim-removed-root".into())
+            .await
+            .expect("reopen");
+        assert_eq!(reopened.id, opened.id);
+    }
+
     #[tokio::test]
     async fn ensure_folder_for_path_revives_a_soft_deleted_row_but_leaves_it_closed() {
         let db = fresh_in_memory_db().await;

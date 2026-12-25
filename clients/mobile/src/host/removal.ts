@@ -8,7 +8,7 @@
 // of its root and every worktree, and archives the worktrees; its folder on
 // the host is never touched.
 
-import { busyDetails, dirtyDetails, isClientError, type WorkspaceBusyDetails } from "@zwiim/sdk";
+import { busyDetails, dirtyDetails, isClientError, type OpName, type OpParams, type OpResult, type WorkspaceBusyDetails } from "@zwiim/sdk";
 import { notConnectedText } from "../constants";
 
 export interface RemovalHost {
@@ -23,6 +23,31 @@ export type RemovalStep =
   | { step: "busy"; busy: WorkspaceBusyDetails }
   /** Uncommitted changes a forced removal discards. */
   | { step: "dirty"; changes: number };
+
+export interface SettingsHost {
+  request<O extends OpName>(op: O, params: OpParams<O>): Promise<OpResult<O>>;
+}
+
+/**
+ * Whether archiving hides a worktree and keeps its checkout: the host's
+ * `git.archive_deletes_checkout` is off. Null when the settings couldn't be read.
+ */
+export async function archiveKeepsCheckout(host: SettingsHost): Promise<boolean | null> {
+  try {
+    const { values } = await host.request("settings.get", {});
+    return values["git.archive_deletes_checkout"] === false;
+  } catch {
+    return null;
+  }
+}
+
+/** What archiving a worktree does to it, as the confirm says; null (not known yet) claims neither. */
+export function archiveConfirmText(hostName: string, keepsCheckout: boolean | null): string {
+  if (keepsCheckout === null) return `It's archived on ${hostName} and its sessions stay readable.`;
+  return keepsCheckout
+    ? `It's hidden and stays on ${hostName}. Its sessions stay readable.`
+    : `Its checkout is deleted from ${hostName} and its sessions stay readable. The branch stays unless ${hostName} is set to delete branches that merged or are pushed.`;
+}
 
 /** Ask the Host to remove the worktree; its refusals become the next step. Other errors throw. */
 export async function removeWorktree(host: RemovalHost, workspace_id: string, force = false): Promise<RemovalStep> {

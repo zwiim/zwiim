@@ -315,6 +315,35 @@ pub async fn auto_merge_pr(
     result
 }
 
+/// Failure `e` of checking out `branch` in `root`, saying so when the branch
+/// is held by a hidden worktree: git refuses it anywhere else until that one
+/// is restored or deleted.
+async fn held_by_hidden_worktree(
+    db: &DatabaseConnection,
+    root: &str,
+    branch: &str,
+    e: GitError,
+) -> GitError {
+    let worktrees = crate::commands::folders::list_worktrees(root)
+        .await
+        .unwrap_or_default();
+    let Some((path, _)) = worktrees
+        .into_iter()
+        .find(|(_, b)| b.as_deref() == Some(branch))
+    else {
+        return e;
+    };
+    if !crate::workspace::is_hidden_worktree_path(db, &path).await {
+        return e;
+    }
+    GitError {
+        message: format!(
+            "The branch {branch} is in an archived worktree. Restore it or delete it from Archived worktrees."
+        ),
+        ..e
+    }
+}
+
 async fn run_op(host: &GitHost<'_>, caller: &GitCaller, op: GitOp) -> Result<GitOutcome, GitError> {
     let row = resolve_workspace(host.db, &caller.workspace_id).await?;
     crate::git_repo::ensure_git_repo(&row.path).map_err(GitError::from_app)?;
@@ -331,7 +360,10 @@ async fn run_op(host: &GitHost<'_>, caller: &GitCaller, op: GitOp) -> Result<Git
         GitOp::BranchRename { name } => local::branch_rename(&row, &name)
             .await
             .map(GitOutcome::BranchRename),
-        GitOp::Switch { branch } => local::switch(root, &branch).await.map(GitOutcome::Switch),
+        GitOp::Switch { branch } => match local::switch(root, &branch).await {
+            Err(e) => Err(held_by_hidden_worktree(host.db, root, &branch, e).await),
+            switched => switched.map(GitOutcome::Switch),
+        },
         GitOp::Stage { paths } => local::stage(root, &paths).await.map(GitOutcome::Stage),
         GitOp::Commit { message, paths } => {
             local::commit(host.db, root, &message, paths.as_deref())

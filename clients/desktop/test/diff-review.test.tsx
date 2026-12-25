@@ -18,6 +18,7 @@ const worktree = (): WorkspaceInfo => ({
   base_branch: "main",
   base_commit: BASE,
   removed: false,
+  checkout_kept: false,
   is_git_repo: true,
   display_path: null,
 });

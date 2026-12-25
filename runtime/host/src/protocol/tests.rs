@@ -3669,6 +3669,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "base_branch",
             "base_commit",
             "branch",
+            "checkout_kept",
             "display_path",
             "fetch",
             "is_git_repo",
@@ -3943,6 +3944,7 @@ async fn worktree_create_diff_and_guarded_removal() {
             "branch": branch,
             "branch_deleted": false,
             "branch_kept_reason": null,
+            "checkout_kept": false,
         })
     );
     assert!(!terminal_ids(h.ok("terminal.list", json!({})).await).contains(&tid));
@@ -3999,6 +4001,129 @@ async fn worktree_create_diff_and_guarded_removal() {
         );
     }
     assert!(h.state.connection_manager.get_state(CONN).await.is_none());
+}
+
+/// `workspace.list`'s entry for `workspace_id`, if listed.
+async fn listed(h: &Host, workspace_id: &str) -> Option<Value> {
+    h.ok("workspace.list", json!({}))
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workspace_id"] == workspace_id)
+        .cloned()
+}
+
+#[tokio::test]
+async fn remove_worktree_follows_the_archive_setting() {
+    let h = host(false).await;
+    let wt_id = h.wt_workspace_id.clone();
+    h.ok(
+        "settings.update",
+        json!({"values": {"git.archive_deletes_checkout": false}}),
+    )
+    .await;
+    let draft = std::path::Path::new(&h.wt).join("draft.txt");
+    std::fs::write(&draft, "x").unwrap();
+
+    // Hidden: no dirty refusal, every file kept, still listed.
+    let removed = h
+        .ok("workspace.remove_worktree", json!({"workspace_id": wt_id}))
+        .await;
+    assert_eq!(removed["checkout_kept"], true);
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), "x");
+    let hidden = listed(&h, &wt_id).await.expect("listed");
+    assert_eq!((&hidden["removed"], &hidden["checkout_kept"]), (&json!(true), &json!(true)));
+
+    // Hiding it again is refused; deleting it is asked for.
+    assert_eq!(
+        h.err("workspace.remove_worktree", json!({"workspace_id": wt_id}))
+            .await
+            .1,
+        "invalid_input"
+    );
+    let deleted = h
+        .ok(
+            "workspace.remove_worktree",
+            json!({"workspace_id": wt_id, "keep_checkout": false, "force": true}),
+        )
+        .await;
+    assert_eq!(deleted["checkout_kept"], false);
+    assert!(!std::path::Path::new(&h.wt).exists());
+    assert!(listed(&h, &wt_id).await.is_none());
+}
+
+#[tokio::test]
+async fn keep_checkout_overrides_the_setting() {
+    let h = host(false).await;
+    let wid = h.workspace_id.clone();
+
+    // The setting unset deletes; `keep_checkout` hides.
+    let removed = h
+        .ok(
+            "workspace.remove_worktree",
+            json!({"workspace_id": h.wt_workspace_id, "keep_checkout": true}),
+        )
+        .await;
+    assert_eq!(removed["checkout_kept"], true);
+    assert!(std::path::Path::new(&h.wt).exists());
+
+    // The setting off hides; `keep_checkout: false` deletes.
+    h.ok(
+        "settings.update",
+        json!({"values": {"git.archive_deletes_checkout": false}}),
+    )
+    .await;
+    let made = h
+        .ok("workspace.create_worktree", json!({"workspace_id": wid}))
+        .await;
+    let removed = h
+        .ok(
+            "workspace.remove_worktree",
+            json!({"workspace_id": made["workspace_id"], "keep_checkout": false}),
+        )
+        .await;
+    assert_eq!(removed["checkout_kept"], false);
+    assert!(listed(&h, made["workspace_id"].as_str().unwrap()).await.is_none());
+}
+
+#[tokio::test]
+async fn removing_a_repository_hides_its_worktrees_when_set() {
+    let h = host(false).await;
+    let wid = h.workspace_id.clone();
+    let made = h
+        .ok("workspace.create_worktree", json!({"workspace_id": wid}))
+        .await;
+    let made_id = made["workspace_id"].as_str().unwrap().to_string();
+    h.ok(
+        "settings.update",
+        json!({"values": {"git.archive_deletes_checkout": false}}),
+    )
+    .await;
+    // One already hidden stays as it is.
+    h.ok("workspace.remove_worktree", json!({"workspace_id": made_id}))
+        .await;
+    let draft = std::path::Path::new(&h.wt).join("draft.txt");
+    std::fs::write(&draft, "x").unwrap();
+
+    // Uncommitted changes don't refuse it: nothing is lost.
+    let removed = h
+        .ok("workspace.remove", json!({"workspace_id": wid}))
+        .await;
+    assert_eq!(
+        removed,
+        json!({"workspace_id": wid, "archived_worktrees": [h.wt_workspace_id]})
+    );
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), "x");
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let made_path = crate::db::entities::folder::Entity::find()
+        .filter(crate::db::entities::folder::Column::WorkspaceId.eq(made_id.as_str()))
+        .one(&h.state.db.conn)
+        .await
+        .unwrap()
+        .unwrap()
+        .path;
+    assert!(std::path::Path::new(&made_path).join(".git").exists());
 }
 
 #[tokio::test]
