@@ -856,7 +856,7 @@ function GroupName(props: {
     <input
       ref={input}
       autoFocus
-      className="bg-sidebar-accent focus-visible:ring-ring text-ui h-7 w-full min-w-0 rounded-md px-2 font-semibold outline-none focus-visible:ring-1"
+      className="bg-sidebar-accent focus-visible:ring-ring text-ui h-8 w-full min-w-0 rounded-md px-2 font-semibold outline-none focus-visible:ring-1"
       aria-label={props.label}
       maxLength={64}
       value={name}
@@ -934,7 +934,7 @@ function GroupRow(props: {
       ) : (
         <div
           className={cn(
-            "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
+            "group hover:bg-sidebar-accent relative flex min-h-8 items-center rounded-md pr-1 transition-colors",
             holdsSelected && "bg-sidebar-accent",
             into && "bg-sidebar-accent ring-ring ring-1",
             moves.canDrag && "cursor-grab",
@@ -944,7 +944,7 @@ function GroupRow(props: {
           {moves.canDrag && <DragGrip />}
           <button
             ref={row}
-            className="flex min-w-0 flex-1 items-center gap-1 py-1.5 pr-1 text-left"
+            className="flex min-w-0 flex-1 items-center gap-1 self-stretch pr-1 text-left"
             data-row={group.group_id}
             title={`${group.name} · ${plural(repos.length, "workspace", "workspaces")}`}
             aria-expanded={!folded}
@@ -1244,7 +1244,7 @@ function WorkspaceRow(props: RowProps) {
     >
       <div
         className={cn(
-          "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
+          "group hover:bg-sidebar-accent relative flex min-h-8 items-center rounded-md pr-1 transition-colors",
           (selected || holdsSelected) && "bg-sidebar-accent",
           // A new worktree flashes in: a glow that settles, or only a fade with reduced motion.
           props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
@@ -1256,7 +1256,7 @@ function WorkspaceRow(props: RowProps) {
         {isRoot &&
           (nested ? (
             <button
-              className="text-muted-foreground hover:text-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-sm transition-colors"
+              className="text-muted-foreground hover:text-foreground flex w-6 shrink-0 items-center justify-center self-stretch rounded-sm transition-colors"
               title={folded ? "Show worktrees" : "Hide worktrees"}
               aria-expanded={!folded}
               onClick={() => props.onFold(w.workspace_id, !folded)}
@@ -1267,7 +1267,10 @@ function WorkspaceRow(props: RowProps) {
             <span className="w-6 shrink-0" />
           ))}
         <button
-          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && CHILD_INDENT)}
+          className={cn(
+            "text-ui flex min-w-0 flex-1 items-center gap-2 self-stretch pr-1 text-left",
+            !isRoot && CHILD_INDENT,
+          )}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
           // The whole name, and what the trailing detail says while the actions cover it.
@@ -1458,7 +1461,7 @@ function ChildStep() {
 
 /** A muted row standing for history folded beneath a repository. */
 const FOLDED_ROW = cn(
-  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md py-1 pr-3 text-left text-xs transition-colors",
+  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex min-h-8 items-center gap-2 rounded-md pr-3 text-left text-xs transition-colors",
   CHILD_INDENT,
 );
 
