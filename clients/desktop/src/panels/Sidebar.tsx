@@ -950,7 +950,7 @@ function GroupRow(props: {
             aria-expanded={!folded}
             onClick={() => props.onFold(group.group_id, !folded)}
           >
-            <span className="text-muted-foreground flex w-5 shrink-0 items-center justify-center">
+            <span className="text-muted-foreground flex w-6 shrink-0 items-center justify-center">
               {folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </span>
             <span className="text-muted-foreground text-ui min-w-0 truncate font-semibold">{group.name}</span>
@@ -1010,7 +1010,7 @@ function GroupRow(props: {
         <div className="flex flex-col gap-px pl-3">
           {props.children}
           {repos.length === 0 && (
-            <p className="text-muted-foreground py-1 pl-5 text-xs">Drag here, or use Move to group</p>
+            <p className="text-muted-foreground py-1 pl-6 text-xs">Drag here, or use Move to group</p>
           )}
         </div>
       )}
@@ -1121,7 +1121,8 @@ function CloneRow(props: { job: CloneJob; remote: boolean; onRetry(): Promise<vo
   return (
     <div className="flex flex-col gap-1 py-1 pr-1" data-testid={`clone-${job.clone_id}`}>
       <div className="flex items-center gap-2">
-        <span className="w-5 shrink-0" />
+        {/* Under a repository's chevron, so the icon lines up with theirs. */}
+        <span className="w-4 shrink-0" />
         <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" />
         <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-ui">{fullName(job)}</span>
         {!failed && (
@@ -1255,7 +1256,7 @@ function WorkspaceRow(props: RowProps) {
         {isRoot &&
           (nested ? (
             <button
-              className="text-muted-foreground hover:text-foreground flex h-7 w-5 shrink-0 items-center justify-center rounded-sm transition-colors"
+              className="text-muted-foreground hover:text-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-sm transition-colors"
               title={folded ? "Show worktrees" : "Hide worktrees"}
               aria-expanded={!folded}
               onClick={() => props.onFold(w.workspace_id, !folded)}
@@ -1263,22 +1264,25 @@ function WorkspaceRow(props: RowProps) {
               {folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </button>
           ) : (
-            <span className="w-5 shrink-0" />
+            <span className="w-6 shrink-0" />
           ))}
         <button
-          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-2")}
+          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-3")}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
           // The whole name, and what the trailing detail says while the actions cover it.
           title={[label, isRoot && w.branch, base, status && dotLabel].filter(Boolean).join(" · ")}
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
+          {/* Every row has one 14px icon, so names line up at every level and never move when an agent starts. */}
           {working > 0 ? (
             // A row with an agent at work trades its icon for the working mark.
-            <WorkingMark className={isRoot ? "size-4" : undefined} />
+            <WorkingMark />
           ) : isRoot && !w.is_git_repo ? (
-            <Folder className="text-muted-foreground size-4 shrink-0" aria-label="Folder, not a Git repository" />
-          ) : isRoot ? null : (
+            <Folder className="text-muted-foreground size-3.5 shrink-0" aria-label="Folder, not a Git repository" />
+          ) : isRoot ? (
+            <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+          ) : (
             <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
           )}
           <span
@@ -1442,7 +1446,7 @@ function WorkspaceRow(props: RowProps) {
 
 /** A muted row standing for history folded beneath a repository. */
 const FOLDED_ROW =
-  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors";
+  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md px-3 py-1 text-left text-xs transition-colors";
 
 /** Archived worktrees keep their sessions' history, folded under one row. */
 function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[] }) {
