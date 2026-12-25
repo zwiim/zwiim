@@ -133,13 +133,16 @@ describe("workspace tree", () => {
     const tree = screen.getByTestId("workspace-tree").textContent!;
     expect(tree).toContain("repo");
     expect(tree).toContain("main");
+    // A repository's title carries its branch, which the row cuts first.
+    expect(screen.getByTitle("repo · main")).toBeTruthy();
     const wt = screen.getByTestId("workspace-a1b2c3d4").textContent!;
     expect(wt).toContain("zwiim/a1b2c3d4");
-    // The title carries the whole name, which the row may cut off, and its base.
-    expect(screen.getByTitle("zwiim/a1b2c3d4 · base main@3f9e1a2").textContent).toContain("zwiim/a1b2c3d4");
-    expect(within(screen.getByTestId("workspace-a1b2c3d4")).getByRole("img").getAttribute("aria-label")).toBe(
-      "2 sessions, 1 working",
-    );
+    // The title carries the whole name, which the row may cut off, its base, and the count the actions cover.
+    const row = screen.getByTitle("zwiim/a1b2c3d4 · base main@3f9e1a2 · 2 sessions, 1 working");
+    // Names first: the row shows no count; it is in the tooltip and the row's name.
+    expect(row.textContent).toBe("zwiim/a1b2c3d4");
+    // The count is in the row's button, so tabbing to the row says it.
+    expect(within(row).getByRole("img").getAttribute("aria-label")).toBe("2 sessions, 1 working");
     // Sessions are tabs beside the conversation, not sidebar rows.
     expect(wt).not.toContain("task s1");
     expect(screen.queryByText("New session")).toBeNull();

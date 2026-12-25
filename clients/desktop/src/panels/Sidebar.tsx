@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -117,6 +126,17 @@ export function baseLabel(w: WorkspaceInfo): string | null {
 /** Row actions stay out of the way until the row is hovered or focused. */
 export const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
+
+/**
+ * A tree row's action button: no width until the row is hovered or holds keyboard focus, so the name keeps the
+ * row's room. It stays in the tab order, and taking focus shows it. Its border goes too, or 2px would stay.
+ */
+const ROW_ACTION =
+  "max-w-0 overflow-hidden border-0 opacity-0 transition-opacity group-hover:max-w-none group-hover:overflow-visible group-hover:border group-hover:opacity-100 group-has-focus-visible:max-w-none group-has-focus-visible:overflow-visible group-has-focus-visible:border group-has-focus-visible:opacity-100";
+/** A row action shown whatever the pointer does (the selected worktree's +, an open menu's ⋯). */
+const ROW_ACTION_SHOWN = "max-w-none overflow-visible border opacity-100";
+/** A row's trailing detail (a branch, a session count) gives way to the actions while they show; screen readers keep it. */
+const GIVES_WAY = "group-hover:sr-only group-has-focus-visible:sr-only";
 
 /**
  * Before a chosen item runs, focus goes back to the menu's button: a dialog the item opens returns focus there
@@ -845,7 +865,7 @@ function GroupName(props: {
     <input
       ref={input}
       autoFocus
-      className="bg-sidebar-accent focus-visible:ring-ring text-ui h-7 w-full min-w-0 rounded-md px-2 font-semibold outline-none focus-visible:ring-1"
+      className="bg-sidebar-accent focus-visible:ring-ring text-ui h-8 w-full min-w-0 rounded-md px-2 font-semibold outline-none focus-visible:ring-1"
       aria-label={props.label}
       maxLength={64}
       value={name}
@@ -923,7 +943,7 @@ function GroupRow(props: {
       ) : (
         <div
           className={cn(
-            "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
+            "group hover:bg-sidebar-accent relative flex min-h-8 items-center rounded-md pr-1 transition-colors",
             holdsSelected && "bg-sidebar-accent",
             into && "bg-sidebar-accent ring-ring ring-1",
             moves.canDrag && "cursor-grab",
@@ -933,13 +953,13 @@ function GroupRow(props: {
           {moves.canDrag && <DragGrip />}
           <button
             ref={row}
-            className="flex min-w-0 flex-1 items-center gap-1 py-1.5 pr-1 text-left"
+            className="flex min-w-0 flex-1 items-center gap-1 self-stretch pr-1 text-left"
             data-row={group.group_id}
-            title={group.name}
+            title={`${group.name} · ${plural(repos.length, "workspace", "workspaces")}`}
             aria-expanded={!folded}
             onClick={() => props.onFold(group.group_id, !folded)}
           >
-            <span className="text-muted-foreground flex w-5 shrink-0 items-center justify-center">
+            <span className="text-muted-foreground flex w-6 shrink-0 items-center justify-center">
               {folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </span>
             <span className="text-muted-foreground text-ui min-w-0 truncate font-semibold">{group.name}</span>
@@ -950,7 +970,8 @@ function GroupRow(props: {
                   <span className="sr-only">{working} working</span>
                 </>
               )}
-              {repos.length}
+              <span aria-hidden>{repos.length}</span>
+              <span className="sr-only">{plural(repos.length, "workspace", "workspaces")}</span>
             </span>
           </button>
           <RowMenu label={`${group.name} actions`} title="Group actions" open={menu} onOpen={setMenu}>
@@ -999,7 +1020,7 @@ function GroupRow(props: {
         <div className="flex flex-col gap-px pl-3">
           {props.children}
           {repos.length === 0 && (
-            <p className="text-muted-foreground py-1 pl-5 text-xs">Drag here, or use Move to group</p>
+            <p className="text-muted-foreground py-1 pl-6 text-xs">Drag here, or use Move to group</p>
           )}
         </div>
       )}
@@ -1110,7 +1131,8 @@ function CloneRow(props: { job: CloneJob; remote: boolean; onRetry(): Promise<vo
   return (
     <div className="flex flex-col gap-1 py-1 pr-1" data-testid={`clone-${job.clone_id}`}>
       <div className="flex items-center gap-2">
-        <span className="w-5 shrink-0" />
+        {/* Under a repository's chevron, so the icon lines up with theirs. */}
+        <span className="w-4 shrink-0" />
         <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" />
         <span className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-ui">{fullName(job)}</span>
         {!failed && (
@@ -1175,12 +1197,14 @@ type RowProps = SidebarProps & {
   onFresh(id: string): void;
 };
 
-/** A worktree's dot by its most urgent session (DESIGN.md): brand is "needs you"; working breathes, neutral. */
-const STATUS_DOT: Record<WorktreeState, string> = {
-  needs_you: "bg-brand",
+/**
+ * A worktree's dot by its most urgent session (DESIGN.md): brand with a halo is "needs you", so shape tells it
+ * from failed as well as colour; working breathes, neutral. Idle shows none.
+ */
+const STATUS_DOT: Record<Exclude<WorktreeState, "idle">, string> = {
+  needs_you: "bg-brand ring-brand-halo ring-2",
   failed: "bg-destructive",
   working: "bg-muted-foreground motion-safe:animate-breathe",
-  idle: "border-faint border",
 };
 
 /** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
@@ -1212,35 +1236,43 @@ function WorkspaceRow(props: RowProps) {
   const dot = useHost((s) => worktreeStatus(sessions, s.sessions).state);
   const dotLabel = useHost((s) => worktreeStatus(sessions, s.sessions).label);
   const sessionCount = sessions?.length ?? 0;
+  const status = !isRoot && !w.removed && sessionCount > 0;
   const { moves } = props;
   const standalone = isRoot && w.kind === "worktree";
   const source: LayoutRef = { kind: isRoot ? "workspace" : "worktree", id: w.workspace_id, standalone };
   const label = isRoot ? (w.alias ?? w.name) : worktreeLabel(w);
   const movable = moves.canMove && !w.removed;
   const line = lineAt(moves.over, source);
+  // A repository being dragged takes its worktrees with it, so they look picked up together: one block in
+  // the selected row's fill where it was, and one solid card under the pointer (`liftCard`). A state change, not motion.
+  const block = useRef<HTMLDivElement>(null);
+  const lifted = isRoot && moves.lifted?.kind === "workspace" && moves.lifted.id === w.workspace_id;
 
   return (
     <div
-      className="relative"
+      ref={block}
+      className={cn("relative rounded-md transition-colors", lifted && "bg-sidebar-accent")}
+      data-lifted={lifted || undefined}
       data-testid={`workspace-${w.workspace_id}`}
       {...(!w.removed &&
         moves.dropProps(isRoot ? repositoryZone(source, props.grouped ?? false) : worktreeZone(source)))}
     >
       <div
         className={cn(
-          "group hover:bg-sidebar-accent relative flex items-center rounded-md pr-1 transition-colors",
+          "group hover:bg-sidebar-accent relative flex min-h-8 items-center rounded-md pr-1 transition-colors",
           (selected || holdsSelected) && "bg-sidebar-accent",
           // A new worktree flashes in: a glow that settles, or only a fade with reduced motion.
           props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
           movable && moves.canDrag && "cursor-grab",
         )}
-        {...(!w.removed && moves.dragProps(source, label))}
+        {...(!w.removed &&
+          moves.dragProps(source, label, isRoot ? (e) => block.current && liftCard(block.current, e) : undefined))}
       >
         {movable && moves.canDrag && <DragGrip />}
         {isRoot &&
           (nested ? (
             <button
-              className="text-muted-foreground hover:text-foreground flex h-7 w-5 shrink-0 items-center justify-center rounded-sm transition-colors"
+              className="text-muted-foreground hover:text-foreground flex w-6 shrink-0 items-center justify-center self-stretch rounded-sm transition-colors"
               title={folded ? "Show worktrees" : "Hide worktrees"}
               aria-expanded={!folded}
               onClick={() => props.onFold(w.workspace_id, !folded)}
@@ -1248,21 +1280,29 @@ function WorkspaceRow(props: RowProps) {
               {folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </button>
           ) : (
-            <span className="w-5 shrink-0" />
+            <span className="w-6 shrink-0" />
           ))}
         <button
-          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-2")}
+          className={cn(
+            "text-ui flex min-w-0 flex-1 items-center gap-2 self-stretch pr-1 text-left",
+            !isRoot && CHILD_INDENT,
+          )}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
-          title={base ? `${label} · ${base}` : label}
+          // The whole name, and what the trailing detail says while the actions cover it.
+          title={[label, isRoot && w.branch, base, status && dotLabel].filter(Boolean).join(" · ")}
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
+          {/* Every row has one 14px icon, so names line up at every level and never move when an agent starts. */}
+          {!isRoot && <ChildStep />}
           {working > 0 ? (
             // A row with an agent at work trades its icon for the working mark.
-            <WorkingMark className={isRoot ? "size-4" : undefined} />
+            <WorkingMark />
           ) : isRoot && !w.is_git_repo ? (
-            <Folder className="text-muted-foreground size-4 shrink-0" aria-label="Folder, not a Git repository" />
-          ) : isRoot ? null : (
+            <Folder className="text-muted-foreground size-3.5 shrink-0" aria-label="Folder, not a Git repository" />
+          ) : isRoot ? (
+            <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+          ) : (
             <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
           )}
           <span
@@ -1280,7 +1320,12 @@ function WorkspaceRow(props: RowProps) {
             {preparing ? (
               <span className="text-muted-foreground min-w-0 truncate">Preparing workspace…</span>
             ) : (
-              isRoot && w.branch && <span className="text-muted-foreground min-w-0 truncate font-mono">{w.branch}</span>
+              isRoot &&
+              w.branch && (
+                <span className={cn("text-muted-foreground min-w-0 truncate font-mono", GIVES_WAY, menu && "sr-only")}>
+                  {w.branch}
+                </span>
+              )
             )}
             {conflicts && (
               <GitMerge className="text-brand size-3 shrink-0" role="img" aria-label={conflicts}>
@@ -1289,21 +1334,25 @@ function WorkspaceRow(props: RowProps) {
             )}
             {isRoot && working > 0 && <span className="sr-only">{working} working</span>}
           </span>
+          {/* The name takes the row: the count is only in the tooltip and, being in the row's button, its name
+              ("pune 2 sessions, 1 needs you"); a dot shows only while a session is not idle. */}
+          {status && (
+            <span
+              className={cn(
+                "flex size-3.5 shrink-0 items-center justify-center",
+                dot === "idle" ? "sr-only" : GIVES_WAY,
+                menu && "sr-only",
+              )}
+              role="img"
+              aria-label={dotLabel}
+            >
+              {dot !== "idle" && <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[dot])} />}
+            </span>
+          )}
         </button>
-        {!isRoot && !w.removed && sessionCount > 0 && (
-          <span
-            className="text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums"
-            role="img"
-            aria-label={dotLabel}
-            title={dotLabel}
-          >
-            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
-            <span aria-hidden>{sessionCount}</span>
-          </span>
-        )}
         {isRoot && w.is_git_repo && (
           <Button
-            className={HOVER_ACTION}
+            className={ROW_ACTION}
             size="icon-sm"
             variant="ghost"
             title="New worktree"
@@ -1341,7 +1390,7 @@ function WorkspaceRow(props: RowProps) {
         )}
         {props.onNewSession && !w.removed && (!isRoot || !props.publishable) && (
           <Button
-            className={cn(HOVER_ACTION, selected && "opacity-100")}
+            className={cn(ROW_ACTION, selected && ROW_ACTION_SHOWN)}
             size="icon-sm"
             variant="ghost"
             title={`New session in ${label}`}
@@ -1353,7 +1402,7 @@ function WorkspaceRow(props: RowProps) {
         )}
         {!isRoot && !w.removed && (
           <Button
-            className={HOVER_ACTION}
+            className={ROW_ACTION}
             size="icon-sm"
             variant="ghost"
             title="Archive worktree"
@@ -1391,7 +1440,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {nested && !folded && (
-        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-3">
+        <div className="animate-fade-in flex flex-col gap-px py-0.5">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (
@@ -1404,6 +1453,7 @@ function WorkspaceRow(props: RowProps) {
               aria-current={earlierSelected || undefined}
               onClick={() => props.onSelectWorkspace(w.workspace_id)}
             >
+              <ChildStep />
               <History className="size-3.5" />
               {plural(earlier, "earlier session", "earlier sessions")}
             </button>
@@ -1415,9 +1465,66 @@ function WorkspaceRow(props: RowProps) {
   );
 }
 
+/**
+ * A repository's child rows span the tree's width, so their highlight does, and step in inside: past the
+ * repository's chevron (`pl-6`), then one icon and gap (`ChildStep`), so a child's icon starts where its
+ * repository's name does.
+ */
+const CHILD_INDENT = "pl-6";
+function ChildStep() {
+  return <span aria-hidden className="size-3.5 shrink-0" />;
+}
+
+/**
+ * The drag's image for a repository: a copy of it and its worktrees on one solid card. The browser snapshots
+ * the image inside `dragstart`, before React draws the block's own fill, and that fill is translucent, so the
+ * block itself would leave rows on nothing. The card is the sidebar's opaque surface under the selected row's
+ * fill, raised (`shadow-pop`, a hairline ring), with room round it for the shadow. It sits behind the page for
+ * the snapshot and goes on the next frame, or at the drag's end.
+ */
+export function liftCard(block: HTMLElement, e: DragEvent<HTMLElement>) {
+  if (!e.dataTransfer.setDragImage) return;
+  const at = block.getBoundingClientRect();
+  const copy = block.cloneNode(true) as HTMLElement;
+  // A copy, not the rows: nothing in it is found, focused, read or clicked.
+  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("[data-testid], [id]")]) {
+    el.removeAttribute("data-testid");
+    el.removeAttribute("id");
+  }
+  // A copied entrance animation restarts from transparent, and the snapshot is
+  // taken on its first frame: the worktree rows would come out blank.
+  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    el.style.animation = "none";
+    el.style.transition = "none";
+  }
+  copy.className = "";
+  const card = document.createElement("div");
+  card.className =
+    "bg-sidebar text-sidebar-foreground rounded-control shadow-pop border border-transparent bg-[linear-gradient(var(--sidebar-accent),var(--sidebar-accent))]";
+  card.style.width = `${at.width}px`;
+  card.append(copy);
+  const frame = document.createElement("div");
+  frame.className = "pointer-events-none fixed -z-10 p-3";
+  frame.dataset.dragImage = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.inert = true;
+  frame.style.top = `${at.top}px`;
+  frame.style.left = `${at.left}px`;
+  frame.append(card);
+  document.body.append(frame);
+  // The frame's padding: the pointer keeps its place on the card.
+  const pad = 12;
+  e.dataTransfer.setDragImage(frame, e.clientX - at.left + pad, e.clientY - at.top + pad);
+  const drop = () => frame.remove();
+  requestAnimationFrame(drop);
+  e.currentTarget.addEventListener("dragend", drop, { once: true });
+}
+
 /** A muted row standing for history folded beneath a repository. */
-const FOLDED_ROW =
-  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors";
+const FOLDED_ROW = cn(
+  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex min-h-8 items-center gap-2 rounded-md pr-3 text-left text-xs transition-colors",
+  CHILD_INDENT,
+);
 
 /** Archived worktrees keep their sessions' history, folded under one row. */
 function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[] }) {
@@ -1434,6 +1541,7 @@ function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[]
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
+        <ChildStep />
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         {nodes.length} archived
       </button>
@@ -1517,8 +1625,9 @@ function RowMenu(props: {
     : undefined;
 
   return (
-    <div ref={root} className={cn("flex", !open && HOVER_ACTION)}>
+    <div ref={root} className="flex">
       <Button
+        className={open ? ROW_ACTION_SHOWN : ROW_ACTION}
         size="icon-sm"
         variant="ghost"
         title={props.title}

@@ -74,7 +74,7 @@ const rows = () =>
     e.dataset.testid!.replace("workspace-", ""),
   );
 const groupRow = (name: string) =>
-  screen.getAllByRole("button").find((b) => b.title === name && b.hasAttribute("aria-expanded"))!;
+  screen.getAllByRole("button").find((b) => b.title.split(" · ")[0] === name && b.hasAttribute("aria-expanded"))!;
 const openNewGroup = async () => {
   fireEvent.click(screen.getByTitle("Add"));
   fireEvent.click(within(screen.getByRole("menu", { name: "Add" })).getByRole("menuitem", { name: "New group" }));
@@ -95,8 +95,9 @@ describe("workspace groups in the sidebar", () => {
     await mount(host({ entries: [flat("cli"), group("g1", "backend", "api", "web")] }));
     expect(rows()).toEqual(["cli", "group-g1", "api", "web"]);
     const row = groupRow("backend");
-    expect(row.textContent).toBe("backend2");
-    expect(row.title).toBe("backend");
+    // The count says what it counts, to a screen reader and in the tooltip.
+    expect(row.textContent).toBe("backend22 workspaces");
+    expect(row.title).toBe("backend · 2 workspaces");
     expect(screen.getByTestId("group-g1").contains(screen.getByTestId("workspace-api"))).toBe(true);
     expect(screen.getByTestId("workspace-cli").closest('[data-testid^="group-"]')).toBeNull();
   });

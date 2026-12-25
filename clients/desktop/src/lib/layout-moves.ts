@@ -112,6 +112,8 @@ export function useLayoutMoves(args: {
   const sending = useRef(false);
   const [over, setOver] = useState<LayoutTarget | null>(null);
   const dragging = useRef<{ source: LayoutRef; label: string } | null>(null);
+  // The row being dragged, as state, so what it carries can look picked up with it.
+  const [lifted, setLifted] = useState<LayoutRef | null>(null);
   const refocus = useRef<string | null>(null);
 
   const pending = write?.layout ?? null;
@@ -146,6 +148,7 @@ export function useLayoutMoves(args: {
 
   function endDrag() {
     dragging.current = null;
+    setLifted(null);
     setOver(null);
   }
 
@@ -217,6 +220,8 @@ export function useLayoutMoves(args: {
     canDrag,
     /** Where the drag in progress would land. */
     over,
+    /** The row the drag in progress carries. */
+    lifted,
     move,
     /**
      * Make a group and move into it, two writes. It makes nothing mid-write,
@@ -237,14 +242,17 @@ export function useLayoutMoves(args: {
       const target = latest && stepTarget(latest, source, by);
       if (target) void move(source, label, target, { focus: true });
     },
-    dragProps(source: LayoutRef, label: string) {
+    /** `onLift`: draws the drag's image, for a row that carries more than itself (a repository and its worktrees). */
+    dragProps(source: LayoutRef, label: string, onLift?: (e: DragEvent<HTMLElement>) => void) {
       return {
         draggable: canDrag,
         onDragStart(e: DragEvent<HTMLElement>) {
           dragging.current = { source, label };
+          setLifted(source);
           // WebKit starts no drag without data. Over a row only `dragging` is read.
           e.dataTransfer.setData("text/plain", label);
           e.dataTransfer.effectAllowed = "move";
+          onLift?.(e);
         },
         onDragEnd: endDrag,
       };
