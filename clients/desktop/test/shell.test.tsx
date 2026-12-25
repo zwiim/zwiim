@@ -2151,7 +2151,8 @@ describe("start on a current Host", () => {
   }
 
   const shown = () => JSON.parse(window.localStorage.getItem("zwiim.desktop.last.h1")!);
-  const selected = () => screen.queryAllByRole("button", { current: true }).map((b) => b.textContent);
+  // The selected row's id: its text also holds its session count.
+  const selected = () => screen.queryAllByRole("button", { current: true }).map((b) => b.getAttribute("data-row"));
   /** Nothing the start does creates a worktree or reads a root to make one. */
   const created = (t: FakeTransport) =>
     t.calls.filter((x) => x.op === "workspace.create_worktree" || x.op === "workspace.inspect");
@@ -2161,7 +2162,7 @@ describe("start on a current Host", () => {
     const t = currentHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(shown()).toEqual({ workspaceId: "t2", sessionId: "s2" });
-    expect(selected()).toEqual(["zwiim/t2"]);
+    expect(selected()).toEqual(["t2"]);
     expect(created(t)).toEqual([]);
     c.dispose();
   });
@@ -2185,7 +2186,7 @@ describe("start on a current Host", () => {
     const t = currentHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     expect(shown()).toEqual({ workspaceId: "t2", sessionId: "s2" });
-    expect(selected()).toEqual(["zwiim/t2"]);
+    expect(selected()).toEqual(["t2"]);
     expect(created(t)).toEqual([]);
     c.dispose();
   });

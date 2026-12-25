@@ -1186,12 +1186,15 @@ type RowProps = SidebarProps & {
   onFresh(id: string): void;
 };
 
-/** A worktree's dot by its most urgent session (DESIGN.md): brand is "needs you"; working breathes, neutral. */
+/**
+ * A worktree's dot by its most urgent session (DESIGN.md): brand with a halo is "needs you", so shape tells it
+ * from failed as well as colour; working breathes, neutral; idle is a ring.
+ */
 const STATUS_DOT: Record<WorktreeState, string> = {
-  needs_you: "bg-brand",
+  needs_you: "bg-brand ring-brand-halo ring-2",
   failed: "bg-destructive",
   working: "bg-muted-foreground motion-safe:animate-breathe",
-  idle: "border-faint border",
+  idle: "border-muted-foreground border",
 };
 
 /** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
@@ -1223,6 +1226,7 @@ function WorkspaceRow(props: RowProps) {
   const dot = useHost((s) => worktreeStatus(sessions, s.sessions).state);
   const dotLabel = useHost((s) => worktreeStatus(sessions, s.sessions).label);
   const sessionCount = sessions?.length ?? 0;
+  const status = !isRoot && !w.removed && sessionCount > 0;
   const { moves } = props;
   const standalone = isRoot && w.kind === "worktree";
   const source: LayoutRef = { kind: isRoot ? "workspace" : "worktree", id: w.workspace_id, standalone };
@@ -1265,7 +1269,8 @@ function WorkspaceRow(props: RowProps) {
           className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-2")}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
-          title={base ? `${label} · ${base}` : label}
+          // The whole name, and what the trailing detail says while the actions cover it.
+          title={[label, isRoot && w.branch, base, status && dotLabel].filter(Boolean).join(" · ")}
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
           {working > 0 ? (
@@ -1305,22 +1310,22 @@ function WorkspaceRow(props: RowProps) {
             )}
             {isRoot && working > 0 && <span className="sr-only">{working} working</span>}
           </span>
+          {/* In the row's button, so its name says it: "pune 2 sessions, 1 needs you". */}
+          {status && (
+            <span
+              className={cn(
+                "text-muted-foreground flex shrink-0 items-center gap-1 text-xs tabular-nums",
+                GIVES_WAY,
+                menu && "sr-only",
+              )}
+              role="img"
+              aria-label={dotLabel}
+            >
+              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
+              <span aria-hidden>{sessionCount}</span>
+            </span>
+          )}
         </button>
-        {!isRoot && !w.removed && sessionCount > 0 && (
-          <span
-            className={cn(
-              "text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums",
-              GIVES_WAY,
-              menu && "sr-only",
-            )}
-            role="img"
-            aria-label={dotLabel}
-            title={dotLabel}
-          >
-            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
-            <span aria-hidden>{sessionCount}</span>
-          </span>
-        )}
         {isRoot && w.is_git_repo && (
           <Button
             className={ROW_ACTION}
