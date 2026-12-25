@@ -883,6 +883,33 @@ async fn remember_model_report(db: &DatabaseConnection, agent: &str, reported: &
     write_json(db, &model_speed_key(agent), &speeds).await;
     let fast = learn_model_fast(fast_by_model(db, agent).await, reported);
     write_json(db, &model_fast_key(agent), &fast).await;
+    keep_fast_option(db, agent, reported).await;
+}
+
+/// The agent's catalog with fast mode, off, once any model reports it. The
+/// catalog is the report of the model a session started on, and the learning
+/// run reports its other models one by one: without this, an agent first seen
+/// on a model without fast mode never offers it to a chat that is not running,
+/// whichever model that chat is on.
+async fn keep_fast_option(db: &DatabaseConnection, agent: &str, reported: &[SessionConfigOptionInfo]) {
+    let Some((id, off)) = fast_toggle(reported).map(|t| (t.id.to_string(), t.value(false))) else {
+        return;
+    };
+    let Some(mut catalog) = agent_catalog(db, agent).await else {
+        return;
+    };
+    if catalog.iter().any(|o| o.id == id) {
+        return;
+    }
+    let Some(mut option) = reported.iter().find(|o| o.id == id).cloned() else {
+        return;
+    };
+    match &mut option.kind {
+        SessionConfigKindInfo::Select(select) => select.current_value = off.to_string(),
+        SessionConfigKindInfo::Boolean(b) => b.current_value = false,
+    }
+    catalog.push(option);
+    write_json(db, &agent_key(agent), &catalog).await;
 }
 
 /// `catalog` without fast mode when `model` is known not to offer it. The
@@ -2772,5 +2799,35 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.details.unwrap()["option"], "fast");
+    }
+
+    /// An agent's catalog comes from the model its first session started on; fast mode comes from any model that
+    /// reports it. Learned on another model (the learning run switches through them all), the catalog keeps it,
+    /// off, so a chat on that model whose agent is not running shows Fast, as a new chat does.
+    #[tokio::test]
+    async fn fast_mode_learned_on_another_model_shows_on_a_chat_not_running() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        // The first report: Haiku, no fast mode.
+        remember_agent_report(&db.conn, "claude_code", &claude_on_haiku()).await;
+        // Switched to Opus, which sends fast mode as claude-agent-acp does, on.
+        let mut opus = claude("default");
+        opus.retain(|o| o.id != "fast");
+        opus.push(on_off("fast", true));
+        remember_model_report(&db.conn, "claude_code", &opus).await;
+        assert_eq!(fast_by_model(&db.conn, "claude_code").await.get("opus[1m]"), Some(&true));
+
+        let on_opus = Stored {
+            values: [("model".to_string(), "opus[1m]".to_string())].into(),
+            normal_mode: None,
+        };
+        let view = idle_view(&db.conn, "claude_code", &on_opus, None).await.unwrap();
+        assert_eq!(project(&view).fast, Some(false));
+        // Still none on Haiku, which has none.
+        let on_haiku = Stored {
+            values: [("model".to_string(), "haiku".to_string())].into(),
+            normal_mode: None,
+        };
+        let view = idle_view(&db.conn, "claude_code", &on_haiku, None).await.unwrap();
+        assert_eq!(project(&view).fast, None);
     }
 }
