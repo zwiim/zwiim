@@ -1190,13 +1190,12 @@ type RowProps = SidebarProps & {
 
 /**
  * A worktree's dot by its most urgent session (DESIGN.md): brand with a halo is "needs you", so shape tells it
- * from failed as well as colour; working breathes, neutral; idle is a ring.
+ * from failed as well as colour; working breathes, neutral. Idle shows none.
  */
-const STATUS_DOT: Record<WorktreeState, string> = {
+const STATUS_DOT: Record<Exclude<WorktreeState, "idle">, string> = {
   needs_you: "bg-brand ring-brand-halo ring-2",
   failed: "bg-destructive",
   working: "bg-muted-foreground motion-safe:animate-breathe",
-  idle: "border-muted-foreground border",
 };
 
 /** How long a new worktree's row keeps its flash (the animation's own length, and a little more). */
@@ -1316,19 +1315,19 @@ function WorkspaceRow(props: RowProps) {
             )}
             {isRoot && working > 0 && <span className="sr-only">{working} working</span>}
           </span>
-          {/* In the row's button, so its name says it: "pune 2 sessions, 1 needs you". */}
+          {/* The name takes the row: the count is only in the tooltip and, being in the row's button, its name
+              ("pune 2 sessions, 1 needs you"); a dot shows only while a session is not idle. */}
           {status && (
             <span
               className={cn(
-                "text-muted-foreground flex shrink-0 items-center gap-1 text-xs tabular-nums",
-                GIVES_WAY,
+                "flex size-3.5 shrink-0 items-center justify-center",
+                dot === "idle" ? "sr-only" : GIVES_WAY,
                 menu && "sr-only",
               )}
               role="img"
               aria-label={dotLabel}
             >
-              <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[dot])} />
-              <span aria-hidden>{sessionCount}</span>
+              {dot !== "idle" && <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[dot])} />}
             </span>
           )}
         </button>

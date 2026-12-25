@@ -139,7 +139,8 @@ describe("workspace tree", () => {
     expect(wt).toContain("zwiim/a1b2c3d4");
     // The title carries the whole name, which the row may cut off, its base, and the count the actions cover.
     const row = screen.getByTitle("zwiim/a1b2c3d4 · base main@3f9e1a2 · 2 sessions, 1 working");
-    expect(row.textContent).toContain("zwiim/a1b2c3d4");
+    // Names first: the row shows no count; it is in the tooltip and the row's name.
+    expect(row.textContent).toBe("zwiim/a1b2c3d4");
     // The count is in the row's button, so tabbing to the row says it.
     expect(within(row).getByRole("img").getAttribute("aria-label")).toBe("2 sessions, 1 working");
     // Sessions are tabs beside the conversation, not sidebar rows.
