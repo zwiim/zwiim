@@ -1298,28 +1298,36 @@ where one disagrees with the sections above, the sections above win.
   name; the browsed one `brand-soft`; an unavailable one dims only its icon, its
   reason on hover) that stays put, the browsed agent's models, and under a rule
   the settings. The list scrolls on its own and fades 24px on whichever edge
-  has more; it opens centred on the model in use. Rows are a grid shared
-  through subgrid: the name (13/500, a column as wide as the longest name, at
-  most 200px), the purpose (12, muted, up to two lines), `★` (shown on
-  favorites, on hover otherwise) and a `brand` `✓` on the model in use.
-  Favorites come first. Picking another agent's model before a session has run
-  moves it to that agent; once it has run, the panel asks in place ("Starts a
-  new chat with ⟨agent⟩. This one stays." with Cancel and Start) and this chat
-  stays. Search lists every agent's matching models, grouped by agent (others
-  marked "new chat"), and the chat's matching settings last. The settings are
-  rows of a 58px muted label and a controls column that wraps within itself:
-  Thinking (a small segmented control of the levels on offer; ones the model
-  can't use are closed, with the reason) with a `Fast` switch at its end,
-  shown only for a model that offers fast mode (it starts off, each model
-  remembers it, and the chip carries `⚡`), then Speed, then Mode. Where the adapter
-  offers its own speeds for the model (codex-acp's Standard / Fast /
-  Ultrafast), a `Speed` row under Thinking shows them as the same small
-  segmented control, under the adapter's names with its descriptions on
-  hover; a new chat starts at the first unless one is picked. Mode is the mode
-  in effect as a pill (in `plan-soft` while planning, `brand-soft` in full
-  access) with what it does beside it; the pill opens the agent's own modes
-  under its own names, each with its description; Codex's Plan is a switch at
-  the row's end. A new session starts in the agent's own
+  has more; it opens centred on the model in use. Every row in the panel,
+  model, setting and the new-chat question alike, is one row (`picker-row`):
+  32px, 8px inset, `rounded-control`, 13px, `muted` fill on hover and focus,
+  and a right-aligned trailing slot (`picker-trail`) for ✓, a shortcut, a
+  value and `›`, or a switch. A model row is the agent's icon, the name
+  (13/500), the effort a pick runs at in muted text ("Opus 5.5 High"), then
+  `★` (shown on favorites, on hover otherwise) and a `brand` `✓` on the model
+  in use; what the model is for, and the context window of the one in use,
+  are in its tooltip. Favorites come first. Picking another agent's model
+  before a session has run moves it to that agent; once it has run, the panel
+  asks in place ("Starts a new chat with ⟨agent⟩. This one stays." with Cancel
+  and Start) and this chat stays. Search lists every agent's matching models,
+  grouped by agent (others marked "new chat"), and the chat's matching
+  settings last. The settings, each a row and only where offered: **Thinking**
+  `›`, **Mode** `›`, **Speed** `›`, then the switch rows **Fast** and **Plan
+  mode**. A `›` row shows the value in effect and opens a side menu beside the
+  panel (right, or left without room there; level with the row and kept on
+  screen) listing every value with a `brand` `✓` on the current one. Thinking
+  lists the levels on offer; ones the model can't use are closed, with the
+  reason. Mode lists the agent's own modes under its own names, each with a
+  24px icon tile and its description on one line; the full-access modes sit
+  last, below a rule, in `brand`. The Mode row's value carries the mode's
+  icon, in `plan` while planning and `brand` in full access. Speed is the
+  adapter's own speeds for the model (codex-acp's Standard / Fast /
+  Ultrafast) with their descriptions; a new chat starts at the first unless
+  one is picked. Fast shows only for a model that offers fast mode (it starts
+  off, each model remembers it, and the chip carries `⚡`); Plan mode is
+  Codex's Plan switch. In the session composer the Thinking and Mode rows
+  show `⌘⇧.` and `⇧Tab`, the keys that cycle them. A new session starts in
+  the agent's own
   start mode (Claude Code: Manual) unless Settings › Models chose one; picking
   the agent's full-access mode takes one click, with no confirmation, and the
   composer keeps its full-access note with **Ask first again** (the agent's
@@ -1328,9 +1336,10 @@ where one disagrees with the sections above, the sections above win.
   mode chip in `plan-soft`, and a note "⟨mode⟩ — the agent writes a plan for
   you to approve before it changes anything." with **Leave plan** (the
   ask-first mode, or the switch off); the full-access note wins when both are
-  on. In the Mode list each mode has a 24px icon tile; the full-access modes
-  sit below a rule, in `brand`. Keys: In the session
-  composer `⌘.` opens and closes the panel; in it `↑↓` move, `↵` picks, `⌘D`
+  on. Keys: In the session
+  composer `⌘.` opens and closes the panel; in it `↑↓` move down the models
+  and on through the setting rows and round, `↵` picks, `→` or `↵` opens a
+  side menu and `←` or Escape closes only it, Space flips a switch row, `⌘D`
   stars a model, Tab goes round the panel's controls, and Escape clears the
   search, then takes back a new-chat question, then closes. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with

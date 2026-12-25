@@ -20,7 +20,7 @@ the version; its store build numbers are listed under Compatibility.
 - Phone: the mode control lists each agent's own modes; turning on an agent's full-access mode asks first.
 
 ### Fixed
-- Desktop: the model picker opens on the model in use instead of its top, keeps the agent tabs in place while the models scroll, fades the list's edge where there is more, lines purposes up just past the longest name, keeps unavailable agents' names readable, and wraps its settings rows in their own column.
+- Desktop: the model picker opens on the model in use instead of its top, keeps the agent tabs in place while the models scroll, fades the list's edge where there is more, keeps unavailable agents' names readable, and lays every row out alike: a model shows its effort beside its name, and Thinking, Mode and Speed are rows that open a side menu of every value, with Fast and Codex's Plan mode as switch rows.
 
 ### Security
 - None.
