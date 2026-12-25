@@ -792,6 +792,23 @@ describe("model picker", () => {
     }
   });
 
+  it("keeps the agents above the scrolling list, which fades on the edge that has more", () => {
+    render(picker());
+    open();
+    const box = list().parentElement!;
+    expect(box.contains(within(dialog()).getByRole("group", { name: "Agents" }))).toBe(false);
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 600 });
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 200 });
+    fireEvent.scroll(box);
+    expect(box.getAttribute("data-fade")).toBe("bottom");
+    box.scrollTop = 100;
+    fireEvent.scroll(box);
+    expect(box.getAttribute("data-fade")).toBe("both");
+    box.scrollTop = 400;
+    fireEvent.scroll(box);
+    expect(box.getAttribute("data-fade")).toBe("top");
+  });
+
   it("puts only what a row does not show in its tooltip: the context window, or text it cuts off", () => {
     vi.useFakeTimers();
     try {

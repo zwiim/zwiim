@@ -27,6 +27,13 @@ const EXIT_MS = 150;
 /** How long typing pauses before the result count is announced. */
 const COUNT_DELAY_MS = 300;
 
+/** The fade on whichever scroll edge of the model list has more (24px), so a cut-off row reads as more to scroll. */
+const LIST_FADE = {
+  top: "linear-gradient(to bottom, transparent, #000 24px)",
+  bottom: "linear-gradient(to top, transparent, #000 24px)",
+  both: "linear-gradient(to bottom, transparent, #000 24px, #000 calc(100% - 24px), transparent)",
+};
+
 /** Space kept between the chip and the panel, and between the panel and the window's edge. */
 const GAP = 8;
 const EDGE = 8;
@@ -165,6 +172,7 @@ export function ModelPicker({
   const chip = useRef<HTMLButtonElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
   const listBox = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState<keyof typeof LIST_FADE | null>(null);
   const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
   const openAgents = useOpenAgents();
   const panel = usePresence(open, EXIT_MS);
@@ -284,6 +292,15 @@ export function ModelPicker({
   useEffect(() => {
     if (open) searchEl.current?.focus();
   }, [open]);
+
+  const measureFade = () => {
+    const el = listBox.current;
+    if (!el) return;
+    const top = el.scrollTop > 1;
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    setFade(top && bottom ? "both" : top ? "top" : bottom ? "bottom" : null);
+  };
+  useLayoutEffect(measureFade);
 
   // Opening, browsing an agent or clearing the search shows the model in use, centred, else the list's top.
   useLayoutEffect(() => {
@@ -543,8 +560,9 @@ export function ModelPicker({
                 className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
-            <div ref={listBox} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
-              {!searching && (
+            {/* The agents stay put above the list, which scrolls on its own. */}
+            {!searching && (
+              <div className="shrink-0 px-3 pt-2.5">
                 <AgentChips
                   agents={browsable}
                   view={browsed.agent}
@@ -563,7 +581,15 @@ export function ModelPicker({
                       : undefined
                   }
                 />
-              )}
+              </div>
+            )}
+            <div
+              ref={listBox}
+              onScroll={measureFade}
+              data-fade={fade ?? undefined}
+              style={fade ? { maskImage: LIST_FADE[fade], WebkitMaskImage: LIST_FADE[fade] } : undefined}
+              className={cn("min-h-0 flex-1 scroll-py-6 overflow-y-auto overscroll-contain px-3 pb-2", searching && "pt-2.5")}
+            >
               <ModelList
                 sections={sections}
                 listId={listId}
