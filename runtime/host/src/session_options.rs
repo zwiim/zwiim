@@ -1063,6 +1063,16 @@ pub async fn preferred_for_start(
     if let (Some(on), Some(fast)) = (request.fast, Native::of(&catalog).fast) {
         values.insert(fast.id.to_string(), encoded(on).to_string());
     }
+    // A Claude chat asked for Normal asks first: `auto` reads as Normal too,
+    // but there Claude decides what to ask (`ask_first_start`).
+    if agent == AgentType::ClaudeCode && request.mode == Some(Mode::Normal) {
+        if let Some(mode) = Native::of(&catalog).mode {
+            let kind = values.get(mode.id).and_then(|v| mode.find(v)).and_then(|v| v.kind.as_deref());
+            if let (false, Some(manual)) = (kind == Some("standard"), mode.by_kind("standard")) {
+                values.insert(mode.id.to_string(), manual.value.clone());
+            }
+        }
+    }
     // A Claude chat asked for no mode is set from the mode it really starts
     // in (`ask_first_start`), which only the live agent knows: the cached
     // catalog holds the last chat's. Checked here, applied after spawn.
@@ -1076,6 +1086,7 @@ pub async fn preferred_for_start(
 /// what to ask. Zwiim counts that as Normal too, so a new chat would quietly
 /// stop asking before it edits. A new Claude chat asked for no mode starts on
 /// the agent's first ask-first (`standard`) value, Manual, as before 0.101.0.
+/// One asked for Normal gets the same before spawn (`preferred_for_start`).
 fn ask_first_start(
     agent: AgentType,
     options: &[SessionConfigOptionInfo],
@@ -1155,10 +1166,14 @@ pub async fn apply_on_start(
     apply_live(connections, connection_id, &state, &options, request, None).await?;
     let agent = state.read().await.agent_type;
     let now = state.read().await.config_options.clone().unwrap_or_default();
-    match ask_first_start(agent, &now, request) {
-        Some(set) => set_all(connections, connection_id, &state, &[set]).await,
-        None => Ok(()),
+    // Manual is Zwiim's choice, not the request's: a chat the agent won't
+    // move off `auto` still starts, as it would have before.
+    if let Some(set) = ask_first_start(agent, &now, request) {
+        if let Err(e) = set_all(connections, connection_id, &state, &[set]).await {
+            tracing::warn!("[session-options] could not start the chat in Manual: {e:?}");
+        }
     }
+    Ok(())
 }
 
 /// Resolve `request` against `options`, the live agent's, and apply it,
@@ -1811,6 +1826,27 @@ pub(crate) mod tests {
         let efforts = learn_model_effort(efforts, &claude("plan"));
         assert_eq!(efforts.len(), 2);
         assert!(efforts.get("haiku").unwrap().is_none());
+    }
+
+    /// A Claude chat asked for Normal starts on Manual, not on `auto`, which
+    /// reads as Normal too; a pick that already asks first stays.
+    #[tokio::test]
+    async fn a_claude_chat_asked_for_normal_starts_asking_first() {
+        use crate::db::test_helpers::fresh_in_memory_db;
+        let db = fresh_in_memory_db().await;
+        let normal = OptionsRequest {
+            mode: Some(Mode::Normal),
+            ..Default::default()
+        };
+        remember_agent_report(&db.conn, "claude_code", &claude("auto")).await;
+        let values = preferred_for_start(&db.conn, AgentType::ClaudeCode, &normal).await.unwrap().unwrap();
+        assert_eq!(values.get("mode").map(String::as_str), Some("default"));
+        let plan = OptionsRequest {
+            mode: Some(Mode::Plan),
+            ..Default::default()
+        };
+        let values = preferred_for_start(&db.conn, AgentType::ClaudeCode, &plan).await.unwrap().unwrap();
+        assert_eq!(values.get("mode").map(String::as_str), Some("plan"));
     }
 
     #[tokio::test]
