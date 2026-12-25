@@ -569,7 +569,7 @@ describe("model picker", () => {
     render(picker({ onChange, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
-    fireEvent.click(option(/^GPT-5\.5$/));
+    fireEvent.click(option(/^GPT-5\.5,/));
     expect(onAgent).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
@@ -581,7 +581,7 @@ describe("model picker", () => {
     render(picker({ started: true, onAgent }));
     open();
     fireEvent.click(agentChip({ name: /^Codex/ }));
-    const row = option(/^GPT-5\.5$/);
+    const row = option(/^GPT-5\.5,/);
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.getAttribute("aria-description")).toBe("Start a new session to use Codex");
     fireEvent.click(row);
@@ -602,7 +602,7 @@ describe("model picker", () => {
       fireEvent.click(agentChip({ name: "Codex" }));
       expect(ask()).toBeNull();
       fireEvent.click(level("High"));
-      fireEvent.click(option(/^GPT-5\.5 mini$/));
+      fireEvent.click(option(/^GPT-5\.5 mini,/));
       expect(ask()).toBeTruthy();
       expect(ask()!.parentElement!.textContent).toContain("This one stays.");
       expect(status().textContent).toBe("Starts a new chat with Codex. This one stays. Press Enter to start.");
@@ -616,7 +616,7 @@ describe("model picker", () => {
       expect(document.activeElement).toBe(search());
       expect(onNewChat).not.toHaveBeenCalled();
       // Esc takes a question back the same way.
-      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.click(option(/^GPT-5\.5,/));
       fireEvent.keyDown(search(), { key: "Escape" });
       expect(ask()).toBeNull();
       expect(agentChip({ name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
@@ -631,7 +631,7 @@ describe("model picker", () => {
       fireEvent.click(level("High"));
       pickMode("Full access");
       expect(onChange).not.toHaveBeenCalled();
-      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.click(option(/^GPT-5\.5,/));
       fireEvent.click(within(dialog()).getByRole("button", { name: "Start" }));
       expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "high", mode_id: "agent-full-access" });
       expect(onChange).not.toHaveBeenCalled();
@@ -641,7 +641,7 @@ describe("model picker", () => {
     it("Enter starts it and Esc takes the question back", () => {
       const { onNewChat } = started();
       fireEvent.click(agentChip({ name: "Codex" }));
-      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.click(option(/^GPT-5\.5,/));
       fireEvent.keyDown(search(), { key: "Escape" });
       expect(ask()).toBeNull();
       expect(dialog()).toBeTruthy();
@@ -663,7 +663,7 @@ describe("model picker", () => {
       fireEvent.click(agentChip({ name: "Codex" }));
       // The chat is in full access; Codex shows its own mode.
       expect(modeInUse()).toBe("Workspace access");
-      fireEvent.click(option(/^GPT-5\.5$/));
+      fireEvent.click(option(/^GPT-5\.5,/));
       fireEvent.keyDown(search(), { key: "Enter" });
       expect(onNewChat).toHaveBeenCalledWith("codex", { model: "gpt-5.5", effort: "medium" });
     });
@@ -671,12 +671,12 @@ describe("model picker", () => {
     it("while asking, the arrows choose the model the new chat starts with, and ✓ follows", () => {
       const { onNewChat } = started();
       fireEvent.click(agentChip({ name: "Codex" }));
-      fireEvent.click(option(/^GPT-5\.5$/));
-      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5, picked");
+      fireEvent.click(option(/^GPT-5\.5,/));
+      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5, Medium effort, picked");
       fireEvent.keyDown(search(), { key: "ArrowDown" });
       expect(search().getAttribute("aria-activedescendant")).toBe(option(/^GPT-5\.5 mini/).id);
-      expect(option(/^GPT-5\.5 mini/).getAttribute("aria-label")).toBe("GPT-5.5 mini, picked");
-      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5");
+      expect(option(/^GPT-5\.5 mini/).getAttribute("aria-label")).toBe("GPT-5.5 mini, Medium effort, picked");
+      expect(option(/^GPT-5\.5(,|$)/).getAttribute("aria-label")).toBe("GPT-5.5, Medium effort");
       expect(ask()).toBeTruthy();
       fireEvent.keyDown(search(), { key: "Enter" });
       expect(onNewChat).toHaveBeenCalledWith("codex", expect.objectContaining({ model: "gpt-5.5-mini" }));
@@ -776,11 +776,13 @@ describe("model picker", () => {
     expect(spy).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
   });
 
-  it("lists the browsed agent's models in one list: name, purpose, in use; favorites first", () => {
+  it("lists the browsed agent's models in one list: name, effort, purpose, in use; favorites first", () => {
     render(picker());
     open();
     expect(within(dialog()).queryAllByRole("group", { name: /Recent/ })).toEqual([]);
-    expect(names()).toEqual(["Opus, Most capable", "Sonnet, Everyday coding, in use", "Haiku, Quick edits"]);
+    expect(names()).toEqual(["Opus, High effort, Most capable", "Sonnet, Medium effort, Everyday coding, in use", "Haiku, Quick edits"]);
+    // A row shows the agent's icon, the name and the effort it runs at; its purpose is for the tooltip.
+    expect(option(/^Opus/).textContent).toBe("OpusHigh");
     // The model in use is highlighted on opening.
     expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Sonnet/).id);
     expect(option(/^Sonnet/).getAttribute("aria-selected")).toBe("true");
@@ -789,7 +791,7 @@ describe("model picker", () => {
     fireEvent.keyDown(search(), { key: "ArrowDown" });
     fireEvent.keyDown(search(), { key: "d", metaKey: true });
     expect(favoriteModels()).toEqual([{ agent: "claude_code", model: "haiku" }]);
-    expect(names()).toEqual(["Haiku, Quick edits, favorite", "Opus, Most capable", "Sonnet, Everyday coding, in use"]);
+    expect(names()).toEqual(["Haiku, Quick edits, favorite", "Opus, High effort, Most capable", "Sonnet, Medium effort, Everyday coding, in use"]);
     expect(search().getAttribute("aria-activedescendant")).toBe(option(/^Haiku/).id);
     expect(option(/^Haiku/).getAttribute("aria-description")).toBe("Press Command D to remove from favorites");
     fireEvent.keyDown(search(), { key: "d", metaKey: true });
@@ -833,30 +835,31 @@ describe("model picker", () => {
     expect(box.getAttribute("data-fade")).toBe("top");
   });
 
-  it("puts only what a row does not show in its tooltip: the context window, or text it cuts off", () => {
+  it("puts what a row does not show in its tooltip: the purpose, the context window, a name it cuts off", () => {
     vi.useFakeTimers();
     try {
       render(<ModelPicker agents={AGENTS} agent="claude_code" options={claudeOptions()} started disabled={false} contextSize={1_000_000} onChange={() => {}} />);
       open();
       fireEvent.pointerEnter(option(/^Sonnet/).parentElement!);
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.getByRole("tooltip").textContent).toBe("1M context");
+      expect(screen.getByRole("tooltip").textContent).toBe("Everyday coding · 1M context");
       fireEvent.pointerLeave(option(/^Sonnet/).parentElement!);
       act(() => void vi.advanceTimersByTime(200));
-      // Opus's name and purpose fit: no tooltip repeats them.
+      // Opus's name fits: the tooltip has only its purpose.
       fireEvent.pointerEnter(option(/^Opus/).parentElement!);
       fireEvent.pointerEnter(option(/^Opus/));
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.queryByRole("tooltip")).toBeNull();
+      expect(screen.getByRole("tooltip").textContent).toBe("Most capable");
       fireEvent.pointerLeave(option(/^Opus/).parentElement!);
-      // A purpose cut off at two lines goes in the tooltip.
-      const purpose = option(/^Haiku/).children[1] as HTMLElement;
-      Object.defineProperty(purpose, "scrollHeight", { configurable: true, value: 60 });
-      Object.defineProperty(purpose, "clientHeight", { configurable: true, value: 36 });
+      act(() => void vi.advanceTimersByTime(200));
+      // A name cut off goes in the tooltip before the purpose.
+      const name = option(/^Haiku/).children[1] as HTMLElement;
+      Object.defineProperty(name, "scrollWidth", { configurable: true, value: 200 });
+      Object.defineProperty(name, "clientWidth", { configurable: true, value: 120 });
       fireEvent.pointerEnter(option(/^Haiku/).parentElement!);
       fireEvent.pointerEnter(option(/^Haiku/));
       act(() => void vi.advanceTimersByTime(600));
-      expect(screen.getByRole("tooltip").textContent).toBe("Quick edits");
+      expect(screen.getByRole("tooltip").textContent).toBe("Haiku — Quick edits");
     } finally {
       vi.useRealTimers();
     }

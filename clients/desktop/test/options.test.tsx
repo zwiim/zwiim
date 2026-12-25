@@ -357,7 +357,7 @@ describe("new session options", () => {
     const { t, controller } = await newSession([claude(), codex()]);
     fireEvent.click(chip());
     fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
-    fireEvent.click(model("GPT-5\\.5$"));
+    fireEvent.click(model("GPT-5\\.5,"));
     expect(chip().getAttribute("aria-label")).toBe("Workspace access mode, Codex, GPT-5.5, Medium effort");
     const params = await send(t);
     expect(params.agent).toBe("codex");
@@ -619,7 +619,7 @@ describe("open session options", () => {
       const { controller } = await fork(t);
       fireEvent.click(chip());
       fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
-      fireEvent.click(model("GPT-5\\.5$"));
+      fireEvent.click(model("GPT-5\\.5,"));
       await tick();
       expect(t.calls.find((c) => c.op === "session.set_agent")!.params).toEqual({
         session_id: "s1",
@@ -635,7 +635,7 @@ describe("open session options", () => {
       const { controller } = await fork(t, [said]);
       fireEvent.click(chip());
       fireEvent.click(within(within(dialog()).getByRole("group", { name: "Agents" })).getByRole("button", { name: /^Codex/ }));
-      expect(model("GPT-5\\.5$").getAttribute("aria-disabled")).toBe("true");
+      expect(model("GPT-5\\.5,").getAttribute("aria-disabled")).toBe("true");
       controller.dispose();
     });
   });

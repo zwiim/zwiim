@@ -1,7 +1,7 @@
 import { memo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { Check, Star } from "lucide-react";
-import type { AgentSummary, SessionOptions } from "@zwiim/sdk";
-import { agentBrand } from "@/components/AgentIcon";
+import { effortFor, type AgentSummary, type SessionOptions } from "@zwiim/sdk";
+import { AgentIcon, agentBrand } from "@/components/AgentIcon";
 import { Tooltip } from "@/components/ui/tooltip";
 import { favoriteModels, modelEffort } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,8 @@ export interface Entry {
   description: string | null;
   /** The effort a pick of the model runs at: the one in effect, else remembered, else the model's own. */
   effort: string | null;
+  /** That effort's name, shown after the model's. */
+  effortLabel: string | null;
   /** The effort a same-agent pick sends: one remembered for the model and still offered. */
   send: string | null;
   /** Whether a pick turns fast mode on; null where the model offers none. */
@@ -77,30 +79,38 @@ export function buildSections(
   const favorites = favoriteModels();
   const isFavorite = (agent: string, model: string) => favorites.some((f) => f.agent === agent && f.model === model);
 
+  const effortName = (owner: AgentSummary, model: string, value: string | null) =>
+    value ? (effortFor(owner, model)?.values.find((v) => v.value === value)?.label ?? value) : null;
+
   const base = {
     effort: null,
+    effortLabel: null,
     send: null,
     fast: null,
     favorite: false,
     blocked: null,
   };
-  const modelEntry = (owner: AgentSummary, r: ModelRow): Entry => ({
-    id: `${idPrefix}-m:${owner.agent}/${r.value}`,
-    kind: "model",
-    agent: owner.agent,
-    agentName: owner.name,
-    model: r.value,
-    label: r.label,
-    description: r.description,
-    effort: effortOf(owner.agent, r.value, r.effort),
-    send:
-      !inEffect(owner.agent, r.value) && r.effort && modelEffort({ agent: owner.agent, model: r.value }) === r.effort
-        ? r.effort
-        : null,
-    fast: fastOf(owner.agent, r.value, r.fast),
-    favorite: isFavorite(owner.agent, r.value),
-    blocked: blocked(owner),
-  });
+  const modelEntry = (owner: AgentSummary, r: ModelRow): Entry => {
+    const effort = effortOf(owner.agent, r.value, r.effort);
+    return {
+      id: `${idPrefix}-m:${owner.agent}/${r.value}`,
+      kind: "model",
+      agent: owner.agent,
+      agentName: owner.name,
+      model: r.value,
+      label: r.label,
+      description: r.description,
+      effort,
+      effortLabel: effortName(owner, r.value, effort),
+      send:
+        !inEffect(owner.agent, r.value) && r.effort && modelEffort({ agent: owner.agent, model: r.value }) === r.effort
+          ? r.effort
+          : null,
+      fast: fastOf(owner.agent, r.value, r.fast),
+      favorite: isFavorite(owner.agent, r.value),
+      blocked: blocked(owner),
+    };
+  };
   const learningEntry = (owner: AgentSummary): Entry => ({
     ...base,
     id: `${idPrefix}-a:${owner.agent}`,
@@ -163,8 +173,8 @@ export function Marked({ text, query }: { text: string; query: string }) {
 
 function Group({ id, label, aside, children }: { id: string; label: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
-    <div role="group" aria-labelledby={id} className={subgrid}>
-      <div id={id} role="presentation" className="text-muted-foreground col-span-full flex items-baseline gap-1.5 px-2.5 pt-2.5 pb-0.5 text-2xs font-medium">
+    <div role="group" aria-labelledby={id} className="flex flex-col">
+      <div id={id} role="presentation" className="text-muted-foreground flex items-baseline gap-1.5 px-2 pt-2.5 pb-0.5 text-2xs font-medium">
         {label}
         {aside}
       </div>
@@ -177,16 +187,11 @@ const SETTING_KIND = { mode: "Mode", plan: "Mode", effort: "Thinking", fast: "Sp
 
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 
-/**
- * The list's columns: name (as wide as the longest, at most 200px), purpose, star, ✓. Rows share them through
- * subgrid, so every purpose starts on one edge, close to the names, whatever the agent's names are.
- */
-const columns = "grid grid-cols-[fit-content(200px)_minmax(0,1fr)_auto_auto] gap-x-3";
-const subgrid = "col-span-full grid grid-cols-subgrid";
-const row = "min-h-9 items-center rounded-control px-2.5";
 const keyRing = "ring-brand ring-[1.5px] ring-inset";
 
 /**
+ * One row of the panel's row system (`picker-row`, as its settings): a model is its agent's icon, its name, the
+ * effort a pick runs at in muted text, and in the trailing slot ★ and ✓; what it is for goes in its tooltip.
  * Re-renders only when its own row changes, so hovering never rebuilds the rows under the pointer.
  * `active` is the highlighted row (`aria-selected`); `selected` the model in use (✓) or a setting
  * that is on. Hover only moves the highlight.
@@ -215,14 +220,13 @@ const Row = memo(
     h: MutableRefObject<Handlers>;
   }) {
     const nameEl = useRef<HTMLSpanElement>(null);
-    const purposeEl = useRef<HTMLSpanElement>(null);
-    /** What the row cuts off, measured as the pointer comes in: only that goes in the tooltip. */
-    const [cut, setCut] = useState({ name: false, purpose: false });
+    /** Whether the row cuts its name off, measured as the pointer comes in: then the tooltip has it. */
+    const [cut, setCut] = useState(false);
     const measure = () => {
       const n = nameEl.current;
-      const p = purposeEl.current;
-      setCut({ name: !!n && n.scrollWidth > n.clientWidth, purpose: !!p && p.scrollHeight > p.clientHeight + 1 });
+      setCut(!!n && n.scrollWidth > n.clientWidth);
     };
+    const check = <Check aria-hidden className={cn("text-brand size-3.5 shrink-0", !selected && "invisible")} />;
     if (e.setting) {
       const kind = SETTING_KIND[e.setting.kind];
       return (
@@ -233,26 +237,28 @@ const Row = memo(
           aria-label={`${kind}: ${e.label}${e.description ? `, ${e.description}` : ""}${selected ? ", on" : ""}`}
           onPointerMove={() => !active && h.current.onHover(e)}
           onClick={() => h.current.onPick(e)}
-          className={cn(row, "col-span-full flex gap-3 hover:bg-muted cursor-default", active && "bg-muted", active && ring && keyRing)}
+          className={cn("picker-row hover:bg-muted", active && "bg-muted", active && ring && keyRing)}
         >
           <span className="text-muted-foreground w-14 shrink-0 text-2xs">{kind}</span>
-          <span className="text-foreground shrink-0 text-ui font-medium">
+          <span className="text-foreground shrink-0 font-medium">
             <Marked text={e.label} query={query} />
           </span>
           <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">
             {e.description && <Marked text={e.description} query={query} />}
           </span>
-          <Check aria-hidden className={cn("text-brand size-3.5 shrink-0", !selected && "invisible")} />
+          <span className="picker-trail shrink-0">{check}</span>
         </div>
       );
     }
     const label =
       e.kind === "agent"
         ? `${e.label}, ${e.description}`
-        : `${e.label}${e.description ? `, ${e.description}` : ""}${selected ? (picked ? ", picked" : ", in use") : ""}${e.favorite ? ", favorite" : ""}`;
+        : `${e.label}${e.effortLabel ? `, ${e.effortLabel} effort` : ""}${e.description ? `, ${e.description}` : ""}${selected ? (picked ? ", picked" : ", in use") : ""}${e.favorite ? ", favorite" : ""}`;
     const description =
       e.blocked ??
       (e.kind === "model" ? `Press Command D to ${e.favorite ? "remove from" : "add to"} favorites` : undefined);
+    // Muted after the name: why it can't be picked, that its models are still coming, or the effort it runs at.
+    const aside = e.blocked ?? (e.kind === "agent" ? e.description : e.effortLabel);
     const option = (
       <div
         id={e.id}
@@ -265,52 +271,46 @@ const Row = memo(
         onPointerMove={() => !active && h.current.onHover(e)}
         onClick={() => !e.blocked && h.current.onPick(e)}
         className={cn(
-          row,
-          subgrid,
-          "group/row cursor-default",
+          "picker-row group/row",
           e.blocked ? "opacity-50" : "hover:bg-muted",
           active && !e.blocked && "bg-muted",
           active && ring && keyRing,
         )}
       >
-        <span ref={nameEl} className="text-foreground truncate text-ui font-medium">
+        <AgentIcon agent={e.agent} name={e.agentName} size={16} />
+        <span ref={nameEl} className="text-foreground min-w-0 truncate font-medium">
           <Marked text={e.label} query={query} />
         </span>
-        <span ref={purposeEl} className="text-muted-foreground line-clamp-2 min-w-0 py-1.5 text-xs">
-          {e.blocked ?? (e.description && <Marked text={e.description} query={query} />)}
+        {aside && <span className={cn("text-muted-foreground min-w-0 text-xs", e.blocked || e.kind === "agent" ? "truncate" : "shrink-0")}>{aside}</span>}
+        <span className="picker-trail shrink-0">
+          {e.kind === "model" && (
+            <span
+              aria-hidden
+              data-star
+              onClick={(ev) => {
+                ev.stopPropagation();
+                h.current.onStar(e);
+              }}
+              className={cn(
+                "grid size-3.5 shrink-0 place-items-center",
+                e.favorite ? "text-muted-foreground" : "group-hover/row:text-faint text-transparent",
+                active && !e.favorite && "text-faint",
+              )}
+            >
+              <Star className={cn("size-[13px]", e.favorite && "fill-current")} />
+            </span>
+          )}
+          {check}
         </span>
-        {e.kind === "model" ? (
-          <span
-            aria-hidden
-            data-star
-            onClick={(ev) => {
-              ev.stopPropagation();
-              h.current.onStar(e);
-            }}
-            className={cn(
-              "grid size-3.5 shrink-0 place-items-center",
-              e.favorite ? "text-muted-foreground" : "group-hover/row:text-faint text-transparent",
-              active && !e.favorite && "text-faint",
-            )}
-          >
-            <Star className={cn("size-[13px]", e.favorite && "fill-current")} />
-          </span>
-        ) : (
-          <span aria-hidden />
-        )}
-        <Check aria-hidden className={cn("text-brand size-3.5 shrink-0", !selected && "invisible")} />
       </div>
     );
     if (e.kind !== "model") return option;
-    // Only what the row does not already show: a name or purpose it cuts off, and the context window.
-    const tip = [
-      [cut.name && e.label, cut.purpose && e.description].filter(Boolean).join(" — "),
-      context && `${context} context`,
-    ]
+    // What the row does not show: what the model is for, a name it cuts off, and the context window.
+    const tip = [[cut && e.label, e.description].filter(Boolean).join(" — "), context && `${context} context`]
       .filter(Boolean)
       .join(" · ");
     return (
-      <Tooltip content={tip} className={subgrid}>
+      <Tooltip content={tip} side="right" className="flex w-full">
         {option}
       </Tooltip>
     );
@@ -326,6 +326,7 @@ const Row = memo(
     a.e.label === b.e.label &&
     a.e.description === b.e.description &&
     a.e.effort === b.e.effort &&
+    a.e.effortLabel === b.e.effortLabel &&
     a.e.send === b.e.send &&
     a.e.fast === b.e.fast &&
     a.e.favorite === b.e.favorite &&
@@ -381,12 +382,12 @@ export function ModelList({
       // Still a listbox, empty, so the combobox's aria-controls points at something.
       return (
         <div id={listId} role="listbox" aria-label="Results">
-          <p className="text-muted-foreground px-2.5 pt-4 pb-3.5 text-center text-ui">Nothing matches “{query.trim()}”.</p>
+          <p className="text-muted-foreground px-2 pt-4 pb-3.5 text-center text-ui">Nothing matches “{query.trim()}”.</p>
         </div>
       );
     }
     return (
-      <div id={listId} role="listbox" aria-label="Results" className={columns}>
+      <div id={listId} role="listbox" aria-label="Results" className="flex flex-col">
         {groups.map((g) => (
           <Group
             key={g.id}
@@ -401,9 +402,9 @@ export function ModelList({
     );
   }
   return (
-    <div id={listId} role="listbox" aria-label={`${browsed.name} models`} className={columns}>
+    <div id={listId} role="listbox" aria-label={`${browsed.name} models`} className="flex flex-col">
       {models.map(render)}
-      {note && <p className="text-muted-foreground col-span-full px-2.5 py-4 text-center text-xs">{note}</p>}
+      {note && <p className="text-muted-foreground px-2 py-4 text-center text-xs">{note}</p>}
     </div>
   );
 }
