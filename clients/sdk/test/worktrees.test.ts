@@ -226,6 +226,20 @@ describe("worktree operations", () => {
     expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "a" });
   });
 
+  it("restores a hidden worktree, as a mutating request, and shows it live at once", async () => {
+    const t = setup();
+    t.store.dispatch({ type: "workspaces", workspaces: [root, wt("a", { removed: true, checkout_kept: true, branch: null })] });
+    t.transport.handlers["workspace.restore_worktree"] = () => wt("a");
+    expect(await t.controller.restoreWorktree("a")).toEqual(wt("a"));
+    const req = t.transport.requests.at(-1)!;
+    expect([req.op, req.params, req.options]).toEqual([
+      "workspace.restore_worktree",
+      { workspace_id: "a" },
+      { mutating: true },
+    ]);
+    expect(t.store.getState().workspaces).toEqual([root, wt("a")]);
+  });
+
   it("continues a worktree after its merged PR, as a mutating request, and shows the new branch at once", async () => {
     const t = setup();
     t.store.dispatch({ type: "workspaces", workspaces: [root, wt("a")] });

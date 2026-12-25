@@ -3598,6 +3598,13 @@ export interface Operations {
     { workspace_id: string; force?: boolean; delete_branch?: boolean; discard?: string[]; keep_checkout?: boolean },
     WorktreeRemoved,
   ];
+  /**
+   * Bring a hidden worktree (`checkout_kept`) back as a live one: the same folder and `workspace_id`,
+   * its sessions resumable. Refused with `invalid_input` when it isn't archived, when its repository
+   * was removed (add it again first), or when its folder is gone (delete it instead). Revision 73
+   * (`workspace.restore_worktree`).
+   */
+  "workspace.restore_worktree": [{ workspace_id: string }, WorkspaceInfo];
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];
   "workspace.group_rename": [{ group_id: string; name: string }, WorkspaceGroup];
@@ -4281,6 +4288,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "files.rename",
   "files.delete",
   "workspace.remove_worktree",
+  "workspace.restore_worktree",
   "workspace.remove",
   "workspace.group_create",
   "workspace.group_rename",
