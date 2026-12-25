@@ -8,9 +8,11 @@ import { cn } from "@/lib/utils";
 import { type Thinking } from "./model-picker-state";
 import { modeIcon } from "./OptionsBar";
 
-const section = "flex min-h-[38px] flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-0.5";
-const label = "text-muted-foreground w-[58px] shrink-0 text-xs";
-const why = "text-muted-foreground text-xs whitespace-nowrap";
+/** A row: its label, then its controls, which wrap in their own column, never under the label. */
+const section = "flex items-start gap-x-2.5 px-2.5 py-1";
+const label = "text-muted-foreground flex h-7 w-[58px] shrink-0 items-center text-xs";
+const controls = "flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1";
+const why = "text-muted-foreground min-w-0 text-xs";
 
 /**
  * The settings under the divider: Thinking (only the levels on offer; ones the model can't use are
@@ -55,45 +57,51 @@ export function PickerSettings({
     <div className="shrink-0 border-t px-3 pt-1.5 pb-2.5">
       <div className={section}>
         <span className={label}>Thinking</span>
-        {thinking.levels ? (
-          <SegmentedControl
-            size="sm"
-            label="Thinking"
-            value={effort ?? ""}
-            options={thinking.levels.map((l) => ({ value: l.value, label: l.label, disabled: !!l.reason, reason: l.reason ?? undefined }))}
-            onChange={onEffort}
-          />
-        ) : null}
-        {thinking.note && <span className={why}>{thinking.note}</span>}
-        {fast != null && (
-          <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
-            <span aria-hidden>Fast</span>
-            <Switch label="Fast" checked={fast} onChange={onFast} />
-          </span>
-        )}
+        <div className={controls}>
+          {thinking.levels ? (
+            <SegmentedControl
+              size="sm"
+              label="Thinking"
+              value={effort ?? ""}
+              options={thinking.levels.map((l) => ({ value: l.value, label: l.label, disabled: !!l.reason, reason: l.reason ?? undefined }))}
+              onChange={onEffort}
+            />
+          ) : null}
+          {thinking.note && <span className={why}>{thinking.note}</span>}
+          {fast != null && (
+            <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
+              <span aria-hidden>Fast</span>
+              <Switch label="Fast" checked={fast} onChange={onFast} />
+            </span>
+          )}
+        </div>
       </div>
       {speed && (
         <div className={section}>
           <span className={label}>Speed</span>
-          <SegmentedControl
-            size="sm"
-            label="Speed"
-            value={speed.current}
-            options={speed.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined }))}
-            onChange={onSpeed}
-          />
+          <div className={controls}>
+            <SegmentedControl
+              size="sm"
+              label="Speed"
+              value={speed.current}
+              options={speed.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined }))}
+              onChange={onSpeed}
+            />
+          </div>
         </div>
       )}
       {(modes || plan != null) && (
         <div className={section}>
           <span className={label}>Mode</span>
-          {modes && <ModeChoice modes={modes} onMode={onMode} />}
-          {plan != null && (
-            <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
-              <span aria-hidden>Plan</span>
-              <Switch label="Plan" checked={plan} onChange={onPlan} />
-            </span>
-          )}
+          <div className={controls}>
+            {modes && <ModeChoice modes={modes} onMode={onMode} />}
+            {plan != null && (
+              <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs">
+                <span aria-hidden>Plan</span>
+                <Switch label="Plan" checked={plan} onChange={onPlan} />
+              </span>
+            )}
+          </div>
         </div>
       )}
       {children}
@@ -113,7 +121,7 @@ function ModeChoice({ modes, onMode }: { modes: ModesOption; onMode(value: strin
   const Icon = modeIcon(shown?.kind ?? null);
   return (
     <span className="relative flex min-w-0 flex-1 items-center gap-2.5">
-      <span className="bg-secondary rounded-control inline-flex h-7 shrink-0 items-center p-0.5">
+      <span className="bg-secondary ring-border dark:ring-0 rounded-control inline-flex h-7 shrink-0 items-center p-0.5 ring-1 ring-inset">
         <button
           ref={anchor}
           type="button"
