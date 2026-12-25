@@ -1420,10 +1420,14 @@ pub async fn apply_on_start(
     apply_live(connections, connection_id, &state, &options, request).await?;
     let agent = state.read().await.agent_type;
     let now = native_of(&*state.read().await);
-    match ask_first_start(agent, &now, request) {
-        Some(set) => set_all(connections, connection_id, &state, &[set]).await,
-        None => Ok(()),
+    // Manual is Zwiim's choice, not the request's: a chat the agent won't
+    // move off `auto` still starts, as it would have before.
+    if let Some(set) = ask_first_start(agent, &now, request) {
+        if let Err(e) = set_all(connections, connection_id, &state, &[set]).await {
+            tracing::warn!("[session-options] could not start the chat in Manual: {e:?}");
+        }
     }
+    Ok(())
 }
 
 /// Resolve `request` against `options`, the live agent's, and apply it,
@@ -2399,6 +2403,7 @@ pub(crate) mod tests {
         assert_eq!(efforts.len(), 2);
         assert!(efforts.get("haiku").unwrap().is_none());
     }
+
 
     #[tokio::test]
     async fn new_sessions_get_each_models_own_effort() {

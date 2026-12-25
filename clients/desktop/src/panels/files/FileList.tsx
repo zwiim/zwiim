@@ -637,8 +637,14 @@ export function FilesPanel({
             // The list shows the whole tree, not a filter or the branch's changes, open at the new entry.
             setFilter("");
             setChangedOnly(false);
+            // Every folder down to it opens: the changes view may have shown it with its parents shut.
+            const parts = making.folder ? making.folder.split("/") : [];
+            const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+            for (const folder of ["", ...folders.slice(0, -1)]) {
+              if (!shown.current.listings[folder]) await load(folder);
+            }
             await load(making.folder);
-            if (making.folder) setOpen((o) => new Set(o).add(making.folder));
+            setOpen((o) => new Set([...o, ...folders]));
             moveTo(`${making.kind}:${path}`);
             if (making.kind === "file") onOpen(path);
           }}
