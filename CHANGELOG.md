@@ -20,7 +20,7 @@ the version; its store build numbers are listed under Compatibility.
 - Phone: the mode control lists each agent's own modes; turning on an agent's full-access mode asks first.
 
 ### Fixed
-- None.
+- Desktop: the model picker opens on the model in use instead of its top, keeps the agent tabs in place while the models scroll, fades the list's edge where there is more, lines purposes up just past the longest name, keeps unavailable agents' names readable, and wraps its settings rows in their own column.
 
 ### Security
 - None.

@@ -1289,31 +1289,37 @@ where one disagrees with the sections above, the sections above win.
   ring beside send. A plan that stopped part way keeps its resume bar above.
 - Desktop's composer carries one options chip, bottom left: the agent's
   current mode's icon and label (accent in its full-access mode), the agent's
-  icon, the model in mono, the effort, the agent's speed in muted text when it
+  icon, the model, the effort, the agent's speed in muted text when it
   is not the agent's default (its first, such as "Fast"), an accent `⚡`
   while fast mode is on, and `⌄`. Its name reads "Manual mode, Claude,
   Opus 5.5, High effort" (", Fast speed" after the effort when one is set).
-  It opens a panel upward, 440px wide: a search field, a column of icon-only
-  agent tiles (a dot marks the agent in use, a ring the one being browsed; the
-  column scrolls on its own), the list, `Effort ›`, `Mode ›` and `Fast` rows,
-  and a footer of keys. Picking a model picks its agent. Once a session has
-  run, other agents' models are disabled ("Start a new session to use ⟨agent⟩");
-  a fork can still move to another agent until its first message, and its
-  transcript carries the chat over. The list starts with
-  **Recent & favorites** (favorites first, marked ★, then at most 2 recent
-  models), then the browsed agent's models; each row shows the effort that
-  model remembers, and past 5 models "Show all n models" opens the rest.
-  Search filters the browsed agent and moves to the first agent that matches.
-  `Effort ›` and `Mode ›` open a side list of exactly what the agent reports
-  for that model. `Fast` ("2x speed · more usage") is a switch that flips in
-  place, shown only for a model that offers fast mode; it starts off, each
-  model remembers it, and a row with it on carries `⚡`. Where the adapter
+  It opens a panel upward, 500px wide (narrower where its column is): a search
+  field ("Search models, agents and settings"), a row of agent tabs (icon and
+  name; the browsed one `brand-soft`; an unavailable one dims only its icon, its
+  reason on hover) that stays put, the browsed agent's models, and under a rule
+  the settings. The list scrolls on its own and fades 24px on whichever edge
+  has more; it opens centred on the model in use. Rows are a grid shared
+  through subgrid: the name (13/500, a column as wide as the longest name, at
+  most 200px), the purpose (12, muted, up to two lines), `★` (shown on
+  favorites, on hover otherwise) and a `brand` `✓` on the model in use.
+  Favorites come first. Picking another agent's model before a session has run
+  moves it to that agent; once it has run, the panel asks in place ("Starts a
+  new chat with ⟨agent⟩. This one stays." with Cancel and Start) and this chat
+  stays. Search lists every agent's matching models, grouped by agent (others
+  marked "new chat"), and the chat's matching settings last. The settings are
+  rows of a 58px muted label and a controls column that wraps within itself:
+  Thinking (a small segmented control of the levels on offer; ones the model
+  can't use are closed, with the reason) with a `Fast` switch at its end,
+  shown only for a model that offers fast mode (it starts off, each model
+  remembers it, and the chip carries `⚡`), then Speed, then Mode. Where the adapter
   offers its own speeds for the model (codex-acp's Standard / Fast /
   Ultrafast), a `Speed` row under Thinking shows them as the same small
   segmented control, under the adapter's names with its descriptions on
-  hover; a new chat starts at the first unless one is picked. `Mode ›` lists the
-  agent's own modes under its own names, each with its description; Codex's
-  Plan is a switch row beside them. A new session starts in the agent's own
+  hover; a new chat starts at the first unless one is picked. Mode is the mode
+  in effect as a pill (in `plan-soft` while planning, `brand-soft` in full
+  access) with what it does beside it; the pill opens the agent's own modes
+  under its own names, each with its description; Codex's Plan is a switch at
+  the row's end. A new session starts in the agent's own
   start mode (Claude Code: Manual) unless Settings › Models chose one; picking
   the agent's full-access mode takes one click, with no confirmation, and the
   composer keeps its full-access note with **Ask first again** (the agent's
@@ -1324,9 +1330,9 @@ where one disagrees with the sections above, the sections above win.
   ask-first mode, or the switch off); the full-access note wins when both are
   on. In the Mode list each mode has a 24px icon tile; the full-access modes
   sit below a rule, in `brand`. Keys: In the session
-  composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
-  back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
+  composer `⌘.` opens and closes the panel; in it `↑↓` move, `↵` picks, `⌘D`
+  stars a model, Tab goes round the panel's controls, and Escape clears the
+  search, then takes back a new-chat question, then closes. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
   message as an error line above the composer. The phone lists the agent's
