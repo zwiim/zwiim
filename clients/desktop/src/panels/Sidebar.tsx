@@ -1421,7 +1421,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {nested && !folded && (
-        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-3">
+        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-6">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (

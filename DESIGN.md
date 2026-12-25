@@ -1191,9 +1191,9 @@ scoped per surface, so one surface's `.row` never styles another's.
    from the tab bar's + or with ⌘N in the worktree shown (from the overlay drawer
    the row's + also closes it). Then the Workspaces caption with +, and the tree: a repository row (medium, a 14px FolderGit2, or
    Folder for a plain folder, its branch in mono 11px) with its worktrees under it, indented one 12px
-   step, no rail, each in the UI face with a 14px branch icon, a status dot (a ring when idle, a halo
-   when it needs you) and its session count in `muted-foreground` 12px. Icons share one column and names
-   another at every level; the working mark takes the icon's place, so nothing moves. Fold chevrons are
+   step past the repository's icon so they read as its children, no rail, each in the UI face with a 14px branch icon, a status dot (a ring when idle, a halo
+   when it needs you) and its session count in `muted-foreground` 12px. Within a level, icons share one column and names
+   another; the working mark takes the icon's place, so nothing moves. Fold chevrons are
    24px wide. A row's actions (⋯, +, archive, New worktree) take no width until the row is hovered or
    holds keyboard focus (the selected worktree's + always shows); while they show, the branch or count
    gives way to them. The row's tooltip carries the whole name, its branch and its count, and the count
