@@ -248,6 +248,16 @@ fn toggle_where<'a>(
     })
 }
 
+/// The agent's fast-mode switch: the boolean `fast` (Claude), else the first
+/// boolean tagged `speed` (codex-acp before 2.16's `fast-mode`), by its own id.
+fn fast_toggle(options: &[SessionConfigOptionInfo]) -> Option<Toggle<'_>> {
+    toggle_where(options, |o| o.id == FAST_ID).or_else(|| {
+        toggle_where(options, |o| {
+            o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Boolean(_))
+        })
+    })
+}
+
 /// A boolean's native value, as ACP config sets carry it.
 fn encoded(on: bool) -> &'static str {
     if on { "true" } else { "false" }
@@ -271,13 +281,15 @@ impl<'a> Native<'a> {
                 o.category.as_deref() == Some(MODEL_CATEGORY) || o.id == MODEL_CATEGORY
             }),
             effort: select_where(options, |o| o.category.as_deref() == Some(EFFORT_CATEGORY)),
-            speed: select_where(options, |o| o.category.as_deref() == Some(SPEED_CATEGORY)),
+            speed: select_where(options, |o| {
+                o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Select(_))
+            }),
             mode: select_where(options, |o| o.category.as_deref() == Some(MODE_CATEGORY)),
             collaboration: select_where(options, |o| {
                 o.id == COLLABORATION_ID || o.category.as_deref() == Some(COLLABORATION_ID)
             })
             .filter(|s| s.find(PLAN).is_some()),
-            fast: toggle_where(options, |o| o.id == FAST_ID),
+            fast: fast_toggle(options),
         }
     }
 
@@ -694,7 +706,10 @@ fn with_model_speed(
     mut catalog: Vec<SessionConfigOptionInfo>,
     speed: Option<SessionConfigOptionInfo>,
 ) -> Vec<SessionConfigOptionInfo> {
-    catalog.retain(|o| o.category.as_deref() != Some(SPEED_CATEGORY));
+    // Only the speed select: a boolean tagged `speed` is the fast switch.
+    catalog.retain(|o| {
+        o.category.as_deref() != Some(SPEED_CATEGORY) || matches!(o.kind, SessionConfigKindInfo::Boolean(_))
+    });
     catalog.extend(speed);
     catalog
 }
@@ -751,7 +766,9 @@ async fn with_model_fast(
     model: &str,
 ) -> Vec<SessionConfigOptionInfo> {
     if fast_by_model(db, agent).await.get(model) == Some(&false) {
-        catalog.retain(|o| o.id != FAST_ID);
+        if let Some(id) = fast_toggle(&catalog).map(|t| t.id.to_string()) {
+            catalog.retain(|o| o.id != id);
+        }
     }
     catalog
 }
@@ -1170,14 +1187,17 @@ pub async fn change(
     // A session keeps only an effort, speed and fast mode its model offers.
     let view = idle_view(db, &row.agent_type, &next, None).await.unwrap_or_default();
     if Native::of(&view).fast.is_none() {
-        next.values.remove(FAST_ID);
+        let catalog = agent_catalog(db, &row.agent_type).await.unwrap_or_default();
+        if let Some(id) = fast_toggle(&catalog).map(|t| t.id.to_string()) {
+            next.values.remove(&id);
+        }
     }
     let speed = Native::of(&view).speed.map(|s| (s.id.to_string(), s));
     let catalog_speeds: Vec<String> = agent_catalog(db, &row.agent_type)
         .await
         .unwrap_or_default()
         .into_iter()
-        .filter(|o| o.category.as_deref() == Some(SPEED_CATEGORY))
+        .filter(|o| o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Select(_)))
         .map(|o| o.id)
         .collect();
     for speed_id in &catalog_speeds {
@@ -2249,6 +2269,57 @@ pub(crate) mod tests {
         assert!(resolve(&codex("agent", "default"), &fast(false)).unwrap().is_empty());
         let err = resolve(&codex("agent", "default"), &fast(true)).unwrap_err();
         assert_eq!(err.details.unwrap()["option"], "fast");
+    }
+
+    /// codex-acp before 2.16 sent fast mode as a boolean `fast-mode` tagged
+    /// `speed`: it is the Fast switch, set by its own id.
+    fn speed_toggle(on: bool) -> SessionConfigOptionInfo {
+        SessionConfigOptionInfo {
+            id: "fast-mode".into(),
+            name: "Fast mode".into(),
+            description: None,
+            category: Some("speed".into()),
+            kind: SessionConfigKindInfo::Boolean(SessionConfigBooleanInfo { current_value: on }),
+            recommended_value: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_boolean_speed_option_is_the_fast_switch() {
+        let mut options = codex("agent", "default");
+        options.push(speed_toggle(false));
+        let p = project(&options);
+        assert_eq!(p.fast, Some(false));
+        assert!(p.speed.is_none());
+        let on = OptionsRequest {
+            fast: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&options, &on).unwrap(), sets(&[("fast-mode", "true")]));
+        assert_eq!(Native::of(&options).tracked_values().get("fast-mode").map(String::as_str), Some("false"));
+        // A boolean tagged speed listed first leaves the speed select alone.
+        let mut mixed = codex("agent", "default");
+        mixed.push(speed_toggle(true));
+        mixed.push(codex_speed("fast"));
+        assert_eq!(project(&mixed).fast, Some(true));
+        assert_eq!(project(&mixed).speed.unwrap().current, "fast");
+        // `fast` wins where both are sent.
+        let mut both = claude("default");
+        both.push(speed_toggle(true));
+        assert_eq!(project(&both).fast, Some(false));
+        assert_eq!(resolve(&both, &on).unwrap(), sets(&[("fast", "true")]));
+        // Learned per model, and sent on start by its own id.
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "codex", &options).await;
+        assert_eq!(fast_by_model(&db.conn, "codex").await.get("gpt-5.5"), Some(&true));
+        let start = OptionsRequest {
+            model: Some("gpt-5.5".into()),
+            fast: Some(true),
+            ..Default::default()
+        };
+        let values = preferred_for_start(&db.conn, AgentType::Codex, &start).await.unwrap().unwrap();
+        assert_eq!(values.get("fast-mode").map(String::as_str), Some("true"));
+        assert!(!values.contains_key("fast"));
     }
 
     #[test]
