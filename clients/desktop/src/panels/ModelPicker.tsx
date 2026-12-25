@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { ChevronDown, Search, Zap } from "lucide-react";
 import { currentMode, isFullAccess, MODE_KIND, type AgentSummary, type ChoiceOption, type OptionsRequest, type SessionOptions } from "@zwiim/sdk";
 import { AgentIcon } from "@/components/AgentIcon";
@@ -164,6 +164,7 @@ export function ModelPicker({
   const dialog = useRef<HTMLDivElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const searchEl = useRef<HTMLInputElement>(null);
+  const listBox = useRef<HTMLDivElement>(null);
   const chipEls = useRef<Record<string, HTMLButtonElement | null>>({});
   const openAgents = useOpenAgents();
   const panel = usePresence(open, EXIT_MS);
@@ -205,6 +206,7 @@ export function ModelPicker({
     nav[0]?.id ??
     null;
   const active = nav.find((e) => e.id === activeId);
+  const inUseId = searching ? null : (nav.find((e) => e.kind === "model" && isSelected(e))?.id ?? null);
   // Viewing another agent, the settings are a new chat's with it.
   const other = !searching && browsed.agent !== agent && browsed.available && canSwitch;
   const newChat = other ? newChatFor(browsed, draft) : null;
@@ -282,6 +284,21 @@ export function ModelPicker({
   useEffect(() => {
     if (open) searchEl.current?.focus();
   }, [open]);
+
+  // Opening, browsing an agent or clearing the search shows the model in use, centred, else the list's top.
+  useLayoutEffect(() => {
+    const box = listBox.current;
+    if (!open || searching || !box) return;
+    const row = inUseId ? document.getElementById(inUseId) : null;
+    if (!row) {
+      box.scrollTop = 0;
+      return;
+    }
+    const r = row.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    box.scrollTop += r.top - b.top - (b.height - r.height) / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, browsed.agent, searching]);
 
   function browse(next: string) {
     setView(next);
@@ -526,7 +543,7 @@ export function ModelPicker({
                 className="text-foreground placeholder:text-faint text-sm min-w-0 flex-1 bg-transparent outline-none"
               />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
+            <div ref={listBox} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-2">
               {!searching && (
                 <AgentChips
                   agents={browsable}

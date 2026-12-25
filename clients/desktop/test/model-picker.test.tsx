@@ -773,6 +773,25 @@ describe("model picker", () => {
     expect(names()[0]).toMatch(/^Opus/);
   });
 
+  it("opens scrolled to the model in use, centred, and starts another agent's list at the top", () => {
+    // The list box spans 100–300; the model in use sits at 400, below the fold.
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.querySelector('[role="listbox"]') && !this.querySelector('[role="combobox"]')) return { top: 100, height: 200 } as DOMRect;
+      if (this.getAttribute("role") === "option" && this.getAttribute("aria-label")?.includes("in use")) return { top: 400, height: 36 } as DOMRect;
+      return { top: 0, height: 0, bottom: 0, left: 0, right: 0, width: 0 } as DOMRect;
+    });
+    try {
+      render(picker());
+      open();
+      const box = list().parentElement!;
+      expect(box.scrollTop).toBe(218);
+      fireEvent.click(agentChip({ name: "Codex" }));
+      expect(box.scrollTop).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("puts only what a row does not show in its tooltip: the context window, or text it cuts off", () => {
     vi.useFakeTimers();
     try {
