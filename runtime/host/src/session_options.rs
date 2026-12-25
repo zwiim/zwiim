@@ -671,6 +671,40 @@ async fn model_efforts(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
     read_json(db, &model_effort_key(agent)).await.unwrap_or_default()
 }
 
+/// Set once fast mode learned as a speed has moved to fast mode.
+const FAST_FROM_SPEED_KEY: &str = "zwiim.agent_model_fast_from_speed";
+
+/// claude-agent-acp sends fast mode as an `off` / `on` select tagged `speed`
+/// (Zwiim advertises no boolean options), which per-model speeds saved as a
+/// speed before it was read as the Fast switch, leaving fast mode off on every
+/// model. Once, at Host start, each such entry moves to fast mode.
+pub async fn move_fast_learned_as_speed(db: &DatabaseConnection) {
+    if app_metadata_service::get_value(db, FAST_FROM_SPEED_KEY).await.ok().flatten().is_some() {
+        return;
+    }
+    for agent in crate::models::agent::BUILTIN_AGENT_TYPES.iter().filter_map(|a| agent_name(*a)) {
+        let mut speeds = model_speeds(db, &agent).await;
+        let moved: Vec<String> = speeds
+            .iter()
+            .filter(|(_, option)| option.as_ref().is_some_and(is_on_off))
+            .map(|(model, _)| model.clone())
+            .collect();
+        if moved.is_empty() {
+            continue;
+        }
+        let mut fast = fast_by_model(db, &agent).await;
+        for model in moved {
+            speeds.insert(model.clone(), None);
+            fast.insert(model, true);
+        }
+        write_json(db, &model_speed_key(&agent), &speeds).await;
+        write_json(db, &model_fast_key(&agent), &fast).await;
+    }
+    if let Err(e) = app_metadata_service::upsert_value(db, FAST_FROM_SPEED_KEY, "true").await {
+        tracing::warn!(error = %e, "[zwiim] could not record fast mode's move from speed");
+    }
+}
+
 /// Set once Grok's mistagged model efforts are forgotten.
 const GROK_EFFORTS_CLEANED_KEY: &str = "zwiim.agent_model_effort_cleaned:grok";
 
@@ -2513,6 +2547,58 @@ pub(crate) mod tests {
         };
         let values = preferred_for_start(&db.conn, AgentType::Codex, &off).await.unwrap().unwrap();
         assert_eq!(values.get("fast-mode").map(String::as_str), Some("off"));
+    }
+
+    /// claude-agent-acp 0.119.2's fast mode, as the dev Host stored it.
+    fn claude_fast_select() -> SessionConfigOptionInfo {
+        serde_json::from_value(serde_json::json!({"id": "fast", "name": "Fast mode",
+            "description": "Faster responses on supported models", "category": "speed",
+            "kind": {"type": "select", "current_value": "off", "groups": [],
+                "options": [{"value": "off", "name": "Off", "description": null}, {"value": "on", "name": "On", "description": null}]}}))
+        .unwrap()
+    }
+
+    /// Claude's fast mode was learned as a speed before it was known as the
+    /// Fast switch: once, those entries move to fast mode.
+    #[tokio::test]
+    async fn claude_fast_learned_as_a_speed_moves_to_fast_mode() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let speeds: ModelEfforts = [
+            ("claude-opus-5-5".to_string(), Some(claude_fast_select())),
+            ("sonnet".to_string(), None),
+        ]
+        .into();
+        write_json(&db.conn, &model_speed_key("claude_code"), &speeds).await;
+        let fast: BTreeMap<String, bool> = [("claude-opus-5-5".to_string(), false), ("sonnet".to_string(), false)].into();
+        write_json(&db.conn, &model_fast_key("claude_code"), &fast).await;
+        // Codex's real speeds stay.
+        let codex_speeds: ModelEfforts = [("gpt-5.5".to_string(), Some(codex_speed("off")))].into();
+        write_json(&db.conn, &model_speed_key("codex"), &codex_speeds).await;
+
+        move_fast_learned_as_speed(&db.conn).await;
+        assert_eq!(fast_by_model(&db.conn, "claude_code").await, [("claude-opus-5-5".into(), true), ("sonnet".into(), false)].into());
+        assert_eq!(speed_by_model(&db.conn, "claude_code").await.get("claude-opus-5-5"), Some(&None));
+        assert!(speed_by_model(&db.conn, "codex").await["gpt-5.5"].is_some());
+        // Once only.
+        write_json(&db.conn, &model_speed_key("claude_code"), &speeds).await;
+        move_fast_learned_as_speed(&db.conn).await;
+        assert!(speed_by_model(&db.conn, "claude_code").await["claude-opus-5-5"].is_some());
+
+        // The live payload: the Fast switch, no Speed row, set with on/off, learned as fast.
+        let mut live = claude("default");
+        live.retain(|o| o.id != "fast");
+        live.push(claude_fast_select());
+        let p = project(&live);
+        assert_eq!(p.fast, Some(false));
+        assert!(p.speed.is_none());
+        let on = OptionsRequest {
+            fast: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&live, &on).unwrap(), sets(&[("fast", "on")]));
+        let learned = learn_model_fast(BTreeMap::new(), &live);
+        assert_eq!(learned.get("opus[1m]"), Some(&true));
+        assert!(learn_model_speed(ModelEfforts::new(), &live)["opus[1m]"].is_none());
     }
 
     #[test]
