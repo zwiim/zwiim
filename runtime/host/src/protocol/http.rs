@@ -760,10 +760,14 @@ pub async fn agent_list(
         };
         // A supported agent that has not run here yet: learn its options so a
         // first session can choose them too.
-        // Also once where the agent's models' speeds were never kept.
+        // Also once where the agent's models' speeds were never kept, or its
+        // catalog lacks the fast mode a model is known to offer.
         let can_learn = reason.is_none() && managed.is_some();
         let relearn = match (can_learn && options.is_some(), crate::session_options::agent_name(agent)) {
-            (true, Some(name)) => crate::session_options::needs_speed_relearn(&state.db.conn, &name).await,
+            (true, Some(name)) => {
+                crate::session_options::needs_speed_relearn(&state.db.conn, &name).await
+                    | crate::session_options::needs_fast_relearn(&state.db.conn, &name).await
+            }
             _ => false,
         };
         if can_learn && (options.is_none() || relearn) {

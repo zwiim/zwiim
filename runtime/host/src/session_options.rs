@@ -842,6 +842,29 @@ pub async fn needs_speed_relearn(db: &DatabaseConnection, agent: &str) -> bool {
     true
 }
 
+fn fast_relearn_key(agent: &str) -> String {
+    format!("zwiim.agent_fast_relearn_asked:{agent}")
+}
+
+/// Whether `agent`'s options should be learned again so its catalog has fast
+/// mode: a model is known to offer it but the catalog, saved before a model's
+/// fast mode was kept in it, has none. True once per agent.
+pub async fn needs_fast_relearn(db: &DatabaseConnection, agent: &str) -> bool {
+    let Some(catalog) = agent_catalog(db, agent).await else {
+        return false;
+    };
+    if fast_toggle(&catalog).is_some() || !fast_by_model(db, agent).await.values().any(|on| *on) {
+        return false;
+    }
+    if app_metadata_service::get_value(db, &fast_relearn_key(agent)).await.ok().flatten().is_some() {
+        return false;
+    }
+    if let Err(e) = app_metadata_service::upsert_value(db, &fast_relearn_key(agent), "true").await {
+        tracing::warn!(agent, error = %e, "[zwiim] could not record the fast mode relearn");
+    }
+    true
+}
+
 /// Each model's kept option, as the choice a client shows.
 fn choices(kept: ModelEfforts) -> BTreeMap<String, Option<ChoiceOption>> {
     kept.into_iter()
@@ -2829,5 +2852,21 @@ pub(crate) mod tests {
         };
         let view = idle_view(&db.conn, "claude_code", &on_haiku, None).await.unwrap();
         assert_eq!(project(&view).fast, None);
+    }
+
+    /// A catalog saved before a model's fast mode was kept in it has none though a model is known to offer it:
+    /// the agent is asked once to learn its options again.
+    #[tokio::test]
+    async fn a_catalog_missing_a_known_fast_mode_is_learned_again_once() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "claude_code", &claude_on_haiku()).await;
+        assert!(!needs_fast_relearn(&db.conn, "claude_code").await, "no model offers it");
+        let fast: BTreeMap<String, bool> = [("opus[1m]".to_string(), true), ("haiku".to_string(), false)].into();
+        write_json(&db.conn, &model_fast_key("claude_code"), &fast).await;
+        assert!(needs_fast_relearn(&db.conn, "claude_code").await);
+        assert!(!needs_fast_relearn(&db.conn, "claude_code").await, "asked once");
+        // A catalog with fast mode never asks.
+        remember_agent_report(&db.conn, "codex", &with_fast(claude("default"), false)).await;
+        assert!(!needs_fast_relearn(&db.conn, "codex").await);
     }
 }
