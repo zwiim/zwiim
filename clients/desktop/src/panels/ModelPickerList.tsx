@@ -163,8 +163,8 @@ export function Marked({ text, query }: { text: string; query: string }) {
 
 function Group({ id, label, aside, children }: { id: string; label: ReactNode; aside?: ReactNode; children: ReactNode }) {
   return (
-    <div role="group" aria-labelledby={id}>
-      <div id={id} role="presentation" className="text-muted-foreground flex items-baseline gap-1.5 px-2.5 pt-2.5 pb-0.5 text-2xs font-medium">
+    <div role="group" aria-labelledby={id} className={subgrid}>
+      <div id={id} role="presentation" className="text-muted-foreground col-span-full flex items-baseline gap-1.5 px-2.5 pt-2.5 pb-0.5 text-2xs font-medium">
         {label}
         {aside}
       </div>
@@ -177,7 +177,13 @@ const SETTING_KIND = { mode: "Mode", plan: "Mode", effort: "Thinking", fast: "Sp
 
 type Handlers = { onHover(e: Entry): void; onPick(e: Entry): void; onStar(e: Entry): void };
 
-const row = "flex min-h-9 items-center gap-3 rounded-control px-2.5";
+/**
+ * The list's columns: name (as wide as the longest, at most 200px), purpose, star, ✓. Rows share them through
+ * subgrid, so every purpose starts on one edge, close to the names, whatever the agent's names are.
+ */
+const columns = "grid grid-cols-[fit-content(200px)_minmax(0,1fr)_auto_auto] gap-x-3";
+const subgrid = "col-span-full grid grid-cols-subgrid";
+const row = "min-h-9 items-center rounded-control px-2.5";
 const keyRing = "ring-brand ring-[1.5px] ring-inset";
 
 /**
@@ -227,7 +233,7 @@ const Row = memo(
           aria-label={`${kind}: ${e.label}${e.description ? `, ${e.description}` : ""}${selected ? ", on" : ""}`}
           onPointerMove={() => !active && h.current.onHover(e)}
           onClick={() => h.current.onPick(e)}
-          className={cn(row, "hover:bg-muted cursor-default", active && "bg-muted", active && ring && keyRing)}
+          className={cn(row, "col-span-full flex gap-3 hover:bg-muted cursor-default", active && "bg-muted", active && ring && keyRing)}
         >
           <span className="text-muted-foreground w-14 shrink-0 text-2xs">{kind}</span>
           <span className="text-foreground shrink-0 text-ui font-medium">
@@ -260,19 +266,20 @@ const Row = memo(
         onClick={() => !e.blocked && h.current.onPick(e)}
         className={cn(
           row,
-          "group/row w-full cursor-default",
+          subgrid,
+          "group/row cursor-default",
           e.blocked ? "opacity-50" : "hover:bg-muted",
           active && !e.blocked && "bg-muted",
           active && ring && keyRing,
         )}
       >
-        <span ref={nameEl} className="text-foreground max-w-[200px] min-w-24 shrink-0 truncate text-ui font-medium">
+        <span ref={nameEl} className="text-foreground truncate text-ui font-medium">
           <Marked text={e.label} query={query} />
         </span>
-        <span ref={purposeEl} className="text-muted-foreground line-clamp-2 min-w-0 flex-1 py-1.5 text-xs">
+        <span ref={purposeEl} className="text-muted-foreground line-clamp-2 min-w-0 py-1.5 text-xs">
           {e.blocked ?? (e.description && <Marked text={e.description} query={query} />)}
         </span>
-        {e.kind === "model" && (
+        {e.kind === "model" ? (
           <span
             aria-hidden
             data-star
@@ -288,6 +295,8 @@ const Row = memo(
           >
             <Star className={cn("size-[13px]", e.favorite && "fill-current")} />
           </span>
+        ) : (
+          <span aria-hidden />
         )}
         <Check aria-hidden className={cn("text-brand size-3.5 shrink-0", !selected && "invisible")} />
       </div>
@@ -301,7 +310,7 @@ const Row = memo(
       .filter(Boolean)
       .join(" · ");
     return (
-      <Tooltip content={tip} className="flex w-full">
+      <Tooltip content={tip} className={subgrid}>
         {option}
       </Tooltip>
     );
@@ -377,7 +386,7 @@ export function ModelList({
       );
     }
     return (
-      <div id={listId} role="listbox" aria-label="Results">
+      <div id={listId} role="listbox" aria-label="Results" className={columns}>
         {groups.map((g) => (
           <Group
             key={g.id}
@@ -392,9 +401,9 @@ export function ModelList({
     );
   }
   return (
-    <div id={listId} role="listbox" aria-label={`${browsed.name} models`}>
+    <div id={listId} role="listbox" aria-label={`${browsed.name} models`} className={columns}>
       {models.map(render)}
-      {note && <p className="text-muted-foreground px-2.5 py-4 text-center text-xs">{note}</p>}
+      {note && <p className="text-muted-foreground col-span-full px-2.5 py-4 text-center text-xs">{note}</p>}
     </div>
   );
 }
