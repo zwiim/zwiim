@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -1235,7 +1244,7 @@ function WorkspaceRow(props: RowProps) {
   const movable = moves.canMove && !w.removed;
   const line = lineAt(moves.over, source);
   // A repository being dragged takes its worktrees with it, so they look picked up together: one block in
-  // the selected row's fill, which is also the drag's image. A state change, not motion.
+  // the selected row's fill where it was, and one solid card under the pointer (`liftCard`). A state change, not motion.
   const block = useRef<HTMLDivElement>(null);
   const lifted = isRoot && moves.lifted?.kind === "workspace" && moves.lifted.id === w.workspace_id;
 
@@ -1256,7 +1265,8 @@ function WorkspaceRow(props: RowProps) {
           props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
           movable && moves.canDrag && "cursor-grab",
         )}
-        {...(!w.removed && moves.dragProps(source, label, isRoot ? block : undefined))}
+        {...(!w.removed &&
+          moves.dragProps(source, label, isRoot ? (e) => block.current && liftCard(block.current, e) : undefined))}
       >
         {movable && moves.canDrag && <DragGrip />}
         {isRoot &&
@@ -1463,6 +1473,45 @@ function WorkspaceRow(props: RowProps) {
 const CHILD_INDENT = "pl-6";
 function ChildStep() {
   return <span aria-hidden className="size-3.5 shrink-0" />;
+}
+
+/**
+ * The drag's image for a repository: a copy of it and its worktrees on one solid card. The browser snapshots
+ * the image inside `dragstart`, before React draws the block's own fill, and that fill is translucent, so the
+ * block itself would leave rows on nothing. The card is the sidebar's opaque surface under the selected row's
+ * fill, raised (`shadow-pop`, a hairline ring), with room round it for the shadow. It sits behind the page for
+ * the snapshot and goes on the next frame, or at the drag's end.
+ */
+export function liftCard(block: HTMLElement, e: DragEvent<HTMLElement>) {
+  if (!e.dataTransfer.setDragImage) return;
+  const at = block.getBoundingClientRect();
+  const copy = block.cloneNode(true) as HTMLElement;
+  // A copy, not the rows: nothing in it is found, focused, read or clicked.
+  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("[data-testid], [id]")]) {
+    el.removeAttribute("data-testid");
+    el.removeAttribute("id");
+  }
+  copy.className = "";
+  const card = document.createElement("div");
+  card.className =
+    "bg-sidebar text-sidebar-foreground rounded-control shadow-pop border border-transparent bg-[linear-gradient(var(--sidebar-accent),var(--sidebar-accent))]";
+  card.style.width = `${at.width}px`;
+  card.append(copy);
+  const frame = document.createElement("div");
+  frame.className = "pointer-events-none fixed -z-10 p-3";
+  frame.dataset.dragImage = "";
+  frame.setAttribute("aria-hidden", "true");
+  frame.inert = true;
+  frame.style.top = `${at.top}px`;
+  frame.style.left = `${at.left}px`;
+  frame.append(card);
+  document.body.append(frame);
+  // The frame's padding: the pointer keeps its place on the card.
+  const pad = 12;
+  e.dataTransfer.setDragImage(frame, e.clientX - at.left + pad, e.clientY - at.top + pad);
+  const drop = () => frame.remove();
+  requestAnimationFrame(drop);
+  e.currentTarget.addEventListener("dragend", drop, { once: true });
 }
 
 /** A muted row standing for history folded beneath a repository. */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   buildSidebarTree,
   groupOf,
@@ -242,8 +242,8 @@ export function useLayoutMoves(args: {
       const target = latest && stepTarget(latest, source, by);
       if (target) void move(source, label, target, { focus: true });
     },
-    /** `block`: what moves with the row (a repository and its worktrees), drawn as the drag's image. */
-    dragProps(source: LayoutRef, label: string, block?: RefObject<HTMLElement | null>) {
+    /** `onLift`: draws the drag's image, for a row that carries more than itself (a repository and its worktrees). */
+    dragProps(source: LayoutRef, label: string, onLift?: (e: DragEvent<HTMLElement>) => void) {
       return {
         draggable: canDrag,
         onDragStart(e: DragEvent<HTMLElement>) {
@@ -252,11 +252,7 @@ export function useLayoutMoves(args: {
           // WebKit starts no drag without data. Over a row only `dragging` is read.
           e.dataTransfer.setData("text/plain", label);
           e.dataTransfer.effectAllowed = "move";
-          const image = block?.current;
-          if (image && image !== e.currentTarget && e.dataTransfer.setDragImage) {
-            const at = image.getBoundingClientRect();
-            e.dataTransfer.setDragImage(image, e.clientX - at.left, e.clientY - at.top);
-          }
+          onLift?.(e);
         },
         onDragEnd: endDrag,
       };
