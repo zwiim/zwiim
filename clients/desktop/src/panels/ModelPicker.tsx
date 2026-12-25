@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { useOpenAgents } from "@/panels/agents/open";
 import { AgentChips } from "./ModelPickerAgents";
 import { buildSections, ModelList, type Entry } from "./ModelPickerList";
-import { PickerSettings } from "./ModelPickerSettings";
+import { PickerSettings, type Leave } from "./ModelPickerSettings";
 import { newChatFor, thinkingFor, type Draft } from "./model-picker-state";
 import { modeIcon } from "./OptionsBar";
 
@@ -106,8 +106,9 @@ function tabbable(root: HTMLElement | null): HTMLElement[] {
 /**
  * The composer's agent, model, effort, fast mode and mode, as one chip that
  * opens a panel: a search over every agent's models and the chat's settings,
- * a row of agent chips, the browsed agent's models, and under a divider
- * Thinking, Fast and Mode. While another agent is browsed, the settings are
+ * a row of agent chips, the browsed agent's models, and under a divider the
+ * settings, one row each (Thinking, Mode and Speed open side menus; Fast and
+ * Plan mode are switches). While another agent is browsed, the settings are
  * the ones a chat with it would start with. Picking its model starts that
  * agent (`onAgent`) in a session that has not run, or, in one that has, asks
  * in place and then opens a new chat with it (`onNewChat`); this one stays.
@@ -157,6 +158,8 @@ export function ModelPicker({
   /** Narrower than its 500px where its column is (null: the full width). */
   const [maxWidth, setMaxWidth] = useState<number | null>(null);
   const [place, setPlace] = useState<{ up: boolean; maxHeight: number } | null>(null);
+  /** The edges the panel, and the side menus of its settings, stay within. */
+  const [bounds, setBounds] = useState<{ left: number; right: number } | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
@@ -166,6 +169,8 @@ export function ModelPicker({
   const [asking, setAsking] = useState(false);
   /** The highlight ring shows only once the arrows have moved it. */
   const [keyed, setKeyed] = useState(false);
+  /** Focus is away from the search (on a setting, a chip): the list's highlight steps back. */
+  const [away, setAway] = useState(false);
   const [, setFavorites] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -259,6 +264,7 @@ export function ModelPicker({
     const bounds = el ? panelBounds(el) : { left: 0, right: window.innerWidth };
     const end = !!rect && alignsEnd(rect, bounds.right, bounds.left);
     setAlignEnd(end);
+    setBounds(bounds);
     // 8px short of the edge it grows toward; an unmeasured chip (no size) keeps the full width.
     const room = rect && rect.width > 0 ? (end ? rect.right - bounds.left : bounds.right - rect.left) - 8 : null;
     setMaxWidth(room !== null && room < PANEL_WIDTH ? room : null);
@@ -405,6 +411,21 @@ export function ModelPicker({
     if (plan != null) onChange({ plan: !plan });
   }
 
+  /** Moves the list's highlight to `next` with the keyboard, in view. */
+  function highlight(next: Entry | undefined) {
+    setKeyed(true);
+    if (next) setAct(next.id);
+    // While asking, the highlighted model is the one the new chat starts with.
+    if (asking && next?.kind === "model" && next.model) setDraft((d) => ({ ...d, model: next.model! }));
+    document.getElementById(next?.id ?? "")?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  /** The arrows left the settings' rows: back to the list, at its first row from below them, its last from above. */
+  function backToList(from: Leave) {
+    searchEl.current?.focus();
+    highlight(from === "down" ? nav[0] : nav[nav.length - 1]);
+  }
+
   function onPanelKey(e: KeyboardEvent<HTMLDivElement>) {
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === "Tab") {
@@ -423,13 +444,15 @@ export function ModelPicker({
     if (e.target !== searchEl.current) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setKeyed(true);
+      const down = e.key === "ArrowDown";
       const at = nav.findIndex((x) => x.id === activeId);
-      const next = nav[(at + (e.key === "ArrowDown" ? 1 : -1) + nav.length) % nav.length];
-      if (next) setAct(next.id);
-      // While asking, the highlighted model is the one the new chat starts with.
-      if (asking && next?.kind === "model" && next.model) setDraft((d) => ({ ...d, model: next.model! }));
-      document.getElementById(next?.id ?? "")?.scrollIntoView?.({ block: "nearest" });
+      // Past the list's last row (or its first) the arrows go on into the settings' rows.
+      const rows = [...(dialog.current?.querySelectorAll<HTMLElement>("[data-setting-row]") ?? [])];
+      if (rows.length && (down ? at === nav.length - 1 : at <= 0)) {
+        (down ? rows[0] : rows[rows.length - 1])!.focus();
+        return;
+      }
+      highlight(nav[(at + (down ? 1 : -1) + nav.length) % nav.length]);
     } else if (e.key === "Enter") {
       if (e.nativeEvent.isComposing) return;
       e.preventDefault();
@@ -525,6 +548,7 @@ export function ModelPicker({
             data-state={panel.state}
             data-align={alignEnd ? "end" : "start"}
             onKeyDown={onPanelKey}
+            onFocus={(e) => setAway(e.target !== searchEl.current)}
             onPointerMove={() => keyed && setKeyed(false)}
             style={
               {
@@ -594,7 +618,7 @@ export function ModelPicker({
                 sections={sections}
                 listId={listId}
                 query={query}
-                activeId={activeId}
+                activeId={away ? null : activeId}
                 keyed={keyed}
                 contextSize={contextSize}
                 inUse={{ agent, model: model?.current ?? null }}
@@ -617,10 +641,12 @@ export function ModelPicker({
                 onSpeed={(v) => setDraft((d) => ({ ...d, speed: v }))}
                 onMode={(m) => setDraft((d) => ({ ...d, mode_id: m }))}
                 onPlan={(on) => setDraft((d) => ({ ...d, plan: on }))}
+                onLeave={backToList}
+                bounds={bounds}
               >
                 {asking && (
-                  <div className="bg-card text-muted-foreground mt-1.5 flex items-center gap-2 rounded-popover py-1.5 pr-2 pl-3 text-xs">
-                    <p className="min-w-0 flex-1">
+                  <div className="picker-row bg-card text-muted-foreground mt-1">
+                    <p className="min-w-0 flex-1 truncate">
                       <span className="text-foreground font-medium">Starts a new chat with {browsed.name}.</span> This one stays.
                     </p>
                     <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={cancelNewChat}>
@@ -645,6 +671,10 @@ export function ModelPicker({
                 onSpeed={pickSpeed}
                 onMode={pickMode}
                 onPlan={togglePlan}
+                onLeave={backToList}
+                bounds={bounds}
+                // The composer's keys cycle this chat's settings; the New Worktree dialog has none.
+                hints={handle ? { effort: shortcutHint("cycle-effort"), mode: shortcutHint("cycle-mode") } : null}
               />
             )}
             <div role="status" aria-live="polite" className="sr-only">

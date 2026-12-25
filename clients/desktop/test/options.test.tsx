@@ -80,18 +80,18 @@ const chip = () => screen.getByRole("button", { name: /^[^,]+ mode, / }) as HTML
 const composerBox = () => screen.getByTestId("composer").querySelector("textarea")!;
 const dialog = () => screen.getByRole("dialog", { name: "Agent, model and mode" });
 
-/** Opens the picker and returns the Thinking radio for `item`. */
-function pick(row: "Thinking", item: string) {
+/** Opens the picker and a setting's side menu, and returns its value named `item`. */
+function pick(row: "Thinking" | "Mode", item: string) {
   if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
-  return within(within(dialog()).getByRole("radiogroup", { name: row })).queryByRole("radio", { name: item });
+  if (!within(dialog()).queryByRole("menu", { name: row }))
+    fireEvent.click(within(dialog()).getByRole("button", { name: new RegExp(`^${row}: `) }));
+  const menu = within(dialog()).getByRole("menu", { name: row });
+  return within(menu).getAllByRole("menuitemradio").find((r) => r.getAttribute("aria-label") === item) ?? null;
 }
 
 /** Opens the picker and picks the agent's mode labelled `label`. */
 function pickMode(label: string) {
-  if (!screen.queryByRole("dialog", { name: "Agent, model and mode" })) fireEvent.click(chip());
-  fireEvent.click(within(dialog()).getByRole("button", { name: /^Mode: / }));
-  const menu = within(dialog()).getByRole("menu", { name: "Mode" });
-  fireEvent.click(within(menu).getAllByRole("menuitem").find((r) => r.getAttribute("aria-label") === label)!);
+  fireEvent.click(pick("Mode", label)!);
 }
 
 /** Opens the picker and returns the model row whose name starts with `name`. */
