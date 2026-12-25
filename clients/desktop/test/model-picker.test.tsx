@@ -472,7 +472,7 @@ describe("model picker", () => {
     expect(document.activeElement).toBe(row);
   });
 
-  it("opens a side menu beside the panel, level with its row and on screen; left without room on the right, over the panel without room either side", () => {
+  it("opens a side menu on the panel's right, level with its row and in the window, and never flips left", () => {
     const at = { panel: { left: 100, right: 600 }, width: 1280 };
     const r = (left: number, top: number, width: number, height: number) =>
       ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
@@ -504,16 +504,20 @@ describe("model picker", () => {
       // Right of the panel; its first item level with the row (700 − 300 − 5), lifted 3px to end 8px above the window's foot.
       expect(menu().className).toContain("left-full");
       expect(menu().style.top).toBe("392px");
-      // A panel near the window's right edge: the menu opens on its left.
+      expect(menu().style.left).toBe("");
+      // Inside a chat column far narrower than the window, still on the right, over what is beside it.
+      cleanup();
+      render(<div data-shell-center="">{picker()}</div>);
+      fireEvent.click(settingRow("Thinking"));
+      expect(menu().className).toContain("left-full");
+      expect(menu().style.left).toBe("");
+      // A panel near the window's right edge, with room on its left: still the right, over the panel's own edge,
+      // the menu's right edge 8px in from the window's.
       at.panel = { left: 400, right: 900 };
       viewport(1000);
       reopen();
-      expect(menu().className).toContain("right-full");
-      // No room either side: over the panel, its right edge 8px in from the window's.
-      at.panel = { left: 100, right: 600 };
-      viewport(700);
-      reopen();
-      expect(menu().style.left).toBe(`${700 - 8 - 256 - 100}px`);
+      expect(menu().className).not.toContain("right-full");
+      expect(menu().style.left).toBe(`${1000 - 8 - 256 - 400}px`);
     } finally {
       rects.mockRestore();
       parent.mockRestore();

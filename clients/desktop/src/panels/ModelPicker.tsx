@@ -158,8 +158,6 @@ export function ModelPicker({
   /** Narrower than its 500px where its column is (null: the full width). */
   const [maxWidth, setMaxWidth] = useState<number | null>(null);
   const [place, setPlace] = useState<{ up: boolean; maxHeight: number } | null>(null);
-  /** The edges the panel, and the side menus of its settings, stay within. */
-  const [bounds, setBounds] = useState<{ left: number; right: number } | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState(agent);
   const [act, setAct] = useState<string | null>(null);
@@ -264,7 +262,6 @@ export function ModelPicker({
     const bounds = el ? panelBounds(el) : { left: 0, right: window.innerWidth };
     const end = !!rect && alignsEnd(rect, bounds.right, bounds.left);
     setAlignEnd(end);
-    setBounds(bounds);
     // 8px short of the edge it grows toward; an unmeasured chip (no size) keeps the full width.
     const room = rect && rect.width > 0 ? (end ? rect.right - bounds.left : bounds.right - rect.left) - 8 : null;
     setMaxWidth(room !== null && room < PANEL_WIDTH ? room : null);
@@ -642,7 +639,6 @@ export function ModelPicker({
                 onMode={(m) => setDraft((d) => ({ ...d, mode_id: m }))}
                 onPlan={(on) => setDraft((d) => ({ ...d, plan: on }))}
                 onLeave={backToList}
-                bounds={bounds}
               >
                 {asking && (
                   <div className="picker-row bg-card text-muted-foreground mt-1">
@@ -672,7 +668,6 @@ export function ModelPicker({
                 onMode={pickMode}
                 onPlan={togglePlan}
                 onLeave={backToList}
-                bounds={bounds}
                 // The composer's keys cycle this chat's settings; the New Worktree dialog has none.
                 hints={handle ? { effort: shortcutHint("cycle-effort"), mode: shortcutHint("cycle-mode") } : null}
               />

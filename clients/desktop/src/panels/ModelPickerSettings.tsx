@@ -33,7 +33,6 @@ export function PickerSettings({
   modes,
   plan,
   hints = null,
-  bounds,
   onEffort,
   onFast,
   onSpeed = () => {},
@@ -55,8 +54,6 @@ export function PickerSettings({
   plan: boolean | null;
   /** The composer's keys that cycle effort and mode, shown on their rows; null where they don't apply. */
   hints?: { effort: string; mode: string } | null;
-  /** The edges a side menu stays within (the chat column's); the window's without them. */
-  bounds?: { left: number; right: number } | null;
   onEffort(value: string): void;
   onFast(on: boolean): void;
   onSpeed?(value: string): void;
@@ -89,7 +86,6 @@ export function PickerSettings({
           label="Thinking"
           value={level?.label ?? effort ?? "Default"}
           hint={hints?.effort}
-          bounds={bounds}
           items={thinking.levels.map((l) => ({
             value: l.value,
             label: l.label,
@@ -114,7 +110,6 @@ export function PickerSettings({
           valueClass={fullAccess ? "text-brand" : shownMode?.kind === MODE_KIND.plan ? "text-plan" : undefined}
           icon={<ModeIcon aria-hidden className="size-3.5 shrink-0" />}
           hint={hints?.mode}
-          bounds={bounds}
           menuClass="w-80"
           items={modes.values.map((v) => ({ value: v.value, label: v.label, detail: v.description, kind: v.kind }))}
           current={modes.current}
@@ -125,7 +120,6 @@ export function PickerSettings({
         <SubmenuRow
           label="Speed"
           value={speed.values.find((v) => v.value === speed.current)?.label ?? speed.current}
-          bounds={bounds}
           menuClass="w-72"
           items={speed.values.map((v) => ({ value: v.value, label: v.label, detail: v.description }))}
           current={speed.current}
@@ -171,7 +165,7 @@ interface Item {
 
 /**
  * A setting with a few values: the row shows the one in effect and ›, and opens a side menu of all of them
- * beside the panel (right, or left where the right has no room), level with the row and kept on screen.
+ * on the panel's right, level with the row and kept in the window.
  */
 function SubmenuRow({
   label,
@@ -179,7 +173,6 @@ function SubmenuRow({
   valueClass,
   icon,
   hint,
-  bounds,
   menuClass = "w-64",
   items,
   current,
@@ -190,7 +183,6 @@ function SubmenuRow({
   valueClass?: string;
   icon?: ReactNode;
   hint?: string;
-  bounds?: { left: number; right: number } | null;
   menuClass?: string;
   items: Item[];
   current: string | null;
@@ -199,8 +191,8 @@ function SubmenuRow({
   const [open, setOpen] = useState(false);
   /** Opened from the keyboard: focus goes to the value in effect. */
   const [keyed, setKeyed] = useState(false);
-  /** Where it opens against the panel; `left` (from the panel's left edge) where neither side has room. */
-  const [place, setPlace] = useState<{ side: "left" | "right"; top: number; left?: number } | null>(null);
+  /** Where it opens against the panel; `left` (from the panel's left edge) where the window has no room on its right. */
+  const [place, setPlace] = useState<{ top: number; left?: number } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
 
@@ -209,26 +201,29 @@ function SubmenuRow({
     setOpen(true);
   }
 
-  // Beside the panel (the row's positioned box), its first item level with the row, flipped and clamped to stay in
-  // view; with no room on either side (a narrow column) it lies over the panel's own right edge. A closed menu keeps
-  // its place while it fades.
+  // Always on the panel's right (the row's positioned box), over whatever is beside it, its first item level with
+  // the row and kept in the window; where the window has no room on the right it lies over the panel's own right
+  // edge. It never flips left, so a setting's menu opens the same way everywhere. A closed menu keeps its place
+  // while it fades.
   useLayoutEffect(() => {
     if (!open) return;
-    const row = anchor.current;
-    const menu = document.getElementById(id);
-    const box = row?.offsetParent?.getBoundingClientRect();
-    if (!row || !menu || !box) return;
-    const r = row.getBoundingClientRect();
-    const m = menu.getBoundingClientRect();
-    const left = (bounds?.left ?? 0) + SIDE_EDGE;
-    const right = (bounds?.right ?? window.innerWidth) - SIDE_EDGE;
-    const roomRight = right - box.right - SIDE_GAP;
-    const roomLeft = box.left - SIDE_GAP - left;
-    let top = r.top - box.top - SIDE_INSET;
-    top = Math.max(top - Math.max(0, box.top + top + m.height - (window.innerHeight - SIDE_EDGE)), SIDE_EDGE - box.top);
-    if (roomRight >= m.width || roomLeft >= m.width) setPlace({ side: roomRight >= m.width ? "right" : "left", top });
-    else setPlace({ side: "right", top, left: Math.max(left, right - m.width) - box.left });
-  }, [open, id, bounds]);
+    const fit = () => {
+      const row = anchor.current;
+      const menu = document.getElementById(id);
+      const box = row?.offsetParent?.getBoundingClientRect();
+      if (!row || !menu || !box) return;
+      const r = row.getBoundingClientRect();
+      const m = menu.getBoundingClientRect();
+      const right = window.innerWidth - SIDE_EDGE;
+      let top = r.top - box.top - SIDE_INSET;
+      top = Math.max(top - Math.max(0, box.top + top + m.height - (window.innerHeight - SIDE_EDGE)), SIDE_EDGE - box.top);
+      const fits = box.right + SIDE_GAP + m.width <= right;
+      setPlace({ top, left: fits ? undefined : Math.max(SIDE_EDGE, right - m.width) - box.left });
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [open, id]);
 
   useEffect(() => {
     if (!open || !keyed) return;
@@ -272,7 +267,7 @@ function SubmenuRow({
         id={id}
         open={open}
         anchor={anchor}
-        side={place?.side ?? "right"}
+        side="right"
         align="start"
         label={label}
         style={place ? { top: place.top, ...(place.left !== undefined && { left: place.left, marginLeft: 0 }) } : undefined}

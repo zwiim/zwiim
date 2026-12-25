@@ -1313,9 +1313,10 @@ where one disagrees with the sections above, the sections above win.
   grouped by agent (others marked "new chat"), and the chat's matching
   settings last. The settings, each a row and only where offered: **Thinking**
   `›`, **Mode** `›`, **Speed** `›`, then the switch rows **Fast** and **Plan
-  mode**. A `›` row shows the value in effect and opens a side menu beside the
-  panel (right, or left without room there; level with the row and kept on
-  screen) listing every value with a `brand` `✓` on the current one. Thinking
+  mode**. A `›` row shows the value in effect and opens a side menu on the
+  panel's right, always (never flipped; over whatever is beside the panel, or
+  over the panel's own right edge where the window ends; level with the row)
+  listing every value with a `brand` `✓` on the current one. Thinking
   lists the levels on offer; ones the model can't use are closed, with the
   reason. Mode lists the agent's own modes under its own names, each with a
   24px icon tile and its description on one line; the full-access modes sit
