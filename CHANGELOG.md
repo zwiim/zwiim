@@ -20,6 +20,7 @@ the version; its store build numbers are listed under Compatibility.
 - Phone: the mode control lists each agent's own modes; turning on an agent's full-access mode asks first.
 
 ### Fixed
+- Desktop: the sidebar's Workspaces tree gives names their room. A row's actions (⋯, +, archive, new worktree) take no width until it is hovered or holds keyboard focus, so worktree names no longer cut at about eight characters, and the branch or session count gives way to them while they show. A row's tooltip carries its whole name, its branch and its session count. Every repository has an icon, so names line up at every level and no longer move when an agent starts. The session count is readable (it was faint) and, with a group's count, says what it counts to a screen reader; needs you keeps a halo, so it is not told from failed by colour alone.
 - Desktop: the model picker opens on the model in use instead of its top, keeps the agent tabs in place while the models scroll, fades the list's edge where there is more, keeps unavailable agents' names readable, and lays every row out alike: a model shows its effort beside its name, and Thinking, Mode and Speed are rows that open a side menu of every value, with Fast and Codex's Plan mode as switch rows.
 
 ### Security

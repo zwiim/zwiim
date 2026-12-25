@@ -1189,10 +1189,16 @@ scoped per surface, so one surface's `.row` never styles another's.
    on you". **Workspaces** has no New session button: a session starts in a
    worktree, from the + on its row (on hover, on focus and while it is selected),
    from the tab bar's + or with ⌘N in the worktree shown (from the overlay drawer
-   the row's + also closes it). Then the Workspaces caption with +, and the tree: a repository row (medium, its branch in mono 11px) with
-   its worktrees under it, indented, no rail, each in the UI face with a status
-   dot (a ring when idle) and its session count in `faint` 12px. Sessions stay
-   as center tabs.
+   the row's + also closes it). Then the Workspaces caption with +, and the tree: a repository row (medium, a 14px FolderGit2, or
+   Folder for a plain folder, its branch in mono 11px) with its worktrees under it, indented one 12px
+   step, no rail, each in the UI face with a 14px branch icon, a status dot (a ring when idle, a halo
+   when it needs you) and its session count in `muted-foreground` 12px. Icons share one column and names
+   another at every level; the working mark takes the icon's place, so nothing moves. Fold chevrons are
+   24px wide. A row's actions (⋯, +, archive, New worktree) take no width until the row is hovered or
+   holds keyboard focus (the selected worktree's + always shows); while they show, the branch or count
+   gives way to them. The row's tooltip carries the whole name, its branch and its count, and the count
+   is in the row's name for screen readers ("pune 2 sessions, 1 needs you"; a group's "3 workspaces").
+   Sessions stay as center tabs.
 4. The sidebar's foot sits under a hairline: the Updates card, Automations,
    Settings (⌘,) and the account, which names the host it shows ("Local · this
    Mac"). The collapsed rail keeps Show, New session and Search at its top, and Settings and the account at
