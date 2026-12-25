@@ -17,12 +17,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { randomUUID } from "expo-crypto";
 import {
+  currentMode,
   isClientError,
+  isFullAccess,
   largeFolderDetails,
+  modesOf,
   supportsFreeSessions,
   type LargeFolderDetails,
+  type ModeValue,
   type PromptBlock,
-  type SessionMode,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
 import { pickFiles, pickPhotos } from "../attachments/native";
@@ -30,11 +33,12 @@ import { UPLOAD_FAILED_MESSAGE } from "../attachments/pending";
 import { usePendingAttachments } from "../attachments/usePendingAttachments";
 import { useCurrentHost, useHostState } from "../app/hooks";
 import type { RootStack } from "../app/navigation";
+import { confirmTitle } from "../sessions/controls";
 import {
-  MODE_LABELS,
   agentNote,
   canStart,
   choiceLabel,
+  confirmBeforeStart,
   choiceValue,
   defaultAgent,
   draftLost,
@@ -59,6 +63,7 @@ import { radius, SHEET_LIST_MAX, space, TAP, type } from "../ui/tokens";
 import { useTheme } from "../ui/theme";
 import { worktreeError } from "../host/workspace";
 import { useHostName } from "./HostFrame";
+import { modeIcon } from "./SessionControls";
 import { GithubProjects, NewWorkspaceChooser, useCanClone, useStartedClones } from "./github";
 import { LargeFolder, WorkspaceTree } from "./workspaces";
 import { COPY } from "../constants";
@@ -81,9 +86,14 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const [picks, setPicks] = useState<StartPicks>({});
   const [prompt, setPrompt] = useState("");
   const [picking, setPicking] = useState<Picking>(null);
+  /** The agent's full-access mode waiting for a yes. */
+  const [confirming, setConfirming] = useState<ModeValue | null>(null);
+  /** The full-access mode said yes to on this screen. */
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  /** The yes asked for comes from Start, which carries on after it. */
+  const [startAfter, setStartAfter] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const { height } = useWindowDimensions();
-  const [confirmUnattended, setConfirmUnattended] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [large, setLarge] = useState<LargeFolderDetails | null>(null);
@@ -111,7 +121,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
   const agents = useMemo(() => offeredAgents(state.agents), [state.agents]);
   const agent = agents?.find((a) => a.agent === (agentId ?? defaultAgent(agents))) ?? null;
   const options = startChoices(agent, picks);
-  const mode = modeValue(options, picks.mode);
+  const modes = modesOf(options, view?.compat ?? null);
+  const mode = modeValue(modes, picks.mode_id);
+  const shownMode = currentMode(modes && mode !== null ? { ...modes, current: mode } : null);
+  const fullAccess = isFullAccess(modes, mode ?? undefined);
   // The chosen files stand in for their uploads: enough to say whether Start can go.
   const chosen: PromptBlock[] = attachments.enabled
     ? attachments.files.map((f) => ({ type: "attachment", attachment_id: f.attachment_id ?? f.id }))
@@ -120,8 +133,14 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
 
   const close = () => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Host"));
 
-  const start = async (allowLarge = false) => {
+  const start = async (allowLarge = false, yes: string | null = confirmed) => {
     if (!ready || starting || (target.kind !== "ready" && target.kind !== "new_worktree" && target.kind !== "free")) return;
+    // Starting in the agent's full-access mode asks first, as switching to it does.
+    if (confirmBeforeStart(modes, mode, yes) && shownMode) {
+      setConfirming(shownMode);
+      setStartAfter(true);
+      return;
+    }
     setStarting(true);
     setError(null);
     let workspace: WorkspaceInfo | null = null;
@@ -238,21 +257,29 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
       })),
       choose: (v) => setPicks((p) => ({ ...p, [picking]: v })),
     };
-  } else if (picking === "mode" && options?.mode) {
+  } else if (picking === "mode" && modes) {
     sheet = {
       title: "Mode",
       current: mode,
-      items: options.mode.available.map((m) => ({ value: m, label: MODE_LABELS[m].label, detail: MODE_LABELS[m].hint })),
+      items: modes.values.map((v) => ({
+        value: v.value,
+        label: v.label,
+        detail: v.description,
+        icon: modeIcon(v.kind),
+        tint: isFullAccess(modes, v.value) ? theme.needText : undefined,
+      })),
       choose: (v) => {
-        if (v === "unattended") setConfirmUnattended(true);
-        else setPicks((p) => ({ ...p, mode: v as SessionMode }));
+        const value = modes.values.find((m) => m.value === v);
+        if (value && v !== mode && isFullAccess(modes, v)) setConfirming(value);
+        else setPicks((p) => ({ ...p, mode_id: v }));
       },
     };
   }
   const closeSheet = () => {
     setPicking(null);
+    setConfirming(null);
+    setStartAfter(false);
     setModelQuery("");
-    setConfirmUnattended(false);
   };
   const canClone = useCanClone();
   // This screen's own clone: started with choose: false, so Files keeps its
@@ -261,7 +288,7 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
     const id = job.worktree_id ?? job.workspace_id;
     if (id) setTargetId(id);
     // Close only if the sheet is still showing the New workspace flow (not
-    // reopened for something else, like Model or the unattended confirm).
+    // reopened for something else, like Model or the full-access confirm).
     if (picking === "new" || picking === "github") closeSheet();
   });
   const folder = () => {
@@ -309,11 +336,11 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
                 testID="new-session-effort"
               />
             ) : null}
-            {mode && modeChoosable(options) ? (
+            {shownMode && modeChoosable(modes) ? (
               <Field
                 label="Mode"
-                value={MODE_LABELS[mode].label}
-                color={mode === "unattended" ? theme.needText : theme.fg}
+                value={shownMode.label}
+                color={fullAccess ? theme.needText : theme.fg}
                 onPress={() => setPicking("mode")}
                 testID="new-session-mode"
               />
@@ -338,9 +365,9 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               Model and mode show here after the first {agent.name} session on {name}.
             </T>
           ) : null}
-          {mode === "unattended" ? (
-            <T variant="callout" color={theme.needText} testID="new-session-unattended">
-              Auto: the agent runs commands and edits files without asking.
+          {fullAccess && shownMode ? (
+            <T variant="callout" color={theme.needText} testID="new-session-full-access">
+              {shownMode.label}: the agent runs commands and edits files without asking.
             </T>
           ) : null}
 
@@ -409,7 +436,10 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
       </KeyboardAvoidingView>
 
       <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={pick} onClosed={openPicker} />
-      <Sheet visible={sheet !== null || picking === "workspace" || picking === "new" || picking === "github"} onClose={closeSheet}>
+      <Sheet
+        visible={sheet !== null || confirming !== null || picking === "workspace" || picking === "new" || picking === "github"}
+        onClose={closeSheet}
+      >
         {picking === "workspace" ? (
           <WorkspaceTree
             selected={target.kind === "ready" ? target.workspace.workspace_id : target.kind === "new_worktree" ? target.root.workspace_id : null}
@@ -431,20 +461,24 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
             choose={false}
             onStarted={pending}
           />
-        ) : confirmUnattended ? (
+        ) : confirming ? (
           <>
-            <T variant="title">Turn on Auto?</T>
-            <T color={theme.mut}>The agent will run commands and edit files in this workspace without asking you first.</T>
+            <T variant="title">{confirmTitle(confirming.label)}</T>
+            <T color={theme.mut}>{COPY.fullAccessBody}</T>
             <View style={styles.confirm}>
-              <Button kind="secondary" label="Keep asking" onPress={closeSheet} />
+              <Button kind="secondary" label={COPY.keepAsking} onPress={closeSheet} />
               <Button
                 kind="destructive"
-                label={COPY.turnOnAuto}
+                label={`${COPY.turnOn} ${confirming.label}`}
                 onPress={() => {
-                  setPicks((p) => ({ ...p, mode: "unattended" }));
+                  const yes = confirming.value;
+                  const thenStart = startAfter;
+                  setConfirmed(yes);
+                  setPicks((p) => ({ ...p, mode_id: yes }));
                   closeSheet();
+                  if (thenStart) void start(false, yes);
                 }}
-                testID="new-session-unattended-confirm"
+                testID="new-session-full-access-confirm"
               />
             </View>
           </>
@@ -477,8 +511,9 @@ export function NewSessionScreen({ navigation, route }: NativeStackScreenProps<R
               items={sheet.items}
               current={sheet.current}
               onChoose={(value) => {
+                const asks = picking === "mode" && value !== mode && isFullAccess(modes, value);
                 sheet!.choose(value);
-                if (!(picking === "mode" && value === "unattended")) closeSheet();
+                if (!asks) closeSheet();
               }}
             />
           </>

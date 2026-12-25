@@ -1,18 +1,14 @@
-import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { OptionsRequest, SessionMode, SessionOptions } from "@zwiim/sdk";
+import { ChevronDown, ListChecks, ShieldAlert, ShieldCheck, ShieldEllipsis } from "lucide-react";
+import { askFirstMode, currentMode, isFullAccess, MODE_KIND, type ModesOption, type OptionsRequest } from "@zwiim/sdk";
 import { cn } from "@/lib/utils";
 
-export const MODE_LABEL: Record<SessionMode, string> = {
-  normal: "Ask",
-  plan: "Plan",
-  unattended: "Auto",
-};
-
-export const MODE_ICON: Record<SessionMode, typeof ShieldCheck> = {
-  normal: ShieldCheck,
-  plan: ListChecks,
-  unattended: ShieldAlert,
-};
+/** A mode's icon, by the agent's own kind: plan, auto review, full access, or anything else (untagged too). */
+export function modeIcon(kind: string | null): typeof ShieldCheck {
+  if (kind === MODE_KIND.plan) return ListChecks;
+  if (kind === MODE_KIND.autoReview) return ShieldEllipsis;
+  if (kind === MODE_KIND.fullAccess) return ShieldAlert;
+  return ShieldCheck;
+}
 
 export function ControlSelect({
   label,
@@ -59,32 +55,79 @@ export function ControlSelect({
   );
 }
 
-/** While Auto (unattended) is on, the composer says so and offers the way back. */
-export function UnattendedBanner({
-  options,
+/** Whether the agent plans before it changes anything: its plan mode, or Codex's Plan switch. */
+export function isPlanning(modes: ModesOption | null, plan: boolean | null | undefined): boolean {
+  return currentMode(modes)?.kind === MODE_KIND.plan || plan === true;
+}
+
+/**
+ * While the agent plans, the composer says so and offers the way out: the agent's ask-first mode, or
+ * Codex's Plan switch off. The full-access note takes its place when both are on.
+ */
+export function PlanBanner({
+  modes,
+  plan,
   disabled,
   onChange,
 }: {
-  options: SessionOptions;
+  modes: ModesOption | null;
+  plan: boolean | null | undefined;
   disabled: boolean;
   onChange(request: OptionsRequest): void;
 }) {
-  const mode = options.mode;
-  if (mode?.current !== "unattended") return null;
+  if (!isPlanning(modes, plan) || isFullAccess(modes)) return null;
+  const byMode = currentMode(modes)?.kind === MODE_KIND.plan;
+  const leave: OptionsRequest | null = byMode ? (askFirstMode(modes) ? { mode_id: askFirstMode(modes)!.value } : null) : { plan: false };
+  const label = byMode ? currentMode(modes)!.label : "Plan";
   return (
     <div
-      className="border-brand/30 bg-brand-soft text-brand flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
+      className="border-plan/25 bg-plan-soft text-plan flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
       role="status"
-      data-testid="unattended-banner"
+      data-testid="plan-banner"
     >
-      <ShieldAlert className="size-3.5 shrink-0" />
-      <span className="flex-1">Auto — the agent runs commands and edits files without asking.</span>
-      {mode.available.includes("normal") && (
+      <ListChecks className="size-3.5 shrink-0" />
+      <span className="flex-1">{label} — the agent writes a plan for you to approve before it changes anything.</span>
+      {leave && (
         <button
           type="button"
           className="rounded-sm font-medium underline-offset-2 hover:underline disabled:opacity-50"
           disabled={disabled}
-          onClick={() => onChange({ mode: "normal" })}
+          onClick={() => onChange(leave)}
+        >
+          Leave plan
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** While the agent's full-access mode is on, the composer says so and offers the way back. */
+export function FullAccessBanner({
+  modes,
+  disabled,
+  onChange,
+}: {
+  modes: ModesOption | null;
+  disabled: boolean;
+  onChange(request: OptionsRequest): void;
+}) {
+  if (!isFullAccess(modes)) return null;
+  const label = currentMode(modes)?.label ?? "";
+  const ask = askFirstMode(modes);
+  return (
+    <div
+      className="border-brand/30 bg-brand-soft text-brand flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
+      role="status"
+      data-testid="full-access-banner"
+    >
+      <ShieldAlert className="size-3.5 shrink-0" />
+      <span className="flex-1">{label} — the agent runs commands and edits files without asking.</span>
+      {ask && (
+        <button
+          type="button"
+          className="rounded-sm font-medium underline-offset-2 hover:underline disabled:opacity-50"
+          disabled={disabled}
+          onClick={() => onChange({ mode_id: ask.value })}
         >
           Ask first again
         </button>

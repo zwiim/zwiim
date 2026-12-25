@@ -78,6 +78,9 @@
   --lane-3: #11766a;
   --lane-4: var(--muted-foreground);
   --merged: var(--lane-2);
+  /* Plan mode: the agent plans before it changes anything (composer ring, note, mode chip). */
+  --plan: var(--lane-2);
+  --plan-soft: color-mix(in srgb, var(--lane-2) 10%, transparent);
   --scrim: rgba(10, 12, 14, 0.24);
   --selection: rgba(26, 104, 179, 0.2);
   /* Zwiim code theme (Settings → Appearance → Code theme): the accent, teal and violet on graphite. */
@@ -776,6 +779,8 @@
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);
   --color-brand-halo: var(--brand-halo);
+  --color-plan: var(--plan);
+  --color-plan-soft: var(--plan-soft);
   --color-done: var(--done);
   --color-done-foreground: var(--done-foreground);
   --color-merged: var(--merged);
@@ -898,6 +903,36 @@
     animation: var(--animate-fade-out);
     pointer-events: none;
   }
+}
+
+/* One row of the model picker (DESIGN.md "Composer"): its models, settings and footer share the height, inset,
+   radius and type; `picker-trail` is the right-aligned slot (✓, a shortcut, a value and ›, a switch), which
+   says itself whether it may shrink. */
+@utility picker-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: calc(var(--spacing) * 8);
+  flex-shrink: 0;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  padding-inline: calc(var(--spacing) * 2);
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+  text-align: start;
+  cursor: default;
+  transition-property: background-color, color;
+  transition-duration: 120ms;
+}
+@utility picker-trail {
+  display: flex;
+  margin-inline-start: auto;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  color: var(--color-muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
 }
 
 /* Height expand/collapse without measuring: the row track goes 0fr to 1fr. */

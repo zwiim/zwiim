@@ -20,7 +20,6 @@ const compat = (capabilities: readonly string[] = CLIENT_CAPABILITIES) =>
 const opts = (can_rewind_chat?: boolean) => ({
   model: null,
   effort: null,
-  mode: null,
   ...(can_rewind_chat === undefined ? {} : { can_rewind_chat }),
 });
 

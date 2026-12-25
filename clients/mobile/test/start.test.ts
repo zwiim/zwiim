@@ -1,4 +1,4 @@
-import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type AttachmentTarget, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
+import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type AttachmentTarget, type ModesOption, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
   agentNote,
@@ -7,6 +7,7 @@ import {
   defaultAgent,
   draftLost,
   filesTarget,
+  confirmBeforeStart,
   modeChoosable,
   modeValue,
   offeredAgents,
@@ -55,7 +56,21 @@ const OPTIONS: SessionOptions = {
     ],
   },
   effort: { current: "medium", values: ["low", "medium", "high"].map((v) => ({ value: v, label: v, description: null })) },
-  mode: { current: "normal", label: "Default", available: ["normal", "plan", "unattended"] },
+  modes: {
+    current: "default",
+    ask_first: "default",
+    values: [
+      { value: "default", label: "Manual", description: null, kind: "standard" },
+      { value: "plan", label: "Plan", description: null, kind: "plan" },
+      { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+    ],
+  },
+};
+const CLAUDE_MODES = OPTIONS.modes!;
+const GEMINI_MODES: ModesOption = {
+  current: "yolo",
+  ask_first: "default",
+  values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
 };
 
 const agent = (id: string, over: Partial<AgentSummary> = {}): AgentSummary => ({
@@ -270,7 +285,7 @@ describe("the session.start request", () => {
     const params = startParams({
       target: ready("fix"),
       agent: CLAUDE,
-      picks: { model: "opus", effort: "high", mode: "plan" },
+      picks: { model: "opus", effort: "high", mode_id: "plan" },
       prompt: "  fix the login bug \n",
       client_message_id: "msg-1",
     });
@@ -279,17 +294,22 @@ describe("the session.start request", () => {
       agent: "claude_code",
       blocks: [{ type: "text", text: "fix the login bug" }],
       client_message_id: "msg-1",
-      options: { model: "opus", effort: "high", mode: "plan" },
+      options: { model: "opus", effort: "high", mode_id: "plan" },
     });
   });
 
   it("sends model and effort as the agent has them, and mode only when changed", () => {
     expect(startOptions(OPTIONS, {})).toEqual({ model: "sonnet", effort: "medium" });
-    expect(startOptions(OPTIONS, { mode: "normal" })).toEqual({ model: "sonnet", effort: "medium" });
-    expect(startOptions(OPTIONS, { mode: "unattended" })).toEqual({ model: "sonnet", effort: "medium", mode: "unattended" });
+    expect(startOptions({ ...OPTIONS, modes: CLAUDE_MODES }, {}).mode_id).toBeUndefined();
+    expect(startOptions(OPTIONS, { mode_id: "default" })).toEqual({ model: "sonnet", effort: "medium" });
+    expect(startOptions({ ...OPTIONS, modes: CLAUDE_MODES }, { mode_id: "plan" }).mode_id).toBe("plan");
+    expect(startOptions(OPTIONS, { mode_id: "bypassPermissions" })).toEqual({ model: "sonnet", effort: "medium", mode_id: "bypassPermissions" });
     // A pick the agent no longer offers falls back to its own.
     expect(startOptions(OPTIONS, { model: "gone" }).model).toBe("sonnet");
-    expect(startOptions({ ...OPTIONS, mode: { ...OPTIONS.mode!, available: ["normal"] } }, { mode: "plan" }).mode).toBeUndefined();
+    expect(startOptions({ ...OPTIONS, modes: CLAUDE_MODES }, { mode_id: "gone" }).mode_id).toBeUndefined();
+    // Codex's plan switch only when picked, and only where it has one.
+    expect(startOptions({ ...OPTIONS, plan: false }, { plan: true }).plan).toBe(true);
+    expect(startOptions(OPTIONS, { plan: true }).plan).toBeUndefined();
   });
 
   it("offers and sends the effort of the model picked, none on a model without one", () => {
@@ -354,14 +374,27 @@ describe("the choices", () => {
     expect(defaultAgent([CLAUDE, { ...list[1]!, default: true }])).toBe("claude_code");
   });
 
+  it("asks before starting in the agent's full-access mode unless asked here already", () => {
+    const fullAccess = { ...CLAUDE_MODES, current: "bypassPermissions" };
+    // Shown as the start (a Host default, or the agent's own config): asks on Start.
+    expect(confirmBeforeStart(fullAccess, "bypassPermissions", null)).toBe(true);
+    expect(confirmBeforeStart(fullAccess, "bypassPermissions", "bypassPermissions")).toBe(false);
+    expect(confirmBeforeStart(CLAUDE_MODES, "default", null)).toBe(false);
+    // Untagged modes never ask.
+    expect(confirmBeforeStart(GEMINI_MODES, "yolo", null)).toBe(false);
+    expect(confirmBeforeStart(null, null, null)).toBe(false);
+  });
+
   it("shows the pick while offered, else the agent's current", () => {
     expect(choiceValue(OPTIONS.model!, "opus")).toBe("opus");
     expect(choiceValue(OPTIONS.model!, "gone")).toBe("sonnet");
-    expect(modeValue(OPTIONS, undefined)).toBe("normal");
-    expect(modeValue(OPTIONS, "plan")).toBe("plan");
+    expect(modeValue(CLAUDE_MODES, undefined)).toBe("default");
+    expect(modeValue(CLAUDE_MODES, "plan")).toBe("plan");
+    expect(modeValue(GEMINI_MODES, undefined)).toBe("yolo");
     expect(modeValue(null, "plan")).toBeNull();
-    expect(modeChoosable(OPTIONS)).toBe(true);
-    expect(modeChoosable({ ...OPTIONS, mode: { ...OPTIONS.mode!, available: ["normal"] } })).toBe(false);
+    expect(modeChoosable(CLAUDE_MODES)).toBe(true);
+    expect(modeChoosable({ ...CLAUDE_MODES, values: CLAUDE_MODES.values.slice(0, 1) })).toBe(false);
+    expect(modeChoosable(null)).toBe(false);
   });
 
   it("says why a start failed", () => {

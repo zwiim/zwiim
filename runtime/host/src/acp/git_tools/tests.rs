@@ -13,6 +13,7 @@ use crate::db::service::folder_service;
 use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
 use crate::git_harness::{MergeMethod, PullMode};
 use crate::models::agent::AgentType;
+use crate::session_options::is_planning;
 use crate::web::event_bridge::EventEmitter;
 
 // ── fixtures ────────────────────────────────────────────────────────────

@@ -7,16 +7,19 @@
 import {
   contextFraction,
   contextLeft,
+  currentMode,
   isClientError,
+  isFullAccess,
   type AgentSummary,
   type ChoiceOption,
+  type ModesOption,
   type OptionValue,
   type OptionsRequest,
-  type SessionMode,
   type SessionOptions,
   type SessionView,
 } from "@zwiim/sdk";
-import { MODE_LABELS, choiceLabel } from "./start";
+import { COPY } from "../constants";
+import { choiceLabel } from "./start";
 
 /** The agent's own name for a session's agent (`claude_code` → "Claude Code"). */
 export function agentName(agents: readonly AgentSummary[] | null, agent: string | null | undefined): string | null {
@@ -25,7 +28,13 @@ export function agentName(agents: readonly AgentSummary[] | null, agent: string 
 }
 
 /** One option changed on its own, as Desktop sends it: a new model never carries the old model's effort. */
-export type OptionChange = { model: string } | { effort: string } | { mode: SessionMode } | { fast: boolean };
+export type OptionChange =
+  | { model: string }
+  | { effort: string }
+  | { speed: string }
+  | { mode_id: string }
+  | { plan: boolean }
+  | { fast: boolean };
 
 export function changeRequest(change: OptionChange): OptionsRequest {
   return { ...change };
@@ -64,10 +73,10 @@ export function optionsError(e: unknown, hostName: string): string {
   return "Couldn't change that. Try again.";
 }
 
-/** The composer's one options chip: the mode (needs-you color when unattended) and its text. */
+/** The composer's one options chip: the agent's mode (needs-you color in its full-access mode) and its text. */
 export interface OptionChips {
-  mode: { mode: SessionMode; label: string } | null;
-  /** `Ask · Opus 5 · High`; effort only while the model offers one. */
+  mode: { label: string; fullAccess: boolean } | null;
+  /** `Manual · Opus 5 · High`; effort only while the model offers one. */
   text: string | null;
 }
 
@@ -76,18 +85,33 @@ function shownValue(option: ChoiceOption): string {
   return option.current === "" ? "Default" : choiceLabel(option, option.current);
 }
 
-export function optionChips(options: SessionOptions | null): OptionChips {
-  const mode = options?.mode ? { mode: options.mode.current, label: MODE_LABELS[options.mode.current].label } : null;
+/** The chip for `options`, with `modes` the agent's own (null on a Host that doesn't report them). */
+export function optionChips(options: SessionOptions | null, modes: ModesOption | null): OptionChips {
+  const current = currentMode(modes);
+  const mode = current ? { label: current.label, fullAccess: isFullAccess(modes) } : null;
   const parts: string[] = [];
   if (mode) parts.push(mode.label);
   if (options?.model) parts.push(shownValue(options.model));
   if (options?.effort) parts.push(shownValue(options.effort));
+  // The agent's own speed, only when not its default (its first).
+  const speed = options?.speed;
+  if (speed && speed.current !== speed.values[0]?.value) parts.push(shownValue(speed));
   return { mode, text: parts.length > 0 ? parts.join(" · ") : null };
 }
 
-/** Unattended turns approvals off, so the phone asks first. */
-export function needsConfirm(change: OptionChange): boolean {
-  return "mode" in change && change.mode === "unattended";
+/** Whether the agent offers its own speeds on the session's model: more than one to choose from. */
+export function speedChoosable(options: SessionOptions | null): boolean {
+  return (options?.speed?.values.length ?? 0) > 1;
+}
+
+/** The agent's full-access mode turns approvals off, so the phone asks first; by the agent's own tag only. */
+export function needsConfirm(change: OptionChange, modes: ModesOption | null): boolean {
+  return "mode_id" in change && isFullAccess(modes, change.mode_id);
+}
+
+/** The question before turning on the agent's full-access mode `label`. */
+export function confirmTitle(label: string): string {
+  return `${COPY.turnOn} ${label}?`;
 }
 
 /** The values matching a search by name, id or description, in the agent's order. */

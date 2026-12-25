@@ -1,6 +1,15 @@
-import { effortFor, fastFor, type AgentSummary, type OptionsRequest, type OptionValue, type SessionMode, type SessionOptions } from "@zwiim/sdk";
+import {
+  effortFor,
+  fastFor,
+  speedFor,
+  type AgentSummary,
+  type ChoiceOption,
+  type ModesOption,
+  type OptionsRequest,
+  type OptionValue,
+  type SessionOptions,
+} from "@zwiim/sdk";
 import { modelEffort, modelFast } from "../lib/prefs";
-import { MODE_LABEL } from "./OptionsBar";
 
 export interface ModelRow {
   value: string;
@@ -77,29 +86,24 @@ export function searchGroups(agents: AgentSummary[], inUse: string, query: strin
   return [...groups.filter((g) => g.agent.agent === inUse), ...groups.filter((g) => g.agent.agent !== inUse)];
 }
 
-/** What each mode means, in a few words. */
-export const MODE_MEANING: Record<SessionMode, string> = {
-  normal: "Asks before edits",
-  plan: "Plans, edits nothing",
-  unattended: "Runs without asking",
-};
-
 export interface SettingRow {
-  kind: "mode" | "effort" | "fast";
+  /** `plan` is Codex's plan switch: its value is what a pick turns it to (`true` / `false`). */
+  kind: "mode" | "plan" | "effort" | "fast";
   value: string;
   label: string;
   description: string | null;
 }
 
-/** The settings of the chat in use that match `query`: its modes, the thinking levels its model offers, Fast. */
+/** The settings of the chat in use that match `query`: the agent's own modes, its plan switch, the thinking levels its model offers, Fast. */
 export function settingRows(options: SessionOptions, query: string): SettingRow[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const hit = (...texts: string[]) => texts.some((t) => t.toLowerCase().includes(q));
   const rows: SettingRow[] = [];
-  for (const m of options.mode?.available ?? []) {
-    if (hit(`${MODE_LABEL[m]} mode`, MODE_MEANING[m])) rows.push({ kind: "mode", value: m, label: MODE_LABEL[m], description: MODE_MEANING[m] });
+  for (const m of options.modes?.values ?? []) {
+    if (hit(`${m.label} mode`, m.description ?? "")) rows.push({ kind: "mode", value: m.value, label: m.label, description: m.description });
   }
+  if (options.plan != null && hit("Plan")) rows.push({ kind: "plan", value: String(!options.plan), label: "Plan", description: null });
   for (const v of options.effort?.values ?? []) {
     if (hit(`${v.label} thinking`)) rows.push({ kind: "effort", value: v.value, label: v.label, description: null });
   }
@@ -164,20 +168,41 @@ export function thinkingFor(
   return { levels, note: levels.find((l) => l.reason)?.reason ?? null };
 }
 
+/**
+ * A new chat's speed: the one picked while the model offers it, else the one the Host says a new chat
+ * starts at (`current`: the agent's own config's, else its default). `send` is the pick, the only speed
+ * a new chat asks for; the Host applies its own start speed.
+ */
+export function startSpeed(offered: ChoiceOption | null, pick: string | undefined): { shown: ChoiceOption | null; send?: string } {
+  if (!offered?.values.length) return { shown: null };
+  const send = offered.values.some((v) => v.value === pick) ? pick : undefined;
+  return { shown: { ...offered, current: send ?? offered.current }, send };
+}
+
 /** What was picked for a new chat while viewing its agent; the rest comes from the agent and this client. */
 export interface Draft {
   model?: string;
   effort?: string;
-  mode?: SessionMode;
+  /** One of the agent's own modes, by id. */
+  mode_id?: string;
+  /** Codex's plan switch. */
+  plan?: boolean;
   fast?: boolean;
+  /** One of the agent's own speeds. */
+  speed?: string;
 }
 
 export interface NewChat {
   model: OptionValue | null;
   thinking: Thinking;
   effort: string | null;
-  mode: { current: SessionMode; available: SessionMode[] } | null;
+  /** The agent's own modes, the picked one current. */
+  modes: ModesOption | null;
+  /** Codex's plan switch; null without one. */
+  plan: boolean | null;
   fast: boolean | null;
+  /** The model's own speeds, the one the chat starts at current; null without any. */
+  speed: ChoiceOption | null;
   /** What the new chat starts with. */
   request: OptionsRequest;
 }
@@ -197,18 +222,19 @@ export function newChatFor(target: AgentSummary, draft: Draft): NewChat {
   const open = thinking.levels?.filter((l) => !l.reason).map((l) => l.value) ?? [];
   const usual = model ? resolveEffort(target, model.value, modelEffort({ agent: target.agent, model: model.value })) : null;
   const effort = [draft.effort, usual].find((v): v is string => !!v && open.includes(v)) ?? open[0] ?? null;
-  const modes = target.options?.mode ?? null;
-  const mode = modes?.available.length
-    ? {
-        current: [draft.mode, modes.current].find((m): m is SessionMode => !!m && modes.available.includes(m)) ?? modes.available[0]!,
-        available: modes.available,
-      }
-    : null;
+  const offered = target.options?.modes ?? null;
+  const picked = offered && draft.mode_id && offered.values.some((v) => v.value === draft.mode_id) ? draft.mode_id : undefined;
+  const modes = offered?.values.length ? { ...offered, current: picked ?? offered.current } : null;
+  const advertisedPlan = target.options?.plan ?? null;
+  const plan = advertisedPlan === null ? null : (draft.plan ?? advertisedPlan);
   const fast = model && fastFor(target, model.value) ? (draft.fast ?? modelFast({ agent: target.agent, model: model.value })) : null;
   const request: OptionsRequest = {};
   if (model) request.model = model.value;
   if (model && effort) request.effort = effort;
-  if (mode && draft.mode && mode.current === draft.mode) request.mode = draft.mode;
+  if (picked && picked !== offered?.current) request.mode_id = picked;
+  if (advertisedPlan !== null && draft.plan !== undefined) request.plan = draft.plan;
   if (fast != null) request.fast = fast;
-  return { model, thinking, effort, mode, fast, request };
+  const speed = startSpeed(model ? speedFor(target, model.value) : (target.options?.speed ?? null), draft.speed);
+  if (speed.send) request.speed = speed.send;
+  return { model, thinking, effort, modes, plan, fast, speed: speed.shown, request };
 }

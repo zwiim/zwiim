@@ -8,6 +8,8 @@ type Option<T extends string> = {
   icon?: ReactNode;
   disabled?: boolean;
   reason?: string;
+  /** What the option does, shown on hover. */
+  title?: string;
   /** A label that may run long (a branch name): it gives way to the others and shows in full on hover. */
   long?: boolean;
   /** How many things wait on the person here: an amber count after the label, read as "n waiting on you". Nothing at 0. */
@@ -96,7 +98,7 @@ export function SegmentedControl<T extends string>({
             tabIndex={i === selected ? 0 : -1}
             onClick={() => !o.disabled && onChange(o.value)}
             onKeyDown={(e) => onKeyDown(e, i)}
-            title={o.long ? o.label : undefined}
+            title={o.title ?? (o.long ? o.label : undefined)}
             className={cn(
               o.long ? "min-w-0" : "shrink-0",
               stretch && "flex-1 justify-center",

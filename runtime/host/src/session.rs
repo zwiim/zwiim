@@ -30,7 +30,7 @@ use crate::models::agent::AgentType;
 use crate::models::message::{MessageTurn, TurnRole};
 use crate::protocol::error::ZwiimError;
 use crate::session_checkpoints::TurnTag;
-use crate::session_options::{Mode, OptionsRequest, SessionOptions};
+use crate::session_options::{OptionsRequest, SessionOptions};
 use crate::web::event_bridge::EventEmitter;
 
 #[derive(Debug, Clone, Serialize)]
@@ -362,6 +362,8 @@ impl AgentLauncher for RuntimeLauncher<'_> {
         intent: LaunchIntent,
         preferred: BTreeMap<String, String>,
     ) -> Result<String, ZwiimError> {
+        let mut preferred = preferred;
+        let mode = crate::session_options::take_acp_mode(&mut preferred);
         let existing_session = match &intent {
             LaunchIntent::New => None,
             LaunchIntent::Resume(id) => Some(id.as_str()),
@@ -395,7 +397,7 @@ impl AgentLauncher for RuntimeLauncher<'_> {
                 repository_env,
                 "zwiim".to_string(),
                 self.state.emitter.clone(),
-                None,
+                mode,
                 preferred,
             )
             .await?)
@@ -1600,17 +1602,15 @@ async fn hand_off<L: AgentLauncher>(
 ) -> Result<RespondOutcome, ZwiimError> {
     let row = resolve(&db.conn, session_id).await?;
     let workspace_id = workspace_id_of_session(&db.conn, &row).await?;
-    let unattended = match connections.get_state(connection_id).await {
+    let full_access = match connections.get_state(connection_id).await {
         Some(state) => {
-            let options = state.read().await.config_options.clone().unwrap_or_default();
-            crate::session_options::project(&options)
-                .mode
-                .is_some_and(|m| m.available.contains(&Mode::Unattended))
+            let options = crate::session_options::native_of(&*state.read().await);
+            crate::session_options::mode_of_kind(&options, crate::session_options::FULL_ACCESS)
         }
-        None => false,
+        None => None,
     };
     let options = OptionsRequest {
-        mode: unattended.then_some(Mode::Unattended),
+        mode_id: full_access,
         ..OptionsRequest::default()
     };
     let new_session_id = start(

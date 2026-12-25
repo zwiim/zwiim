@@ -1211,9 +1211,9 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // `config_option_rejects_value`. What Zwiim adapts:
             //
             // (a) 0.101.0 (#1533) starts a session in `auto` (Claude decides
-            // what to ask), which Zwiim's Normal also covers. A new chat asked
-            // for no mode starts on Manual, as before
-            // (`session_options::ask_first_start`).
+            // what to ask). A new chat asked for no mode starts on the agent's
+            // first `standard` value, Manual (`session_options::ask_first_start`);
+            // clients see Claude's own modes by id.
             //
             // (b) 0.109.1 (#1674) titles an MCP tool call `<server>: <tool>`;
             // `claude_tool_frames` puts `mcp__<server>__<tool>` back, which
@@ -1783,8 +1783,11 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // (`events::strip_shell_prefix`).
             //
             // The `fast-mode` switch became a Standard/Fast/Ultrafast select
-            // (2.16.0, #902); Zwiim's fast toggle reads only a boolean `fast`,
-            // so Codex speed stays off the picker as before.
+            // (2.16.0, #902), listing the speeds the current model supports.
+            // Zwiim passes it through as `speed` (its `category`), under the
+            // adapter's names. Claude's `fast` (an off/on select tagged
+            // `speed`, as Zwiim advertises no boolean config options) stays
+            // the Fast switch.
             distribution: AgentDistribution::Npx {
                 version: "2.16.1",
                 package: "@agentclientprotocol/codex-acp@2.16.1",

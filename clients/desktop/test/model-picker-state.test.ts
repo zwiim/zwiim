@@ -1,7 +1,17 @@
-import type { AgentSummary } from "@zwiim/sdk";
+import type { AgentSummary, ModesOption } from "@zwiim/sdk";
 import { beforeEach, describe, expect, it } from "vitest";
 import { favoriteModels, modelEffort, rememberModelEffort, toggleFavoriteModel } from "../src/lib/prefs";
-import { contextText, matchRange, modelRows, searchGroups, settingRows } from "../src/panels/model-picker-state";
+import { contextText, matchRange, modelRows, newChatFor, searchGroups, settingRows } from "../src/panels/model-picker-state";
+
+const CLAUDE_MODES: ModesOption = {
+  current: "default",
+  ask_first: "default",
+  values: [
+    { value: "default", label: "Manual", description: null, kind: "standard" },
+    { value: "plan", label: "Plan", description: null, kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
 
 function agent(id: string, models: string[], effortByModel: Record<string, string[]> = {}, available = true): AgentSummary {
   return {
@@ -17,7 +27,6 @@ function agent(id: string, models: string[], effortByModel: Record<string, strin
         values: models.map((m) => ({ value: m, label: `${m} label`, description: `about ${m}` })),
       },
       effort: null,
-      mode: null,
     },
     effort_by_model: Object.fromEntries(
       Object.entries(effortByModel).map(([m, vals]) => [
@@ -85,14 +94,47 @@ describe("search", () => {
     const options = {
       model: null,
       effort: { current: "low", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] },
-      mode: { current: "normal" as const, label: "", available: ["normal" as const, "plan" as const] },
+      modes: CLAUDE_MODES,
       fast: false,
     };
     expect(settingRows(options, "plan").map((r) => `${r.kind}:${r.value}`)).toEqual(["mode:plan"]);
+    expect(settingRows(options, "bypass")).toEqual([
+      { kind: "mode", value: "bypassPermissions", label: "Bypass permissions", description: null },
+    ]);
     expect(settingRows(options, "auto")).toEqual([]);
+    // Codex's plan switch: its value is what a pick turns it to.
+    expect(settingRows({ ...options, modes: null, plan: false }, "plan")).toEqual([
+      { kind: "plan", value: "true", label: "Plan", description: null },
+    ]);
     expect(settingRows(options, "thinking").map((r) => r.value)).toEqual(["low", "high"]);
     expect(settingRows(options, "fast").map((r) => r.kind)).toEqual(["fast"]);
     expect(settingRows({ ...options, fast: null }, "fast")).toEqual([]);
+  });
+});
+
+describe("newChatFor", () => {
+  const claudeSummary = (() => {
+    const a = agent("claude_code", ["opus"]);
+    return { ...a, options: { ...a.options!, modes: CLAUDE_MODES } } as AgentSummary;
+  })();
+
+  it("sends a mode only when one was picked", () => {
+    expect(newChatFor(claudeSummary, { mode_id: "plan" }).request.mode_id).toBe("plan");
+    expect(newChatFor(claudeSummary, { mode_id: "plan" }).modes?.current).toBe("plan");
+    expect(newChatFor(claudeSummary, {}).request.mode_id).toBeUndefined();
+    expect(newChatFor(claudeSummary, { mode_id: "gone" }).request.mode_id).toBeUndefined();
+  });
+
+  it("starts at the agent's default speed unless one was picked", () => {
+    const speed = { current: "fast", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
+    // The speeds the start model (opus) offered when it ran here.
+    const codex = { ...claudeSummary, options: { ...claudeSummary.options!, speed }, speed_by_model: { opus: speed } } as AgentSummary;
+    // The Host's start speed for the model shows until one is picked.
+    expect(newChatFor(codex, {}).speed?.current).toBe("fast");
+    expect(newChatFor(codex, {}).request.speed).toBeUndefined();
+    expect(newChatFor(codex, { speed: "fast" }).request.speed).toBe("fast");
+    expect(newChatFor(codex, { speed: "off" }).speed?.current).toBe("off");
+    expect(newChatFor(claudeSummary, { speed: "fast" }).request.speed).toBeUndefined();
   });
 });
 

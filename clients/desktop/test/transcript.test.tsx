@@ -715,7 +715,7 @@ describe("reset to a message", () => {
     });
     t.handlers["session.options"] = (p) => ({
       session_id: p.session_id,
-      options: { model: null, effort: null, mode: null, ...(opts.canRewind === undefined ? {} : { can_rewind_chat: opts.canRewind }) },
+      options: { model: null, effort: null, ...(opts.canRewind === undefined ? {} : { can_rewind_chat: opts.canRewind }) },
     });
     t.handlers["session.revert"] = opts.revert ?? (() => ({ files_restored: true, chat_rewound: true, head_moved: false }));
     const opened = await openSession(t);
@@ -792,7 +792,7 @@ describe("reset to a message", () => {
     const t = new FakeTransport();
     t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "session.revert.chat") });
     t.handlers["session.history"] = (p) => ({ session_id: p.session_id, turns: [answered("a0", "hi"), said("u1", "go", true)] });
-    t.handlers["session.options"] = (p) => ({ session_id: p.session_id, options: { model: null, effort: null, mode: null, can_rewind_chat: true } });
+    t.handlers["session.options"] = (p) => ({ session_id: p.session_id, options: { model: null, effort: null, can_rewind_chat: true } });
     t.handlers["session.revert"] = () => ({ files_restored: true, chat_rewound: false, head_moved: false });
     const { controller, frame } = await openSession(t);
     await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot() });

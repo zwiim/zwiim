@@ -5052,7 +5052,8 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     let h = host(false).await;
     let empty = h.ok("settings.get", json!({})).await;
     assert_eq!(empty["values"]["defaults.agent"], Value::Null);
-    assert_eq!(empty["values"]["defaults.mode"], Value::Null);
+    assert_eq!(empty["values"]["defaults.claude_code.mode"], Value::Null);
+    assert!(empty["values"].get("defaults.mode").is_none());
     let set = h
         .ok(
             "settings.update",
@@ -5072,7 +5073,9 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     for bad in [
         json!({"values": {"defaults.nope": "x"}}),
         json!({"values": {"defaults.agent": "nobody"}}),
-        json!({"values": {"defaults.mode": "bypassPermissions"}}),
+        json!({"values": {"defaults.mode": "plan"}}),
+        json!({"values": {"defaults.gemini.mode": "yolo"}}),
+        json!({"values": {"defaults.codex.mode": " "}}),
         json!({"values": {"defaults.codex.effort": 3}}),
     ] {
         assert_eq!(
@@ -5084,11 +5087,11 @@ async fn settings_round_trip_and_refuse_what_they_do_not_know() {
     // Nothing is written when one value is refused.
     h.err(
         "settings.update",
-        json!({"values": {"defaults.mode": "plan", "defaults.nope": "x"}}),
+        json!({"values": {"defaults.claude_code.mode": "plan", "defaults.nope": "x"}}),
     )
     .await;
     assert_eq!(
-        h.ok("settings.get", json!({})).await["values"]["defaults.mode"],
+        h.ok("settings.get", json!({})).await["values"]["defaults.claude_code.mode"],
         Value::Null
     );
     assert_eq!(
@@ -5558,14 +5561,14 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     assert_eq!(before["default"], false);
     assert_eq!(
         before["defaults"],
-        json!({"model": null, "effort": null, "mode": null})
+        json!({"model": null, "effort": null, "mode_id": null})
     );
 
     h.ok(
         "settings.update",
         json!({"values": {
             "defaults.agent": "claude_code",
-            "defaults.mode": "plan",
+            "defaults.claude_code.mode": "plan",
             "defaults.claude_code.effort": "low",
         }}),
     )
@@ -5579,7 +5582,7 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
         .unwrap();
     assert_eq!(codex["default"], false);
     assert_eq!(
-        codex["defaults"]["mode"],
+        codex["defaults"]["mode_id"],
         Value::Null,
         "no catalog, nothing offered"
     );
@@ -5587,9 +5590,9 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     assert_eq!(now["default"], true);
     assert_eq!(
         now["defaults"],
-        json!({"model": null, "effort": "low", "mode": "plan"})
+        json!({"model": null, "effort": "low", "mode_id": "plan"})
     );
-    assert_eq!(now["options"]["mode"]["current"], "plan");
+    assert_eq!(now["options"]["modes"]["current"], "plan");
     assert_eq!(now["options"]["effort"]["current"], "low");
     assert_eq!(now["effort_by_model"]["opus[1m]"]["current"], "low");
 
@@ -5603,7 +5606,7 @@ async fn agent_list_shows_the_host_defaults_it_offers() {
     let on_haiku = claude(h.ok("agent.list", json!({})).await);
     assert_eq!(
         on_haiku["defaults"],
-        json!({"model": "haiku", "effort": null, "mode": "plan"})
+        json!({"model": "haiku", "effort": null, "mode_id": "plan"})
     );
     assert_eq!(on_haiku["options"]["model"]["current"], "haiku");
     assert_eq!(on_haiku["options"]["effort"], Value::Null);
@@ -5958,6 +5961,216 @@ async fn an_unsigned_unsupervised_host_reports_that_it_cannot_update() {
 }
 
 #[tokio::test]
+async fn acp_modes_are_set_through_session_mode() {
+    let h = host(false).await;
+    let (sid, mut rx) = h.live_session().await;
+    let st = h.state.connection_manager.get_state(CONN).await.unwrap();
+    {
+        let mut s = st.write().await;
+        s.config_options = None;
+        s.modes = Some(crate::session_options::tests::gemini("default"));
+        s.selectors_ready = true;
+    }
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["modes"]["current"], "default");
+
+    let apply = async {
+        match rx.recv().await {
+            Some(ConnectionCommand::SetMode { mode_id }) => {
+                assert_eq!(mode_id, "yolo");
+                st.write().await.modes.as_mut().unwrap().current_mode_id = "yolo".into();
+            }
+            _ => panic!("expected SetMode"),
+        }
+    };
+    let (set, ()) = tokio::join!(
+        h.ok("session.set_options", json!({"session_id": sid, "mode_id": "yolo"})),
+        apply
+    );
+    assert_eq!(set["options"]["modes"]["current"], "yolo");
+
+    let (status, code, details) = h
+        .err_details("session.set_options", json!({"session_id": sid, "mode_id": "plan"}))
+        .await;
+    assert_eq!((status, code.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, "option_unavailable"));
+    assert_eq!(details.unwrap(), json!({"option": "mode", "value": "plan"}));
+}
+
+#[tokio::test]
+async fn a_new_codex_chat_starts_in_the_mode_agent_list_shows() {
+    let h = host(false).await;
+    crate::session_options::remember_agent_report(
+        &h.state.db.conn,
+        "codex",
+        &crate::session_options::tests::codex("agent", "default"),
+    )
+    .await;
+    let _config = crate::session_options::configured_start_for_test("codex", "agent-full-access");
+    let listed = h.ok("agent.list", json!({})).await;
+    let codex = listed.as_array().unwrap().iter().find(|a| a["agent"] == "codex").unwrap().clone();
+    assert_eq!(codex["options"]["modes"]["current"], "agent-full-access");
+    let start = crate::protocol::http::with_start_defaults(
+        &h.state.db.conn,
+        AgentType::Codex,
+        crate::session_options::OptionsRequest::default(),
+    )
+    .await;
+    assert_eq!(start.mode_id.as_deref(), Some("agent-full-access"));
+    // A pick wins over the prediction.
+    let picked = crate::session_options::OptionsRequest {
+        mode_id: Some("workspace-write".into()),
+        ..Default::default()
+    };
+    let start = crate::protocol::http::with_start_defaults(&h.state.db.conn, AgentType::Codex, picked).await;
+    assert_eq!(start.mode_id.as_deref(), Some("workspace-write"));
+}
+
+#[tokio::test]
+async fn the_agents_own_speed_is_shown_and_set_by_value() {
+    let h = host(false).await;
+    let (sid, mut rx) = h.live_session().await;
+    let st = h.state.connection_manager.get_state(CONN).await.unwrap();
+    st.write().await.config_options = Some(crate::session_options::tests::codex_with_speed("off"));
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["speed"]["current"], "off");
+    assert_eq!(read["options"]["speed"]["values"][1], json!({"value": "fast", "label": "Fast", "description": null}));
+    let apply = async {
+        match rx.recv().await {
+            Some(ConnectionCommand::SetConfigOption { config_id, value_id }) => {
+                assert_eq!((config_id.as_str(), value_id.as_str()), ("fast-mode", "fast"));
+                st.write().await.config_options = Some(crate::session_options::tests::codex_with_speed("fast"));
+            }
+            _ => panic!("expected SetConfigOption"),
+        }
+    };
+    let (set, ()) = tokio::join!(h.ok("session.set_options", json!({"session_id": sid, "speed": "fast"})), apply);
+    assert_eq!(set["options"]["speed"]["current"], "fast");
+    let (_, code, details) = h
+        .err_details("session.set_options", json!({"session_id": sid, "speed": "turbo"}))
+        .await;
+    assert_eq!(code, "option_unavailable");
+    assert_eq!(details.unwrap(), json!({"option": "speed", "value": "turbo"}));
+    // An agent without speeds shows none.
+    st.write().await.config_options = Some(claude_options("default", "opus[1m]"));
+    let read = h.ok("session.options", json!({"session_id": sid})).await;
+    assert_eq!(read["options"]["speed"], Value::Null);
+    // New session lists each model's own speeds.
+    crate::session_options::remember_agent_report(
+        &h.state.db.conn,
+        "codex",
+        &crate::session_options::tests::codex_with_speed("ultrafast"),
+    )
+    .await;
+    let listed = h.ok("agent.list", json!({})).await;
+    let codex = listed.as_array().unwrap().iter().find(|a| a["agent"] == "codex").unwrap().clone();
+    assert_eq!(codex["options"]["speed"]["current"], "off");
+    assert_eq!(codex["speed_by_model"]["gpt-5.5"]["values"][2]["value"], "ultrafast");
+}
+
+/// An idle session's speed belongs to its model: a model without speeds
+/// drops it, and back on a model with speeds the session starts at that
+/// model's default again (the dropped speed is not kept for later).
+#[tokio::test]
+async fn an_idle_sessions_speed_follows_its_model() {
+    use crate::session_options::tests::{codex, codex_speed};
+    let h = host(false).await;
+    let models = |current: &str| {
+        let mut o = codex("agent", "default");
+        o[2] = serde_json::from_value(json!({"id": "model", "name": "model", "description": null, "category": "model",
+            "kind": {"type": "select", "current_value": current, "groups": [], "options": [
+                {"value": "gpt-5.5", "name": "GPT-5.5", "description": null},
+                {"value": "mini", "name": "Mini", "description": null}]}}))
+        .unwrap();
+        o
+    };
+    let mini = models("mini");
+    let mut full = models("gpt-5.5");
+    full.push(codex_speed("off"));
+    crate::session_options::remember_agent_report(&h.state.db.conn, "codex", &mini).await;
+    crate::session_options::remember_agent_report(&h.state.db.conn, "codex", &full).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let idle = session_id_of(&h.state, conv).await;
+    let set = |body: Value| {
+        let mut body = body;
+        body["session_id"] = json!(idle);
+        h.ok("session.set_options", body)
+    };
+    let fast = set(json!({"speed": "fast"})).await;
+    assert_eq!(fast["options"]["speed"]["current"], "fast");
+    let stored = || async { crate::session_options::preferred_values(&h.state.db.conn, &idle).await };
+    assert_eq!(stored().await.get("fast-mode").map(String::as_str), Some("fast"));
+    let on_mini = set(json!({"model": "mini"})).await;
+    assert_eq!(on_mini["options"]["speed"], Value::Null);
+    assert!(!stored().await.contains_key("fast-mode"));
+    let read = h.ok("session.options", json!({"session_id": idle})).await;
+    assert_eq!(read["options"]["speed"], Value::Null);
+    let back = set(json!({"model": "gpt-5.5"})).await;
+    assert_eq!(back["options"]["speed"]["current"], "off");
+}
+
+#[tokio::test]
+async fn a_new_codex_chat_starts_at_the_speed_agent_list_shows() {
+    let h = host(false).await;
+    crate::session_options::remember_agent_report(
+        &h.state.db.conn,
+        "codex",
+        &crate::session_options::tests::codex_with_speed("off"),
+    )
+    .await;
+    let _config = crate::session_options::configured_speed_for_test("codex", "fast");
+    let listed = h.ok("agent.list", json!({})).await;
+    let codex = listed.as_array().unwrap().iter().find(|a| a["agent"] == "codex").unwrap().clone();
+    assert_eq!(codex["options"]["speed"]["current"], "fast");
+    let start = crate::protocol::http::with_start_defaults(
+        &h.state.db.conn,
+        AgentType::Codex,
+        crate::session_options::OptionsRequest::default(),
+    )
+    .await;
+    assert_eq!(start.speed.as_deref(), Some("fast"));
+    let picked = crate::session_options::OptionsRequest {
+        speed: Some("off".into()),
+        ..Default::default()
+    };
+    let start = crate::protocol::http::with_start_defaults(&h.state.db.conn, AgentType::Codex, picked).await;
+    assert_eq!(start.speed.as_deref(), Some("off"));
+}
+
+#[tokio::test]
+async fn the_old_mode_field_is_refused_by_name() {
+    let h = host(false).await;
+    let (sid, _rx) = h.live_session().await;
+    let unknown_mode = Some(json!({"reason": "unknown_field", "field": "mode"}));
+    let set = h
+        .err_details("session.set_options", json!({"session_id": sid, "mode": "plan"}))
+        .await;
+    assert_eq!((set.1.as_str(), set.2), ("invalid_request", unknown_mode.clone()));
+    let start = h
+        .err_details(
+            "session.start",
+            json!({
+                "workspace_id": h.workspace_id,
+                "agent": "claude_code",
+                "blocks": [{"type": "text", "text": "hi"}],
+                "options": {"mode": "plan"},
+            }),
+        )
+        .await;
+    assert_eq!((start.1.as_str(), start.2), ("invalid_request", unknown_mode.clone()));
+    let set_agent = h
+        .err_details(
+            "session.set_agent",
+            json!({"session_id": sid, "agent": "codex", "options": {"mode": "plan"}}),
+        )
+        .await;
+    assert_eq!((set_agent.1.as_str(), set_agent.2), ("invalid_request", unknown_mode));
+    assert_eq!(
+        h.err("settings.update", json!({"values": {"defaults.mode": "plan"}})).await.1,
+        "invalid_input"
+    );
+}
+
+#[tokio::test]
 async fn session_options_live_and_idle() {
     let h = host(false).await;
     let (sid, mut rx) = h.live_session().await;
@@ -5968,14 +6181,15 @@ async fn session_options_live_and_idle() {
     let options = &read["options"];
     assert_eq!(options["model"]["current"], "opus[1m]");
     assert_eq!(options["effort"]["current"], "high");
-    assert_eq!(options["mode"]["current"], "normal");
+    assert_eq!(options["modes"]["current"], "default");
     assert_eq!(
-        options["mode"]["available"],
-        json!(["normal", "plan", "unattended"])
+        options["modes"]["values"][3],
+        json!({"value": "bypassPermissions", "label": "Bypass permissions", "description": null, "kind": "full_access"})
     );
-    assert!(!read.to_string().contains("bypassPermissions"));
+    assert!(options.get("mode").is_none());
+    assert_eq!(options["plan"], Value::Null);
 
-    // Unattended is the agent's native full-access mode, applied between turns.
+    // A mode is set by the agent's own id, between turns.
     let apply = async {
         match rx.recv().await {
             Some(ConnectionCommand::SetConfigOption {
@@ -5995,12 +6209,11 @@ async fn session_options_live_and_idle() {
     let (set, ()) = tokio::join!(
         h.ok(
             "session.set_options",
-            json!({"session_id": sid, "mode": "unattended"})
+            json!({"session_id": sid, "mode_id": "bypassPermissions"})
         ),
         apply
     );
-    assert_eq!(set["options"]["mode"]["current"], "unattended");
-    assert_eq!(set["options"]["mode"]["label"], "Bypass permissions");
+    assert_eq!(set["options"]["modes"]["current"], "bypassPermissions");
 
     let (status, code, details) = h
         .err_details(
@@ -6021,15 +6234,6 @@ async fn session_options_live_and_idle() {
             .await
             .1,
         "invalid_input"
-    );
-    assert_eq!(
-        h.err(
-            "session.set_options",
-            json!({"session_id": sid, "mode": "yolo"})
-        )
-        .await
-        .1,
-        "invalid_request"
     );
 
     // Between turns only.
@@ -6053,7 +6257,7 @@ async fn session_options_live_and_idle() {
     assert_eq!(
         h.err_details(
             "session.set_options",
-            json!({"session_id": idle, "mode": "plan"})
+            json!({"session_id": idle, "mode_id": "plan"})
         )
         .await
         .1,
@@ -6071,10 +6275,10 @@ async fn session_options_live_and_idle() {
     let set = h
         .ok(
             "session.set_options",
-            json!({"session_id": idle, "mode": "plan", "model": "haiku"}),
+            json!({"session_id": idle, "mode_id": "plan", "model": "haiku"}),
         )
         .await;
-    assert_eq!(set["options"]["mode"]["current"], "plan");
+    assert_eq!(set["options"]["modes"]["current"], "plan");
     assert_eq!(set["options"]["model"]["current"], "haiku");
     let preferred = crate::session_options::preferred_values(&h.state.db.conn, &idle).await;
     assert_eq!(preferred.get("mode").map(String::as_str), Some("plan"));
@@ -6082,10 +6286,12 @@ async fn session_options_live_and_idle() {
     let back = h
         .ok(
             "session.set_options",
-            json!({"session_id": idle, "mode": "normal"}),
+            json!({"session_id": idle, "mode_id": "default"}),
         )
         .await;
-    assert_eq!(back["options"]["mode"]["current"], "normal");
+    assert_eq!(back["options"]["modes"]["current"], "default");
+    let preferred = crate::session_options::preferred_values(&h.state.db.conn, &idle).await;
+    assert_eq!(preferred.get("mode").map(String::as_str), Some("default"));
     let listed = h.ok("agent.list", json!({})).await;
     let claude = listed
         .as_array()
@@ -6094,7 +6300,7 @@ async fn session_options_live_and_idle() {
         .find(|a| a["agent"] == "claude_code")
         .unwrap()
         .clone();
-    assert_eq!(claude["options"]["mode"]["current"], "normal");
+    assert_eq!(claude["options"]["modes"]["current"], "default");
 
     // Effort belongs to the model: once Opus (with effort) and Haiku (without)
     // have run here, New Session sees each model's own, and the Host refuses

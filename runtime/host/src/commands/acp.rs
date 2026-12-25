@@ -4485,6 +4485,25 @@ pub(crate) fn codex_config_sets(key: &str) -> bool {
         .is_some_and(|table| table.contains_key(key))
 }
 
+/// The speed codex-acp starts a new session at, from a `config.toml`'s
+/// top-level `service_tier` as codex-acp 2.16 maps it (`speedTierFromServiceTier`):
+/// `fast` or `priority` → `fast`, `ultrafast` → `ultrafast`, anything else →
+/// none (its first speed, Standard).
+fn codex_config_speed(config_toml: &str) -> Option<&'static str> {
+    let table = config_toml.parse::<toml::Table>().ok()?;
+    match table.get("service_tier")?.as_str()? {
+        "fast" | "priority" => Some("fast"),
+        "ultrafast" => Some("ultrafast"),
+        _ => None,
+    }
+}
+
+/// The speed codex-acp starts a new session at, read from the global
+/// `~/.codex/config.toml`. Best-effort: missing or unmapped is `None`.
+pub(crate) fn codex_launch_speed() -> Option<String> {
+    codex_config_speed(&load_codex_config_toml_raw()?).map(str::to_string)
+}
+
 /// The string `~/.codex/config.toml` sets for top-level `key`, if any (e.g. the
 /// user's own `developer_instructions`, which Zwiim's launch combines with its
 /// own). `CODEX_HOME` moves the file, as it does for Codex.
@@ -13857,6 +13876,18 @@ mod tests {
     }
 
     /// Map a config.toml body the way the launch path does.
+    #[test]
+    fn codex_start_speed_follows_service_tier() {
+        let speed = |toml: &str| codex_config_speed(toml);
+        assert_eq!(speed("service_tier = \"fast\"\n"), Some("fast"));
+        // codex reports the canonical tier as `priority`.
+        assert_eq!(speed("service_tier = \"priority\"\n"), Some("fast"));
+        assert_eq!(speed("service_tier = \"ultrafast\"\n"), Some("ultrafast"));
+        assert_eq!(speed("service_tier = \"flex\"\n"), None);
+        assert_eq!(speed("model = \"gpt-5.5\"\n"), None);
+        assert_eq!(speed("[profiles.x]\nservice_tier = \"fast\"\n"), None);
+    }
+
     fn initial_mode_for(toml: &str) -> Option<&'static str> {
         codex_initial_agent_mode(&parse_codex_sandbox_settings(toml))
     }

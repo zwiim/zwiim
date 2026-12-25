@@ -2,15 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostController } from "../src/client/controller";
 import { hostOwnedDetails, optionUnavailableDetails, ZwiimClientError } from "../src/client/errors";
 import { HostClient } from "../src/client/host-client";
-import { effortFor, fastFor } from "../src/state/options";
+import type { Compatibility } from "../src/client/compat";
+import { askFirstMode, currentMode, effortFor, speedFor, fastFor, isFullAccess, modeOfKind, modesOf } from "../src/state/options";
 import { initialSessionView, reduceSession } from "../src/state/session";
-import type { AgentSummary, SessionOptions, SessionSnapshot } from "../src/types/protocol";
+import { MODE_KIND, type AgentSummary, type ModesOption, type SessionOptions, type SessionSnapshot } from "../src/types/protocol";
 import { FakeTransport, flush } from "./fakes";
 
-const opts = (mode: "normal" | "plan" | "unattended", model = "sonnet"): SessionOptions => ({
+const opts = (mode: string, model = "sonnet"): SessionOptions => ({
   model: { current: model, values: [{ value: "sonnet", label: "Sonnet", description: null }, { value: "haiku", label: "Haiku", description: null }] },
   effort: null,
-  mode: { current: mode, label: mode, available: ["normal", "plan", "unattended"] },
+  modes: {
+    current: mode,
+    ask_first: "default",
+    values: [
+      { value: "default", label: "Manual", description: null, kind: "standard" },
+      { value: "plan", label: "Plan", description: null, kind: "plan" },
+      { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+    ],
+  },
 });
 
 const snapshot = (options: SessionOptions | null): SessionSnapshot => ({
@@ -29,19 +38,19 @@ describe("session options state", () => {
   it("follows snapshots and option events, and survives the agent going away", () => {
     let v = initialSessionView("s1");
     v = reduceSession(v, { type: "snapshot", epoch: "e", seq: 1, snapshot: snapshot(opts("plan")) });
-    expect(v.options?.mode?.current).toBe("plan");
+    expect(v.options?.modes?.current).toBe("plan");
     v = reduceSession(v, {
       type: "event",
-      event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: opts("normal") } },
+      event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: opts("default") } },
     });
-    expect(v.options?.mode?.current).toBe("normal");
+    expect(v.options?.modes?.current).toBe("default");
     v = reduceSession(v, { type: "detached", reason: "session_not_live" });
-    expect(v.options?.mode?.current).toBe("normal");
+    expect(v.options?.modes?.current).toBe("default");
     // A respawned agent that has not advertised yet keeps the last known options.
     v = reduceSession(v, { type: "snapshot", epoch: "e2", seq: 0, snapshot: snapshot(null) });
-    expect(v.options?.mode?.current).toBe("normal");
-    v = reduceSession(v, { type: "options", options: opts("unattended") });
-    expect(v.options?.mode?.current).toBe("unattended");
+    expect(v.options?.modes?.current).toBe("default");
+    v = reduceSession(v, { type: "options", options: opts("bypassPermissions") });
+    expect(v.options?.modes?.current).toBe("bypassPermissions");
   });
 
   it("replays option events", () => {
@@ -57,18 +66,18 @@ describe("session options state", () => {
   it("keeps whether the chat can be rewound across option changes that do not say", () => {
     let v = reduceSession(initialSessionView("s1"), {
       type: "options",
-      options: { ...opts("normal"), can_rewind_chat: true },
+      options: { ...opts("default"), can_rewind_chat: true },
     });
     expect(v.options?.can_rewind_chat).toBe(true);
     v = reduceSession(v, {
       type: "event",
       event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: opts("plan") } },
     });
-    expect(v.options?.mode?.current).toBe("plan");
+    expect(v.options?.modes?.current).toBe("plan");
     expect(v.options?.can_rewind_chat).toBe(true);
-    v = reduceSession(v, { type: "snapshot", epoch: "e2", seq: 0, snapshot: snapshot(opts("normal")) });
+    v = reduceSession(v, { type: "snapshot", epoch: "e2", seq: 0, snapshot: snapshot(opts("default")) });
     expect(v.options?.can_rewind_chat).toBe(true);
-    v = reduceSession(v, { type: "options", options: { ...opts("normal"), can_rewind_chat: false } });
+    v = reduceSession(v, { type: "options", options: { ...opts("default"), can_rewind_chat: false } });
     expect(v.options?.can_rewind_chat).toBe(false);
   });
 });
@@ -125,7 +134,7 @@ describe("effort for a model", () => {
     reason: null,
     support: "supported",
     adapter: null,
-    options: { ...opts("normal"), effort: levels("low", "high", "max") },
+    options: { ...opts("default"), effort: levels("low", "high", "max") },
     effort_by_model: { sonnet: levels("low", "high"), haiku: null },
     commands: null,
   };
@@ -151,7 +160,7 @@ describe("fast mode for a model", () => {
     reason: null,
     support: "supported",
     adapter: null,
-    options: { ...opts("normal"), fast: false },
+    options: { ...opts("default"), fast: false },
     effort_by_model: {},
     fast_by_model: { sonnet: true, haiku: false },
     commands: null,
@@ -165,7 +174,7 @@ describe("fast mode for a model", () => {
   it("follows the agent-wide option for a model not run yet, or an older Host", () => {
     expect(fastFor(claude, "opus")).toBe(true);
     expect(fastFor(claude, "constructor")).toBe(true);
-    expect(fastFor({ ...claude, options: opts("normal"), fast_by_model: undefined }, "sonnet")).toBe(false);
+    expect(fastFor({ ...claude, options: opts("default"), fast_by_model: undefined }, "sonnet")).toBe(false);
   });
 });
 
@@ -186,7 +195,7 @@ describe("controller: agents, options, ownership", () => {
 
   it("loads agents on connect", async () => {
     const agents: AgentSummary[] = [
-      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", adapter: null, options: opts("normal"), effort_by_model: {}, commands: null },
+      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", adapter: null, options: opts("default"), effort_by_model: {}, commands: null },
       { agent: "codex", name: "Codex", available: false, reason: "not_installed", support: "supported", adapter: null, options: null, effort_by_model: {}, commands: null },
     ];
     const transport = new FakeTransport();
@@ -202,10 +211,10 @@ describe("controller: agents, options, ownership", () => {
 
   it("reads options on open and on every reconnect", async () => {
     const t = await live();
-    t.transport.handlers["session.options"] = (p) => ({ session_id: p.session_id, options: opts("unattended") });
+    t.transport.handlers["session.options"] = (p) => ({ session_id: p.session_id, options: opts("bypassPermissions") });
     t.controller.openSession("s1");
     await flush();
-    expect(t.store.getState().sessions.s1?.options?.mode?.current).toBe("unattended");
+    expect(t.store.getState().sessions.s1?.options?.modes?.current).toBe("bypassPermissions");
     const before = t.transport.count("session.options");
     t.transport.channel.drop();
     await vi.advanceTimersByTimeAsync(500);
@@ -226,21 +235,21 @@ describe("controller: agents, options, ownership", () => {
       subscription_id: "sub-1",
       event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: opts("plan") } },
     });
-    answer({ session_id: "s1", options: opts("normal") });
+    answer({ session_id: "s1", options: opts("default") });
     await flush();
-    expect(t.store.getState().sessions.s1?.options?.mode?.current).toBe("plan");
+    expect(t.store.getState().sessions.s1?.options?.modes?.current).toBe("plan");
   });
 
   it("sets options once, as a mutation, and shows the host's answer", async () => {
     const t = await live();
     t.controller.openSession("s1");
     await flush();
-    t.transport.handlers["session.set_options"] = (p) => ({ session_id: p.session_id, options: opts(p.mode) });
-    await t.controller.setSessionOptions("s1", { mode: "unattended" });
+    t.transport.handlers["session.set_options"] = (p) => ({ session_id: p.session_id, options: opts(p.mode_id) });
+    await t.controller.setSessionOptions("s1", { mode_id: "bypassPermissions" });
     const req = t.transport.requests.find((r) => r.op === "session.set_options")!;
-    expect(req.params).toEqual({ session_id: "s1", mode: "unattended" });
+    expect(req.params).toEqual({ session_id: "s1", mode_id: "bypassPermissions" });
     expect(req.options?.mutating).toBe(true);
-    expect(t.store.getState().sessions.s1?.options?.mode?.current).toBe("unattended");
+    expect(t.store.getState().sessions.s1?.options?.modes?.current).toBe("bypassPermissions");
   });
 
   it("starts a session with every effort as picked, unchanged", async () => {
@@ -251,7 +260,7 @@ describe("controller: agents, options, ownership", () => {
       workspace_id: "w",
       agent: "claude_code" as const,
       blocks: [],
-      options: { model: "sonnet", effort, mode: "plan" as const },
+      options: { model: "sonnet", effort, mode_id: "plan" },
     }));
     for (const params of starts) await t.controller.startSession(params);
     expect(t.transport.requests.filter((r) => r.op === "session.start").map((r) => r.params)).toEqual(starts);
@@ -313,5 +322,95 @@ describe("controller: agents, options, ownership", () => {
     t.transport.handlers["git.commit"] = () => ({ committed_files: 2 });
     expect(await t.controller.commit("w1", "msg", ["a", "b"])).toBe(2);
     expect(t.transport.requests.find((r) => r.op === "git.commit")?.options?.mutating).toBe(true);
+  });
+});
+
+const CLAUDE_MODES: ModesOption = {
+  current: "default",
+  ask_first: "default",
+  values: [
+    { value: "default", label: "Manual", description: null, kind: "standard" },
+    { value: "plan", label: "Plan", description: null, kind: "plan" },
+    { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+  ],
+};
+const GEMINI_MODES: ModesOption = {
+  current: "yolo",
+  ask_first: "default",
+  values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
+};
+const compatWith = (capabilities: string[]): Compatibility => ({ status: "compatible", hostRevision: 71, capabilities });
+
+describe("speed", () => {
+  const SPEED = { current: "off", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
+
+  it("follows the agent's own speed in option events", () => {
+    const v = reduceSession(initialSessionView("s1"), {
+      type: "event",
+      event: { session_id: "s1", seq: 2, type: "session.options", payload: { options: { model: null, effort: null, speed: SPEED } } },
+    });
+    expect(v.options?.speed?.values.map((x) => x.label)).toEqual(["Standard", "Fast"]);
+  });
+
+  it("offers each model's own speeds, and none for a model not run here", () => {
+    const agent = {
+      agent: "codex",
+      name: "Codex",
+      available: true,
+      reason: null,
+      support: "supported",
+      adapter: null,
+      options: { model: null, effort: null, speed: SPEED },
+      effort_by_model: {},
+      speed_by_model: { "gpt-5.5": SPEED, mini: null },
+      commands: null,
+    } as AgentSummary;
+    expect(speedFor(agent, "gpt-5.5")).toEqual(SPEED);
+    expect(speedFor(agent, "mini")).toBeNull();
+    // A model not run here: its speeds are unknown, so none is offered.
+    expect(speedFor(agent, "new")).toBeNull();
+    expect(speedFor(agent, null)).toEqual(SPEED);
+    expect(speedFor({ ...agent, speed_by_model: undefined, options: { model: null, effort: null } }, "x")).toBeNull();
+  });
+});
+
+describe("native modes", () => {
+  it("follows option events with the agent's own modes", () => {
+    const v = reduceSession(initialSessionView("s1"), {
+      type: "event",
+      event: {
+        session_id: "s1",
+        seq: 2,
+        type: "session.options",
+        payload: { options: { model: null, effort: null, modes: CLAUDE_MODES, plan: null } },
+      },
+    });
+    expect(v.options?.modes?.current).toBe("default");
+  });
+
+  it("shows modes only on a Host that has them", () => {
+    const options: SessionOptions = { model: null, effort: null, modes: CLAUDE_MODES };
+    expect(modesOf(options, compatWith(["session.native_modes"]))).toEqual(CLAUDE_MODES);
+    expect(modesOf(options, compatWith([]))).toBeNull();
+  });
+
+  it("knows a full-access mode by its kind only", () => {
+    expect(isFullAccess(CLAUDE_MODES)).toBe(false);
+    expect(isFullAccess(CLAUDE_MODES, "bypassPermissions")).toBe(true);
+    expect(isFullAccess(GEMINI_MODES)).toBe(false); // untagged yolo: no warning
+    expect(modeOfKind(CLAUDE_MODES, MODE_KIND.standard)?.value).toBe("default");
+    expect(modeOfKind(GEMINI_MODES, MODE_KIND.standard)).toBeNull();
+    expect(currentMode(GEMINI_MODES)?.value).toBe("yolo");
+  });
+
+  it("names the mode that asks first as the Host does", () => {
+    const codex: ModesOption = {
+      current: "agent-full-access",
+      ask_first: "workspace-write",
+      values: ["read-only", "workspace-write", "agent-full-access"].map((v) => ({ value: v, label: v, description: null, kind: v === "agent-full-access" ? "full_access" : "standard" })),
+    };
+    expect(askFirstMode(codex)?.value).toBe("workspace-write");
+    expect(askFirstMode({ ...codex, ask_first: null })).toBeNull();
+    expect(askFirstMode(null)).toBeNull();
   });
 });

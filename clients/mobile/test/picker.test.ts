@@ -3,7 +3,6 @@ import {
   agentLock,
   heatLook,
   levelAt,
-  modeSegments,
   segmentAt,
   showAllLabel,
   travelPath,
@@ -70,13 +69,6 @@ it("snaps a drag inside the track, past either end too", () => {
   expect(segmentAt(10, 300, 1)).toBe(0);
 });
 
-it("offers three modes with Auto for unattended", () => {
-  const s = modeSegments({ current: "normal", label: "Default", available: ["normal", "unattended"] });
-  expect(s.map((x) => x.label)).toEqual(["Ask first", "Plan", "Auto"]);
-  expect(s.map((x) => x.mode)).toEqual(["normal", "plan", "unattended"]);
-  expect(s.map((x) => x.enabled)).toEqual([true, false, true]);
-  expect(modeSegments(null)).toEqual([]);
-});
 
 it("lets only an unsent fork switch agent", () => {
   expect(agentLock({ canSetAgent: true, forkedFrom: true, sent: false })).toBe("switchable");

@@ -8,7 +8,7 @@
 //! The defaults for new sessions are applied here as well: onto what
 //! `agent.list` reports a new session can choose, and onto `session.start`
 //! for whatever the client did not choose itself. A default the agent does
-//! not offer (a model it dropped, plan on an agent without one) is ignored,
+//! not offer (a model it dropped, a mode it no longer lists) is ignored,
 //! never an error.
 
 use std::collections::BTreeMap;
@@ -21,14 +21,12 @@ use serde_json::{Map, Value};
 use crate::db::service::app_metadata_service;
 use crate::models::agent::AgentType;
 use crate::protocol::error::ZwiimError;
-use crate::session_options::{ChoiceOption, Mode, OptionsRequest, SessionOptions};
+use crate::session_options::{ChoiceOption, ModesOption, OptionsRequest, SessionOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// An agent's wire name.
     Agent,
-    /// `normal`, `plan` or `unattended`.
-    Mode,
     /// An agent's own value for a select (a model, an effort).
     Text,
     /// `true` or `false`.
@@ -52,7 +50,9 @@ enum Kind {
 }
 
 pub const DEFAULT_AGENT: &str = "defaults.agent";
-pub const DEFAULT_MODE: &str = "defaults.mode";
+/// The Host-wide default mode of revision 69 and before, kept only to
+/// migrate it ([`migrate_default_mode`]).
+const LEGACY_DEFAULT_MODE: &str = "defaults.mode";
 pub const BRANCH_PREFIX: &str = "git.branch_prefix";
 pub const BRANCH_PREFIX_CUSTOM: &str = "git.branch_prefix_custom";
 pub const DELETE_BRANCH_ON_REMOVE: &str = "git.delete_branch_on_remove";
@@ -79,11 +79,12 @@ pub const DELEGATION_ENABLED: &str = "delegation.enabled";
 /// Every setting the Host keeps.
 const KEYS: &[(&str, Kind)] = &[
     (DEFAULT_AGENT, Kind::Agent),
-    (DEFAULT_MODE, Kind::Mode),
     ("defaults.claude_code.model", Kind::Text),
     ("defaults.claude_code.effort", Kind::Text),
+    ("defaults.claude_code.mode", Kind::Text),
     ("defaults.codex.model", Kind::Text),
     ("defaults.codex.effort", Kind::Text),
+    ("defaults.codex.mode", Kind::Text),
     (BRANCH_PREFIX, Kind::PrefixSource),
     (BRANCH_PREFIX_CUSTOM, Kind::Prefix),
     (DELETE_BRANCH_ON_REMOVE, Kind::Bool),
@@ -196,7 +197,6 @@ fn check(key: &str, value: &Value) -> Result<(), ZwiimError> {
     let valid = match (kind, value) {
         (Kind::Bool, value) => value.is_boolean(),
         (Kind::Agent, Value::String(s)) => AgentType::from_wire(s).is_some(),
-        (Kind::Mode, Value::String(s)) => mode_of(s).is_some(),
         (Kind::Text, Value::String(s)) => !s.trim().is_empty() && s.len() <= MAX_TEXT,
         (Kind::PrefixSource, Value::String(s)) => s == "github" || s == "custom",
         (Kind::Prefix, Value::String(s)) => valid_prefix(s),
@@ -243,10 +243,6 @@ pub fn valid_prefix(prefix: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
         })
-}
-
-fn mode_of(s: &str) -> Option<Mode> {
-    serde_json::from_value(Value::String(s.to_string())).ok()
 }
 
 /// Whether the automation engine is enabled (off unless set).
@@ -397,24 +393,24 @@ pub async fn default_agent(db: &DatabaseConnection) -> Option<AgentType> {
 pub struct AgentDefaults {
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub mode: Option<Mode>,
+    /// One of the agent's own modes, by native id.
+    pub mode_id: Option<String>,
 }
 
 /// The defaults chosen for `agent` (its wire name), whether it offers them or not.
 pub async fn agent_defaults(db: &DatabaseConnection, agent: &str) -> AgentDefaults {
     let per_agent = |field: &str| format!("defaults.{agent}.{field}");
     let declared = |key: &str| KEYS.iter().any(|(k, _)| *k == key);
-    let (model_key, effort_key) = (per_agent("model"), per_agent("effort"));
+    let read = |key: String| async move {
+        match declared(&key) {
+            true => read_text(db, &key).await,
+            false => None,
+        }
+    };
     AgentDefaults {
-        model: match declared(&model_key) {
-            true => read_text(db, &model_key).await,
-            false => None,
-        },
-        effort: match declared(&effort_key) {
-            true => read_text(db, &effort_key).await,
-            false => None,
-        },
-        mode: read_text(db, DEFAULT_MODE).await.as_deref().and_then(mode_of),
+        model: read(per_agent("model")).await,
+        effort: read(per_agent("effort")).await,
+        mode_id: read(per_agent("mode")).await,
     }
 }
 
@@ -454,10 +450,15 @@ pub fn offered(
         .effort
         .clone()
         .filter(|e| offers(effort_on(options, efforts, start_model), e));
-    let mode = chosen
-        .mode
-        .filter(|m| options.mode.as_ref().is_some_and(|o| o.available.contains(m)));
-    AgentDefaults { model, effort, mode }
+    let mode_id = chosen
+        .mode_id
+        .clone()
+        .filter(|m| options.modes.as_ref().is_some_and(|o| o.values.iter().any(|v| &v.value == m)));
+    AgentDefaults {
+        model,
+        effort,
+        mode_id,
+    }
 }
 
 /// `options` and `efforts` as a new session starts with `defaults` (already
@@ -482,8 +483,8 @@ pub fn apply(
             }
         }
     }
-    if let (Some(mode), Some(option)) = (defaults.mode, options.mode.as_mut()) {
-        option.current = mode;
+    if let (Some(mode), Some(modes)) = (&defaults.mode_id, options.modes.as_mut()) {
+        modes.current = mode.clone();
     }
 }
 
@@ -509,15 +510,88 @@ pub fn fill_start(
     OptionsRequest {
         model,
         effort,
-        mode: request.mode.or(defaults.mode),
+        speed: request.speed.clone(),
+        mode_id: request.mode_id.clone().or_else(|| defaults.mode_id.clone()),
+        plan: request.plan,
         fast: request.fast,
     }
+}
+
+/// The agents whose start mode is a setting (`defaults.{agent}.mode`).
+const MODE_DEFAULT_AGENTS: [&str; 2] = ["claude_code", "codex"];
+
+/// Where `agent`'s share of the old default mode is recorded as moved.
+fn migrated_key(agent: &str) -> String {
+    format!("zwiim.default_mode_migrated:{agent}")
+}
+
+/// Moves a stored `defaults.mode` (revision 69 and before) onto
+/// `defaults.claude_code.mode` and `defaults.codex.mode`. Each agent moves
+/// once, when its catalog is known (it has run here): at Host start, and when
+/// an agent's first catalog arrives. A per-agent mode already set is kept. The
+/// old key goes once every agent has moved; a no-op after that.
+pub async fn migrate_default_mode(db: &DatabaseConnection) {
+    let Some(legacy) = read_text(db, LEGACY_DEFAULT_MODE).await else {
+        return;
+    };
+    let mut waiting = false;
+    for agent in MODE_DEFAULT_AGENTS {
+        let done = migrated_key(agent);
+        if app_metadata_service::get_value(db, &done).await.ok().flatten().is_some() {
+            continue;
+        }
+        let key = format!("defaults.{agent}.mode");
+        if read_text(db, &key).await.is_none() {
+            let Some(options) = crate::session_options::for_new_session(db, agent).await else {
+                waiting = true;
+                continue;
+            };
+            if let Some(value) = options.modes.and_then(|modes| migrated_mode(&legacy, &modes)) {
+                if let Err(e) = app_metadata_service::upsert_value(db, &storage_key(&key), &Value::String(value).to_string()).await {
+                    tracing::warn!(key, error = %e, "[zwiim] could not migrate the default mode");
+                    waiting = true;
+                    continue;
+                }
+            }
+        }
+        if let Err(e) = app_metadata_service::upsert_value(db, &done, "true").await {
+            tracing::warn!(agent, error = %e, "[zwiim] could not record the default mode's move");
+            waiting = true;
+        }
+    }
+    if waiting {
+        return;
+    }
+    let keys = [storage_key(LEGACY_DEFAULT_MODE)]
+        .into_iter()
+        .chain(MODE_DEFAULT_AGENTS.iter().map(|a| migrated_key(a)));
+    for key in keys {
+        if let Err(e) = app_metadata_service::delete_value(db, &key).await {
+            tracing::warn!(key, error = %e, "[zwiim] could not remove the old default mode");
+        }
+    }
+}
+
+/// The native value a legacy generic mode maps to in `modes`: `unattended` →
+/// its first `full_access` value, `plan` → its first `plan` value, anything
+/// else → none.
+fn migrated_mode(legacy: &str, modes: &ModesOption) -> Option<String> {
+    let kind = match legacy {
+        "unattended" => crate::session_options::FULL_ACCESS,
+        "plan" => crate::session_options::PLAN,
+        _ => return None,
+    };
+    modes
+        .values
+        .iter()
+        .find(|v| v.kind.as_deref() == Some(kind))
+        .map(|v| v.value.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_options::{ModeOption, OptionValue};
+    use crate::session_options::{ModeValue, ModesOption, OptionValue};
 
     fn choice(current: &str, values: &[&str]) -> ChoiceOption {
         ChoiceOption {
@@ -537,11 +611,20 @@ mod tests {
         let options = SessionOptions {
             model: Some(choice("opus", &["opus", "haiku"])),
             effort: Some(choice("high", &["low", "high"])),
-            mode: Some(ModeOption {
-                current: Mode::Normal,
-                label: String::new(),
-                available: vec![Mode::Normal, Mode::Plan],
+            speed: None,
+            modes: Some(ModesOption {
+                current: "default".to_string(),
+                values: [("default", "standard"), ("plan", "plan"), ("bypassPermissions", "full_access")]
+                    .map(|(value, kind)| ModeValue {
+                        value: value.to_string(),
+                        label: value.to_string(),
+                        description: None,
+                        kind: Some(kind.to_string()),
+                    })
+                    .into(),
+                ask_first: Some("default".to_string()),
             }),
+            plan: None,
             fast: None,
             can_rewind_chat: None,
         };
@@ -552,20 +635,120 @@ mod tests {
         (options, efforts)
     }
 
-    fn chosen(model: Option<&str>, effort: Option<&str>, mode: Option<Mode>) -> AgentDefaults {
+    fn chosen(model: Option<&str>, effort: Option<&str>, mode: Option<&str>) -> AgentDefaults {
         AgentDefaults {
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
-            mode,
+            mode_id: mode.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn per_agent_modes_are_native_ids() {
+        assert!(check("defaults.claude_code.mode", &Value::from("acceptEdits")).is_ok());
+        assert!(check("defaults.codex.mode", &Value::from(" ")).is_err());
+        assert!(check("defaults.gemini.mode", &Value::from("yolo")).is_err());
+        assert!(check("defaults.mode", &Value::from("plan")).is_err());
+    }
+
+    #[test]
+    fn a_default_mode_the_agent_dropped_is_not_sent() {
+        let (options, efforts) = claude();
+        let got = offered(&chosen(None, None, Some("acceptEdits")), &options, &efforts);
+        assert_eq!(got.mode_id, None);
+        let start = fill_start(&OptionsRequest::default(), &got, &options, &efforts);
+        assert_eq!(start.mode_id, None);
+        let kept = offered(&chosen(None, None, Some("plan")), &options, &efforts);
+        assert_eq!(
+            fill_start(&OptionsRequest::default(), &kept, &options, &efforts).mode_id.as_deref(),
+            Some("plan")
+        );
+    }
+
+    #[tokio::test]
+    async fn migrate_default_mode_moves_it_once() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "claude_code",
+            &crate::session_options::tests::claude("default"),
+        )
+        .await;
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "codex",
+            &crate::session_options::tests::codex("agent", "default"),
+        )
+        .await;
+        app_metadata_service::upsert_value(&db.conn, &storage_key("defaults.mode"), "\"unattended\"")
+            .await
+            .unwrap();
+        migrate_default_mode(&db.conn).await;
+        let all = get(&db.conn).await.unwrap();
+        assert_eq!(all["defaults.claude_code.mode"], "bypassPermissions");
+        assert_eq!(all["defaults.codex.mode"], "agent-full-access");
+        assert!(!all.contains_key("defaults.mode"));
+        assert!(app_metadata_service::get_value(&db.conn, &storage_key("defaults.mode"))
+            .await
+            .unwrap()
+            .is_none());
+        migrate_default_mode(&db.conn).await; // no-op
+        assert_eq!(get(&db.conn).await.unwrap()["defaults.claude_code.mode"], "bypassPermissions");
+    }
+
+    /// Codex has not run here yet: the old default waits for its first
+    /// catalog, and a per-agent mode the user set is never overwritten.
+    #[tokio::test]
+    async fn migrate_default_mode_waits_for_an_agent_without_a_catalog() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "claude_code",
+            &crate::session_options::tests::claude("default"),
+        )
+        .await;
+        let legacy = || async { app_metadata_service::get_value(&db.conn, &storage_key("defaults.mode")).await.unwrap() };
+        app_metadata_service::upsert_value(&db.conn, &storage_key("defaults.mode"), "\"unattended\"")
+            .await
+            .unwrap();
+        migrate_default_mode(&db.conn).await;
+        assert_eq!(get(&db.conn).await.unwrap()["defaults.claude_code.mode"], "bypassPermissions");
+        assert_eq!(get(&db.conn).await.unwrap()["defaults.codex.mode"], Value::Null);
+        assert!(legacy().await.is_some(), "kept for Codex");
+        // The user picks Claude Code's own; a later run leaves it alone.
+        update(&db.conn, &Map::from_iter([("defaults.claude_code.mode".to_string(), Value::from("plan"))]))
+            .await
+            .unwrap();
+        // Codex's first catalog brings its migration, and the old key goes.
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "codex",
+            &crate::session_options::tests::codex("agent", "default"),
+        )
+        .await;
+        let all = get(&db.conn).await.unwrap();
+        assert_eq!(all["defaults.codex.mode"], "agent-full-access");
+        assert_eq!(all["defaults.claude_code.mode"], "plan");
+        assert!(legacy().await.is_none());
+    }
+
+    #[test]
+    fn legacy_plan_maps_only_where_the_list_has_a_plan_mode() {
+        let modes = |opts: &[crate::acp::types::SessionConfigOptionInfo]| {
+            crate::session_options::project(opts).modes.unwrap()
+        };
+        let claude = crate::session_options::tests::claude("default");
+        let codex = crate::session_options::tests::codex("agent", "default");
+        assert_eq!(migrated_mode("plan", &modes(&claude)).as_deref(), Some("plan"));
+        assert_eq!(migrated_mode("plan", &modes(&codex)), None);
+        assert_eq!(migrated_mode("normal", &modes(&claude)), None);
     }
 
     #[test]
     fn check_rejects_unknown_keys_and_wrong_kinds() {
         assert!(check("defaults.agent", &Value::from("codex")).is_ok());
         assert!(check("defaults.agent", &Value::from("nobody")).is_err());
-        assert!(check("defaults.mode", &Value::from("plan")).is_ok());
-        assert!(check("defaults.mode", &Value::from("bypassPermissions")).is_err());
+        assert!(check("defaults.mode", &Value::from("plan")).is_err());
         assert!(check("defaults.codex.model", &Value::from(" ")).is_err());
         assert!(check("defaults.codex.model", &Value::from(1)).is_err());
         assert!(check("defaults.codex.model", &Value::Null).is_ok());
@@ -575,7 +758,6 @@ mod tests {
         assert!(check("git.branch_prefix_custom", &Value::from("team/ashish")).is_ok());
         assert!(check("git.delete_branch_on_remove", &Value::from(true)).is_ok());
         assert!(check("git.delete_branch_on_remove", &Value::from("true")).is_err());
-        assert!(check("defaults.mode", &Value::from(true)).is_err());
         assert!(check("prompts.pull_request", &Value::from("Draft PRs only.\nKeep it short.")).is_ok());
         assert!(check("prompts.pull_request", &Value::from(" \n ")).is_err());
         assert!(check("prompts.branch_name", &Value::from("x".repeat(MAX_PROMPT))).is_ok());
@@ -634,20 +816,20 @@ mod tests {
     #[test]
     fn offered_drops_what_the_agent_does_not_offer() {
         let (options, efforts) = claude();
-        let got = offered(&chosen(Some("sonnet"), Some("high"), Some(Mode::Unattended)), &options, &efforts);
+        let got = offered(&chosen(Some("sonnet"), Some("high"), Some("auto")), &options, &efforts);
         assert_eq!(got, chosen(None, Some("high"), None));
         // Haiku offers no effort, so a default effort does not apply on it.
-        let got = offered(&chosen(Some("haiku"), Some("low"), Some(Mode::Plan)), &options, &efforts);
-        assert_eq!(got, chosen(Some("haiku"), None, Some(Mode::Plan)));
+        let got = offered(&chosen(Some("haiku"), Some("low"), Some("plan")), &options, &efforts);
+        assert_eq!(got, chosen(Some("haiku"), None, Some("plan")));
     }
 
     #[test]
     fn apply_makes_the_defaults_current() {
         let (mut options, mut efforts) = claude();
-        apply(&mut options, &mut efforts, &chosen(Some("haiku"), None, Some(Mode::Plan)));
+        apply(&mut options, &mut efforts, &chosen(Some("haiku"), None, Some("plan")));
         assert_eq!(options.model.as_ref().unwrap().current, "haiku");
         assert_eq!(options.effort, None, "the default model's own effort");
-        assert_eq!(options.mode.as_ref().unwrap().current, Mode::Plan);
+        assert_eq!(options.modes.as_ref().unwrap().current, "plan");
 
         let (mut options, mut efforts) = claude();
         apply(&mut options, &mut efforts, &chosen(None, Some("low"), None));
@@ -658,17 +840,15 @@ mod tests {
     #[test]
     fn fill_start_keeps_what_the_client_chose() {
         let (options, efforts) = claude();
-        let defaults = chosen(Some("opus"), Some("low"), Some(Mode::Plan));
+        let defaults = chosen(Some("opus"), Some("low"), Some("plan"));
         let request = OptionsRequest {
-            model: None,
-            effort: None,
-            mode: Some(Mode::Normal),
-            fast: None,
+            mode_id: Some("default".to_string()),
+            ..Default::default()
         };
         let got = fill_start(&request, &defaults, &options, &efforts);
         assert_eq!(got.model.as_deref(), Some("opus"));
         assert_eq!(got.effort.as_deref(), Some("low"));
-        assert_eq!(got.mode, Some(Mode::Normal));
+        assert_eq!(got.mode_id.as_deref(), Some("default"));
 
         // The client picked Haiku, which offers no effort: none is filled in.
         let request = OptionsRequest {
@@ -677,6 +857,6 @@ mod tests {
         };
         let got = fill_start(&request, &defaults, &options, &efforts);
         assert_eq!(got.effort, None);
-        assert_eq!(got.mode, Some(Mode::Plan));
+        assert_eq!(got.mode_id.as_deref(), Some("plan"));
     }
 }

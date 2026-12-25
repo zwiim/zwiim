@@ -3730,8 +3730,10 @@ const GROK_MODEL_OPTION_ID: &str = MODEL_CONFIG_OPTION_ID;
 /// Grok ships effort choices in `x.ai/sessionConfig` under `category:"mode"`
 /// (ids `low`/`medium`/`high`), and applies a live override via the
 /// `session/set_model` request's `_meta.reasoningEffort` — so effort is a live
-/// composer control, not just a global config.toml default.
-const GROK_EFFORT_OPTION_ID: &str = "reasoning_effort";
+/// composer control, not just a global config.toml default. Zwiim tags the
+/// synthesized select `thought_level` (effort), so it never reads as the
+/// agent's modes.
+pub(crate) const GROK_EFFORT_OPTION_ID: &str = "reasoning_effort";
 
 /// Stable `AcpEvent::Error` code the frontend localizes when a Grok model switch
 /// is rejected because the conversation is already bound to a different agent
@@ -3905,7 +3907,7 @@ fn build_grok_effort_option(
         id: GROK_EFFORT_OPTION_ID.to_string(),
         name: "Reasoning effort".to_string(),
         description: None,
-        category: Some("mode".to_string()),
+        category: Some("thought_level".to_string()),
         kind: SessionConfigKindInfo::Select(SessionConfigSelectInfo {
             current_value,
             options,
@@ -3940,7 +3942,7 @@ fn set_grok_effort_selector_for_model(
 /// `{id, category, label, description?, selected}` covering both model choices
 /// (`category:"model"`) and reasoning-effort choices (`category:"mode"`). Fold
 /// that list into the same `SessionConfigOptionInfo` shape every other agent's
-/// selectors flow through, so Grok reaches selector parity with zero new
+/// selectors flow through (effort tagged `thought_level`), so Grok reaches selector parity with zero new
 /// frontend code. Returns `None` when there is no usable sessionConfig.
 fn synthesize_grok_config_options(
     meta: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -4034,7 +4036,7 @@ fn synthesize_grok_config_options(
             id: GROK_EFFORT_OPTION_ID.to_string(),
             name: "Reasoning effort".to_string(),
             description: None,
-            category: Some("mode".to_string()),
+            category: Some("thought_level".to_string()),
             kind: SessionConfigKindInfo::Select(SessionConfigSelectInfo {
                 current_value: current,
                 options: effort_opts,
@@ -23666,7 +23668,7 @@ mod tests {
 
         let effort = &opts[1];
         assert_eq!(effort.id, GROK_EFFORT_OPTION_ID);
-        assert_eq!(effort.category.as_deref(), Some("mode"));
+        assert_eq!(effort.category.as_deref(), Some("thought_level"));
         let effort_sel = expect_select(&effort.kind);
         assert_eq!(effort_sel.options.len(), 2);
         assert_eq!(effort_sel.current_value, "high", "the `selected` effort is current");
