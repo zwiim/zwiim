@@ -946,7 +946,7 @@ function GroupRow(props: {
             ref={row}
             className="flex min-w-0 flex-1 items-center gap-1 py-1.5 pr-1 text-left"
             data-row={group.group_id}
-            title={group.name}
+            title={`${group.name} · ${plural(repos.length, "workspace", "workspaces")}`}
             aria-expanded={!folded}
             onClick={() => props.onFold(group.group_id, !folded)}
           >
@@ -961,7 +961,8 @@ function GroupRow(props: {
                   <span className="sr-only">{working} working</span>
                 </>
               )}
-              {repos.length}
+              <span aria-hidden>{repos.length}</span>
+              <span className="sr-only">{plural(repos.length, "workspace", "workspaces")}</span>
             </span>
           </button>
           <RowMenu label={`${group.name} actions`} title="Group actions" open={menu} onOpen={setMenu}>

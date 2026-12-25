@@ -71,7 +71,7 @@ describe("deleting a group", () => {
     await tick();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(t.calls.some((c) => c.op === "workspace.group_delete")).toBe(false);
-    expect(document.activeElement?.getAttribute("title")).toBe("backend");
+    expect(document.activeElement?.getAttribute("title")).toBe("backend · 1 workspace");
   });
 
   it("clears the note of a move into it, whose Undo has nowhere left to go back to", async () => {
