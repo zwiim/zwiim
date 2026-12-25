@@ -1268,7 +1268,7 @@ function WorkspaceRow(props: RowProps) {
             <span className="w-6 shrink-0" />
           ))}
         <button
-          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && "pl-3")}
+          className={cn("text-ui flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left", !isRoot && CHILD_INDENT)}
           aria-current={selected || undefined}
           data-row={w.workspace_id}
           // The whole name, and what the trailing detail says while the actions cover it.
@@ -1276,6 +1276,7 @@ function WorkspaceRow(props: RowProps) {
           onClick={() => (isRoot ? props.onOpenRoot(w.workspace_id) : props.onSelectWorkspace(w.workspace_id))}
         >
           {/* Every row has one 14px icon, so names line up at every level and never move when an agent starts. */}
+          {!isRoot && <ChildStep />}
           {working > 0 ? (
             // A row with an agent at work trades its icon for the working mark.
             <WorkingMark />
@@ -1421,7 +1422,7 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {nested && !folded && (
-        <div className="animate-fade-in flex flex-col gap-px py-0.5 pl-6">
+        <div className="animate-fade-in flex flex-col gap-px py-0.5">
           {worktrees
             .filter((n) => !n.workspace.removed)
             .map((n) => (
@@ -1434,6 +1435,7 @@ function WorkspaceRow(props: RowProps) {
               aria-current={earlierSelected || undefined}
               onClick={() => props.onSelectWorkspace(w.workspace_id)}
             >
+              <ChildStep />
               <History className="size-3.5" />
               {plural(earlier, "earlier session", "earlier sessions")}
             </button>
@@ -1445,9 +1447,21 @@ function WorkspaceRow(props: RowProps) {
   );
 }
 
+/**
+ * A repository's child rows span the tree's width, so their highlight does, and step in inside: past the
+ * repository's chevron (`pl-6`), then one icon and gap (`ChildStep`), so a child's icon starts where its
+ * repository's name does.
+ */
+const CHILD_INDENT = "pl-6";
+function ChildStep() {
+  return <span aria-hidden className="size-3.5 shrink-0" />;
+}
+
 /** A muted row standing for history folded beneath a repository. */
-const FOLDED_ROW =
-  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md px-3 py-1 text-left text-xs transition-colors";
+const FOLDED_ROW = cn(
+  "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent flex items-center gap-2 rounded-md py-1 pr-3 text-left text-xs transition-colors",
+  CHILD_INDENT,
+);
 
 /** Archived worktrees keep their sessions' history, folded under one row. */
 function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[] }) {
@@ -1464,6 +1478,7 @@ function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[]
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
+        <ChildStep />
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         {nodes.length} archived
       </button>
