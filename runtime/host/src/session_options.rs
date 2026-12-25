@@ -1257,6 +1257,8 @@ pub async fn change(
     }
     remember_normal(&mut next, &options);
     // A session keeps only an effort, speed and fast mode its model offers.
+    // A speed dropped on a model without speeds is not kept for later: back
+    // on a model with speeds, the session shows that model's default.
     let view = idle_view(db, &row.agent_type, &next, None).await.unwrap_or_default();
     if Native::of(&view).fast.is_none() {
         let catalog = agent_catalog(db, &row.agent_type).await.unwrap_or_default();

@@ -6067,6 +6067,47 @@ async fn the_agents_own_speed_is_shown_and_set_by_value() {
     assert_eq!(codex["speed_by_model"]["gpt-5.5"]["values"][2]["value"], "ultrafast");
 }
 
+/// An idle session's speed belongs to its model: a model without speeds
+/// drops it, and back on a model with speeds the session starts at that
+/// model's default again (the dropped speed is not kept for later).
+#[tokio::test]
+async fn an_idle_sessions_speed_follows_its_model() {
+    use crate::session_options::tests::{codex, codex_speed};
+    let h = host(false).await;
+    let models = |current: &str| {
+        let mut o = codex("agent", "default");
+        o[2] = serde_json::from_value(json!({"id": "model", "name": "model", "description": null, "category": "model",
+            "kind": {"type": "select", "current_value": current, "groups": [], "options": [
+                {"value": "gpt-5.5", "name": "GPT-5.5", "description": null},
+                {"value": "mini", "name": "Mini", "description": null}]}}))
+        .unwrap();
+        o
+    };
+    let mini = models("mini");
+    let mut full = models("gpt-5.5");
+    full.push(codex_speed("off"));
+    crate::session_options::remember_agent_report(&h.state.db.conn, "codex", &mini).await;
+    crate::session_options::remember_agent_report(&h.state.db.conn, "codex", &full).await;
+    let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::Codex).await;
+    let idle = session_id_of(&h.state, conv).await;
+    let set = |body: Value| {
+        let mut body = body;
+        body["session_id"] = json!(idle);
+        h.ok("session.set_options", body)
+    };
+    let fast = set(json!({"speed": "fast"})).await;
+    assert_eq!(fast["options"]["speed"]["current"], "fast");
+    let stored = || async { crate::session_options::preferred_values(&h.state.db.conn, &idle).await };
+    assert_eq!(stored().await.get("fast-mode").map(String::as_str), Some("fast"));
+    let on_mini = set(json!({"model": "mini"})).await;
+    assert_eq!(on_mini["options"]["speed"], Value::Null);
+    assert!(!stored().await.contains_key("fast-mode"));
+    let read = h.ok("session.options", json!({"session_id": idle})).await;
+    assert_eq!(read["options"]["speed"], Value::Null);
+    let back = set(json!({"model": "gpt-5.5"})).await;
+    assert_eq!(back["options"]["speed"]["current"], "off");
+}
+
 #[tokio::test]
 async fn the_old_mode_field_is_refused_by_name() {
     let h = host(false).await;
