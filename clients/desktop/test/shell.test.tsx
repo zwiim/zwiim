@@ -261,7 +261,7 @@ describe("agent picker", () => {
     const t = new FakeTransport();
     t.handlers["workspace.list"] = () => [{ ...ws("w1"), kind: "worktree", parent_workspace_id: "r1" }, ws("r1")];
     t.handlers["agent.list"] = () => [
-      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", default: true, options: { model: null, effort: null, mode: null } },
+      { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", default: true, options: { model: null, effort: null } },
     ];
     const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
     expect(screen.getByRole("heading", { name: "New session in main" })).toBeTruthy();
@@ -301,7 +301,7 @@ describe("agent picker", () => {
     ...claudeSettingUp,
     available: true,
     reason: null,
-    options: { model: null, effort: null, mode: null },
+    options: { model: null, effort: null },
   };
   const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
   function typeAndSend(text: string) {
@@ -360,7 +360,6 @@ describe("agent picker", () => {
       options: {
         model: { current: "gpt-5.5", values: [{ value: "gpt-5.5", label: "GPT-5.5", description: null }] },
         effort: null,
-        mode: null,
       },
     };
     t.handlers["agent.list"] = () => [claudeSettingUp, codex];
@@ -406,7 +405,7 @@ describe("agent picker", () => {
       available: true,
       reason: null,
       support: "supported",
-      options: { model: null, effort: null, mode: null },
+      options: { model: null, effort: null },
     };
     t.handlers["agent.list"] = () => [failed ? { ...claudeSettingUp, reason: "setup_failed" } : claudeSettingUp, codex];
     t.handlers["session.start"] = () => ({ session_id: "s1" });
@@ -819,6 +818,14 @@ describe("workbench", () => {
     expect(review.parentElement!.className).not.toContain("invisible");
     expect(within(review).getAllByTestId("review-row").find((x) => x.getAttribute("aria-current"))?.dataset.path).toBe("a.txt");
     expect(screen.getByRole("navigation", { name: "Open tabs" }).textContent).not.toContain("a.txt");
+
+    // Another worktree and back: the review asked for there is not shown again.
+    fireEvent.click(screen.getByText("repo-w1"));
+    await tick();
+    fireEvent.click(screen.getByText("repo-w2"));
+    await tick();
+    const back = screen.queryByTestId("diff-review");
+    expect(back === null || back.parentElement!.className.includes("invisible")).toBe(true);
     c.dispose();
   });
 
@@ -948,7 +955,7 @@ describe("workbench", () => {
     const options = (model: string, values: string[]) => ({
       model: { current: model, values: values.map((v) => ({ value: v, label: v, description: null })) },
       effort: null,
-      mode: { current: "normal", label: "", available: ["normal", "unattended"] },
+      modes: { current: "default", values: [{ value: "default", label: "Manual", description: null, kind: "standard" }] },
     });
     t.handlers["agent.list"] = () => [
       { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", options: options("opus", ["opus"]) },

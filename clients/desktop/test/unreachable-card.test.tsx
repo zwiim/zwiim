@@ -165,7 +165,11 @@ describe("UnreachableCard", () => {
   });
 });
 
-async function mountPanel(t: FakeTransport, lastError: { message: string; code: string } | null) {
+async function mountPanel(
+  t: FakeTransport,
+  lastError: { message: string; code: string } | null,
+  onNewChat?: (agent: string, request: object) => void,
+) {
   t.handlers["session.list"] = () => [
     {
       session_id: "s1",
@@ -186,7 +190,7 @@ async function mountPanel(t: FakeTransport, lastError: { message: string; code: 
   await controller.refreshSessions("w1");
   render(
     <HostProvider value={controller}>
-      <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} />
+      <SessionPanel workspaceId="w1" sessionId="s1" onSessionStarted={() => {}} onNewChat={onNewChat} />
     </HostProvider>,
   );
   await tick();
@@ -281,6 +285,27 @@ describe("SessionPanel can't-reach error", () => {
     expect(screen.queryByTestId("unreachable-card")).toBeNull();
     expect(screen.getByRole("alert").textContent).toBe("provider unreachable");
     c2.dispose();
+  });
+});
+
+describe("SessionPanel refused /clear", () => {
+  it("offers a new chat with the same agent", async () => {
+    const t = new FakeTransport();
+    const onNewChat = vi.fn();
+    const message = "Claude Code can't clear this chat. Start a new chat to begin with a clear context.";
+    const c = await mountPanel(t, { message, code: "turn_failed_clear_unsupported" }, onNewChat);
+    expect(screen.getByTestId("new-chat-card").textContent).toContain(message);
+    fireEvent.click(screen.getByRole("button", { name: "Start new chat →" }));
+    expect(onNewChat).toHaveBeenCalledWith("claude_code", {});
+    c.dispose();
+  });
+
+  it("only says why without a way to a new chat", async () => {
+    const t = new FakeTransport();
+    const c = await mountPanel(t, { message: "can't clear", code: "turn_failed_clear_unsupported" });
+    expect(screen.getByTestId("new-chat-card").textContent).toContain("can't clear");
+    expect(screen.queryByRole("button", { name: "Start new chat →" })).toBeNull();
+    c.dispose();
   });
 });
 

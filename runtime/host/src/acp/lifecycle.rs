@@ -256,7 +256,8 @@ pub(crate) async fn handle_event(
             // `AcpEvent::Error` toast emitted upstream by `connection.rs`.
             // `auth_required` is the one whose CONNECTION survives (the agent
             // refused the prompt with ACP's -32000 and wants the user to sign
-            // in), but the turn is just as dead as the others — leaving the row
+            // in), as does `clear_unsupported` (a typed `/clear` it refuses with
+            // -32600) and `usage_limit` (-32003), but the turn is just as dead as the others — leaving the row
             // out of this arm would strand it at InProgress for good.
             // `cancelled` is already written by `manager.cancel()` (eager
             // CAS InProgress → Cancelled at the user-cancel entry point), so
@@ -265,7 +266,9 @@ pub(crate) async fn handle_event(
             let target_status = match stop_reason.as_str() {
                 "end_turn" => Some(ConversationStatus::PendingReview),
                 "refusal" | "max_tokens" | "max_turn_requests" | "unknown" | "empty"
-                | "auth_required" => Some(ConversationStatus::Cancelled),
+                | "auth_required" | "clear_unsupported" | "usage_limit" => {
+                    Some(ConversationStatus::Cancelled)
+                }
                 // `cancelled` and any future reason: don't write here.
                 _ => None,
             };
@@ -458,6 +461,9 @@ async fn forward_turn_complete_to_broker(
         "empty" => DelegationOutcome::from_err(DelegationError::ChildEmpty, Some(conversation_id)),
         "auth_required" => {
             DelegationOutcome::from_err(DelegationError::ChildAuthRequired, Some(conversation_id))
+        }
+        "usage_limit" => {
+            DelegationOutcome::from_err(DelegationError::ChildUsageLimit, Some(conversation_id))
         }
         other => DelegationOutcome::from_err(
             DelegationError::ChildUnknown(other.to_string()),

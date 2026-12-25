@@ -10,13 +10,14 @@ import {
   ATTACHMENT_GONE_MESSAGE,
   effortFor,
   isClientError,
+  isFullAccess,
   type AgentSummary,
   type ChoiceOption,
   type HostState,
   type OpParams,
   type OptionsRequest,
+  type ModesOption,
   type PromptBlock,
-  type SessionMode,
   type SessionOptions,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
@@ -118,12 +119,6 @@ export function agentNote(agent: AgentSummary): string | null {
 /** What the user picked in the sheet; unpicked options keep the agent's own. */
 export type StartPicks = OptionsRequest;
 
-export const MODE_LABELS: Record<SessionMode, { label: string; hint: string }> = {
-  normal: { label: "Ask", hint: "Asks before running commands or editing files" },
-  plan: { label: "Plan", hint: "Plans first and asks you to approve the plan" },
-  unattended: { label: "Auto", hint: "Runs commands and edits files without asking" },
-};
-
 /** The value a choice shows: the pick while the agent still offers it, else the agent's current. */
 export function choiceValue(option: ChoiceOption, pick: string | undefined): string {
   return pick !== undefined && option.values.some((v) => v.value === pick) ? pick : option.current;
@@ -133,29 +128,40 @@ export function choiceLabel(option: ChoiceOption, value: string): string {
   return option.values.find((v) => v.value === value)?.label ?? value;
 }
 
-/** The mode a new session starts in: the pick while offered, else the agent's (always Ask for a new session). */
-export function modeValue(options: SessionOptions | null, pick: SessionMode | undefined): SessionMode | null {
-  const mode = options?.mode;
-  if (!mode) return null;
-  return pick !== undefined && mode.available.includes(pick) ? pick : mode.current;
+/** The mode a new session starts in: the pick while the agent offers it, else the one the Host shows. */
+export function modeValue(modes: ModesOption | null, pick: string | undefined): string | null {
+  if (!modes) return null;
+  return pick !== undefined && modes.values.some((v) => v.value === pick) ? pick : modes.current;
+}
+
+/**
+ * Whether Start asks first: the session would start in the agent's
+ * full-access mode (picked, a Host default, or the agent's own config) and
+ * that mode was not already confirmed on this screen.
+ */
+export function confirmBeforeStart(modes: ModesOption | null, mode: string | null, confirmed: string | null): boolean {
+  return mode !== null && isFullAccess(modes, mode) && confirmed !== mode;
 }
 
 /** Whether the mode is a choice: the agent offers more than one. */
-export function modeChoosable(options: SessionOptions | null): boolean {
-  return (options?.mode?.available.length ?? 0) > 1;
+export function modeChoosable(modes: ModesOption | null): boolean {
+  return (modes?.values.length ?? 0) > 1;
 }
 
 /**
  * `session.start`'s `options`, as Desktop builds them: model and effort
- * whenever the agent offers them, mode only when picked and different from
- * the agent's.
+ * whenever the agent offers them, the agent's mode (by its id) only when
+ * picked, offered and different from the one the Host shows, and Codex's plan
+ * switch only when picked.
  */
 export function startOptions(options: SessionOptions | null, picks: StartPicks): OptionsRequest {
   const request: OptionsRequest = {};
   if (options?.model) request.model = choiceValue(options.model, picks.model);
   if (options?.effort) request.effort = choiceValue(options.effort, picks.effort);
-  const mode = options?.mode;
-  if (mode && picks.mode && picks.mode !== mode.current && mode.available.includes(picks.mode)) request.mode = picks.mode;
+  const modes = options?.modes ?? null;
+  const mode = modeValue(modes, picks.mode_id);
+  if (modes && picks.mode_id && mode === picks.mode_id && mode !== modes.current) request.mode_id = mode;
+  if (options?.plan != null && picks.plan !== undefined) request.plan = picks.plan;
   return request;
 }
 

@@ -111,6 +111,15 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBe(72);
   });
 
+  it("speaks revision 71 and shows the agent's own modes", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(71);
+    expect(CLIENT_CAPABILITIES).toContain("session.native_modes");
+  });
+
+  it("speaks revision 70 and reads a refused /clear and a usage limit", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(70);
+  });
+
   it("speaks revision 69 and starts sessions with no workspace", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(69);
     expect(CLIENT_CAPABILITIES).toContain("session.free");
@@ -514,6 +523,12 @@ describe("isHostOutdated", () => {
     expect(isHostOutdated(new ZwiimClientError("invalid_request", "x", 400))).toBe(false);
     expect(isHostOutdated(new ZwiimClientError("network", "x"))).toBe(false);
     expect(isHostOutdated(new Error("x"))).toBe(false);
+  });
+
+  it("treats a refused mode field as an outdated Host", () => {
+    expect(
+      isHostOutdated(new ZwiimClientError("invalid_request", "x", 400, { reason: "unknown_field", field: "mode" })),
+    ).toBe(true);
   });
 });
 

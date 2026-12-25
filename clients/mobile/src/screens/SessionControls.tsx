@@ -1,17 +1,26 @@
 // A session's controls (DESIGN.md, Screen 5): one chip inside the composer for
 // the mode, model and effort (⚡ when fast), a ring for the context in use
 // (opening the session menu with its figures), and the Agent &
-// model sheet the chip opens: the agent, the models with a search, and the
-// Effort and Mode switches. Every value is the Host's; a change is sent on its
+// model sheet the chip opens: the agent, the models with a search, the Effort
+// switch, and the agent's own speeds and modes in lists. Every value is the Host's; a change is sent on its
 // own between turns and the sheet shows what the Host reports back. Context
 // figures are the agent's own, and one it didn't report reads "not reported".
 
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
-import { hasCapability, type SessionView } from "@zwiim/sdk";
+import {
+  currentMode,
+  hasCapability,
+  isFullAccess,
+  MODE_KIND,
+  modesOf,
+  type ModeValue,
+  type SessionView,
+} from "@zwiim/sdk";
 import {
   changeRequest,
+  confirmTitle,
   contextChip,
   contextFigures,
   contextLine,
@@ -20,14 +29,16 @@ import {
   optionChips,
   optionsEditable,
   optionsError,
+  speedChoosable,
   type ContextRow,
   type OptionChange,
   noModelMatch,
 } from "../sessions/controls";
-import { agentLock, heatLook, levelAt, modeSegments, showAllLabel, visibleModels } from "../sessions/picker";
+import { agentLock, heatLook, levelAt, showAllLabel, visibleModels } from "../sessions/picker";
 import { agentNote, choiceLabel, offeredAgents } from "../sessions/start";
 import { useCurrentHost, useHostState } from "../app/hooks";
 import { currentHost } from "../services";
+import { ChoiceList, Field } from "../ui/choices";
 import { Button, Sheet, T } from "../ui/components";
 import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, Icon, ListChecks, Plus, Search, Shield, ShieldOff, X, Zap } from "../ui/icons";
 import { SlideSwitch } from "../ui/slide-switch";
@@ -35,7 +46,12 @@ import { PRESSED_OPACITY, radius, space, TAP, type, type Palette } from "../ui/t
 import { useTheme } from "../ui/theme";
 import { COPY } from "../constants";
 
-const MODE_ICON = { normal: Shield, plan: ListChecks, unattended: ShieldOff } as const;
+/** A mode's icon, by the agent's own kind: plan, full access, or anything else (untagged too). */
+export function modeIcon(kind: string | null) {
+  if (kind === MODE_KIND.plan) return ListChecks;
+  if (kind === MODE_KIND.fullAccess) return ShieldOff;
+  return Shield;
+}
 
 /** The options chip and the context ring inside the composer, left of send. Each opens the Session options sheet. */
 export function ComposerChips({
@@ -53,9 +69,10 @@ export function ComposerChips({
   onContext(): void;
 }) {
   const theme = useTheme();
-  const chips = optionChips(view?.options ?? null);
-  const unattended = chips.mode?.mode === "unattended";
-  const ink = unattended ? theme.needInk : theme.mut;
+  const compat = useCurrentHost().view?.compat ?? null;
+  const chips = optionChips(view?.options ?? null, modesOf(view?.options, compat));
+  const fullAccess = chips.mode?.fullAccess === true;
+  const ink = fullAccess ? theme.needInk : theme.mut;
   const context = contextChip(view);
   const fast = view?.options?.fast === true;
   return (
@@ -64,17 +81,17 @@ export function ComposerChips({
         <Chip
           onPress={onOpen}
           label={`Agent and model: ${chips.text}${fast ? ", fast" : ""}`}
-          fill={unattended ? theme.need : theme.raised}
+          fill={fullAccess ? theme.need : theme.raised}
           shrink
           dim={locked}
           testID="chip-options"
         >
           <Icon icon={Bot} color={ink} size={14} />
-          <T variant="monoSm" color={ink} numberOfLines={1} style={unattended ? [styles.shrink, styles.strong] : styles.shrink}>
+          <T variant="monoSm" color={ink} numberOfLines={1} style={fullAccess ? [styles.shrink, styles.strong] : styles.shrink}>
             {chips.text}
           </T>
-          {fast ? <Icon icon={Zap} color={unattended ? theme.needInk : theme.accent} size={12} /> : null}
-          <Icon icon={ChevronDown} color={unattended ? theme.needInk : theme.faint} size={12} />
+          {fast ? <Icon icon={Zap} color={fullAccess ? theme.needInk : theme.accent} size={12} /> : null}
+          <Icon icon={ChevronDown} color={fullAccess ? theme.needInk : theme.faint} size={12} />
         </Chip>
       ) : null}
       <View style={styles.flex} />
@@ -157,8 +174,8 @@ function Chip({
 
 /**
  * Agent & model: one page with the agent row, the model list with its
- * search, and the Effort and Mode switches (and Fast where the model has
- * it). Each pick goes to the Host at once and the sheet stays open; on a
+ * search, the Effort switch, a Mode row opening the agent's own modes (and
+ * Codex's Plan and Fast switches where offered). Each pick goes to the Host at once and the sheet stays open; on a
  * refusal the control returns to what the Host holds and the error says why.
  */
 export function SessionOptionsSheet({
@@ -189,7 +206,11 @@ export function SessionOptionsSheet({
   const state = useHostState();
   const compat = useCurrentHost().view?.compat ?? null;
   const options = view?.options ?? null;
-  const [confirmUnattended, setConfirmUnattended] = useState(false);
+  const modes = modesOf(options, compat);
+  const [pickingMode, setPickingMode] = useState(false);
+  const [pickingSpeed, setPickingSpeed] = useState(false);
+  /** The agent's full-access mode waiting for a yes. */
+  const [confirming, setConfirming] = useState<ModeValue | null>(null);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -197,7 +218,9 @@ export function SessionOptionsSheet({
   const editable = optionsEditable({ options, connected, running, changing, hostName });
 
   const close = () => {
-    setConfirmUnattended(false);
+    setPickingMode(false);
+    setPickingSpeed(false);
+    setConfirming(null);
     setError(null);
     setQuery("");
     setExpanded(false);
@@ -205,7 +228,9 @@ export function SessionOptionsSheet({
   };
 
   const run = async (send: () => Promise<unknown>) => {
-    setConfirmUnattended(false);
+    setPickingMode(false);
+    setPickingSpeed(false);
+    setConfirming(null);
     setChanging(true);
     setError(null);
     try {
@@ -220,7 +245,7 @@ export function SessionOptionsSheet({
 
   const pick = (current: string | boolean, c: OptionChange, value: string | boolean) => {
     if (value === current || !editable.ok) return;
-    if (needsConfirm(c)) return setConfirmUnattended(true);
+    if (needsConfirm(c, modes)) return setConfirming(modes?.values.find((v) => v.value === value) ?? null);
     void change(c);
   };
 
@@ -244,32 +269,74 @@ export function SessionOptionsSheet({
     </>
   );
 
-  if (confirmUnattended) {
+  if (confirming) {
     return (
       <Sheet visible={visible} onClose={close}>
-        <T variant="title">Turn on Auto?</T>
-        <T color={theme.mut}>The agent will run commands and edit files in this workspace without asking you first.</T>
+        <T variant="title">{confirmTitle(confirming.label)}</T>
+        <T color={theme.mut}>{COPY.fullAccessBody}</T>
         <View style={styles.confirm}>
-          <Button kind="secondary" label="Keep asking" onPress={() => setConfirmUnattended(false)} />
+          <Button kind="secondary" label={COPY.keepAsking} onPress={() => setConfirming(null)} />
           <Button
             kind="destructive"
-            label={COPY.turnOnAuto}
-            onPress={() => void change({ mode: "unattended" })}
-            testID="options-unattended-confirm"
+            label={`${COPY.turnOn} ${confirming.label}`}
+            onPress={() => void change({ mode_id: confirming.value })}
+            testID="options-full-access-confirm"
           />
         </View>
       </Sheet>
     );
   }
 
+  const speed = options?.speed ?? null;
+  if (pickingSpeed && speed) {
+    return (
+      <Sheet visible={visible} onClose={close}>
+        <T variant="title">Speed</T>
+        {notes}
+        <ChoiceList
+          items={speed.values.map((v) => ({ value: v.value, label: v.label, detail: v.description, disabled: !editable.ok }))}
+          current={speed.current}
+          onChoose={(v) => {
+            setPickingSpeed(false);
+            pick(speed.current, { speed: v }, v);
+          }}
+        />
+      </Sheet>
+    );
+  }
+
+  if (pickingMode && modes) {
+    return (
+      <Sheet visible={visible} onClose={close}>
+        <T variant="title">Mode</T>
+        {notes}
+        <ChoiceList
+          items={modes.values.map((v) => ({
+            value: v.value,
+            label: v.label,
+            detail: v.description,
+            icon: modeIcon(v.kind),
+            tint: isFullAccess(modes, v.value) ? theme.needText : undefined,
+            disabled: !editable.ok,
+          }))}
+          current={modes.current}
+          onChoose={(v) => {
+            setPickingMode(false);
+            pick(modes.current, { mode_id: v }, v);
+          }}
+        />
+      </Sheet>
+    );
+  }
+
   const model = options?.model ?? null;
   const effort = options?.effort ?? null;
-  const modes = modeSegments(options?.mode ?? null);
+  const shownMode = currentMode(modes);
+  const plan = modes ? (options?.plan ?? null) : null;
   const fast = hasCapability(compat, "session.fast") ? options?.fast ?? null : null;
   const list = model ? visibleModels(model.values, { expanded, query }) : null;
   const more = model && !query.trim() ? showAllLabel(model.values.length, expanded) : null;
   const effortAt = effort ? levelAt(effort.values, effort.current) : null;
-  const modeAt = Math.max(0, modes.findIndex((m) => m.mode === options?.mode?.current));
   const locked = !editable.ok;
 
   return (
@@ -440,28 +507,46 @@ export function SessionOptionsSheet({
           </View>
         ) : null}
 
-        {modes.length > 0 ? (
-          <View style={styles.section}>
-            <T variant="caption" color={theme.mut}>
-              Mode
-            </T>
-            <SlideSwitch
-              segments={modes.map((m) => ({
-                key: m.mode,
-                label: m.label,
-                enabled: m.enabled,
-                icon: <Icon icon={MODE_ICON[m.mode]} color={m.mode === options?.mode?.current ? (m.mode === "unattended" ? theme.needInk : theme.fg) : theme.faint} size={14} />,
-              }))}
-              value={modeAt}
-              onChange={(i) => pick(options!.mode!.current, { mode: modes[i]!.mode }, modes[i]!.mode)}
-              tone="plain"
-              accentAt={2}
-              disabled={locked}
+        {speed && speedChoosable(options) ? (
+          <View style={[styles.section, styles.modeRow, { backgroundColor: theme.surface }]}>
+            <Field
+              first
+              label="Speed"
+              value={choiceLabel(speed, speed.current)}
+              onPress={() => setPickingSpeed(true)}
+              testID="options-speed"
+            />
+          </View>
+        ) : null}
+
+        {modes && shownMode ? (
+          <View style={[styles.section, styles.modeRow, { backgroundColor: theme.surface }]}>
+            <Field
+              first
+              label="Mode"
+              value={shownMode.label}
+              color={isFullAccess(modes) ? theme.needText : theme.fg}
+              onPress={() => setPickingMode(true)}
               testID="options-mode"
             />
-            <T variant="callout" color={options?.mode?.current === "unattended" ? theme.needText : theme.mut} testID="options-mode-hint">
-              {modes[modeAt]?.hint}
+          </View>
+        ) : null}
+
+        {plan !== null ? (
+          <View style={[styles.fastRow, { backgroundColor: theme.surface }]}>
+            <Icon icon={ListChecks} color={plan ? theme.accent : theme.mut} size={16} />
+            <T variant="body" style={styles.flex}>
+              Plan
             </T>
+            <Switch
+              value={plan}
+              disabled={locked}
+              onValueChange={(on) => pick(plan, { plan: on }, on)}
+              trackColor={{ true: theme.accent, false: theme.raised }}
+              thumbColor={plan ? theme.accentInk : undefined}
+              accessibilityLabel="Plan"
+              testID="options-plan"
+            />
           </View>
         ) : null}
 
@@ -747,6 +832,7 @@ const styles = StyleSheet.create({
   note: { gap: space.sm, alignItems: "flex-start" },
   confirm: { flexDirection: "row", gap: space.sm, justifyContent: "flex-end" },
   section: { gap: space.sm },
+  modeRow: { borderRadius: radius.md, overflow: "hidden" },
   track: { height: 6, borderRadius: radius.full, overflow: "hidden" },
   fill: { height: 6, borderRadius: radius.full },
   summary: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: space.sm },

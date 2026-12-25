@@ -838,12 +838,23 @@ pub(crate) async fn prepare_message(
     if notice {
         connections.queue_notice(row.id, FORK_NOTICE.to_string());
     }
-    let options = link.pending_options.as_deref().and_then(|held| {
-        serde_json::from_str(held)
-            .inspect_err(|e| tracing::warn!(error = %e, "could not read a fork's held options"))
-            .ok()
-    });
+    let options = link.pending_options.as_deref().and_then(held_options);
     Ok(Owed { notice, options })
+}
+
+/// A fork's held options. A fork made before revision 71 held the generic
+/// `mode` (`{"mode": "plan"}`), which is dropped: the agent starts in its own
+/// mode.
+fn held_options(raw: &str) -> Option<OptionsRequest> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)
+        .inspect_err(|e| tracing::warn!(error = %e, "could not read a fork's held options"))
+        .ok()?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("mode");
+    }
+    serde_json::from_value(value)
+        .inspect_err(|e| tracing::warn!(error = %e, "could not read a fork's held options"))
+        .ok()
 }
 
 /// The link's row, for an update of only what the caller sets.
@@ -975,6 +986,14 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn held_options_drop_the_old_mode_field() {
+        let held = super::held_options(r#"{"model":"haiku","mode":"plan"}"#).unwrap();
+        assert_eq!(held.model.as_deref(), Some("haiku"));
+        assert_eq!(held.mode_id, None);
+        assert_eq!(super::held_options(r#"{"mode_id":"plan"}"#).unwrap().mode_id.as_deref(), Some("plan"));
+    }
+
     use std::path::PathBuf;
     use std::sync::atomic::Ordering;
 

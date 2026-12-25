@@ -509,6 +509,14 @@ export function Workbench({
     setFirstRun(fresh);
   }, [firstRun, workspaces]);
   const workspace = workspaces?.find((w) => w.workspace_id === workspaceId) ?? null;
+  // A panel signal is spent once its worktree is left: the panel may unmount
+  // there (a root, nothing selected) and would show it again on return.
+  useEffect(() => {
+    const kept = <S extends { workspaceId: string }>(s: S | null) => (s?.workspaceId === workspaceId ? s : null);
+    setReveal(kept);
+    setShowChange(kept);
+    setShowReview(kept);
+  }, [workspaceId]);
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
   // On a current Host the repository folder's own sessions are read-only history too (§5.3, D8).
@@ -1495,12 +1503,10 @@ function WorkspacePanel({
   latestSetShown.current = setShown;
 
   // A breadcrumb brings Files forward, open, at its path.
-  const revealN = revealAt?.n ?? 0;
-  useEffect(() => {
-    if (!revealN) return;
+  useSignal(revealAt, () => {
     setTab("files");
     latestSetShown.current(true);
-  }, [revealN]);
+  });
 
   // An agent's new page brings the browser forward on its tab, unless the person is busy here (spec 7.4.4).
   const panelBox = useRef<HTMLDivElement>(null);
@@ -1521,11 +1527,7 @@ function WorkspacePanel({
   });
 
   // A terminal's link brings the browser forward on its tab.
-  const browserTabN = browserTab?.n ?? 0;
-  useEffect(() => {
-    if (browserTab) showBrowserTab(browserTab.tabId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [browserTabN]);
+  useSignal(browserTab, (b) => showBrowserTab(b.tabId));
 
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
@@ -1550,18 +1552,13 @@ function WorkspacePanel({
     setReviewing(true);
     if (docked) onWide(true);
   };
-  const showReviewN = showReview?.n ?? 0;
-  useEffect(() => {
-    if (!showReviewN) return;
+  useSignal(showReview, () => {
     setTab("diff");
     latestSetShown.current(true);
-  }, [showReviewN]);
-  const showChangeN = showChange?.n ?? 0;
-  useEffect(() => {
-    if (!showChangeN || !showChange) return;
-    reviewChange(showChange.path);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showChangeN]);
+  });
+  useSignal(showChange, (c) => reviewChange(c.path));
+  // One panel serves every worktree: another worktree starts on its Diff list, not the last one's review.
+  useEffect(() => setReviewing(false), [workspaceId]);
 
   // Wide holds only for the browser, the review and the Git graph, open and docked.
   const expanded = docked && wide && (tab === "browser" || tab === "git" || (tab === "diff" && reviewing)) && !collapsed;
@@ -1882,6 +1879,21 @@ function WorkspacePanel({
       </aside>
     </>
   );
+}
+
+/**
+ * Runs `run` once for each new signal (a `{ n }` request). Switching worktrees hides a worktree's
+ * signal and shows it again on return; that is the same signal, so it does not run again.
+ */
+function useSignal<T>(signal: T | null | undefined, run: (signal: T) => void) {
+  const seen = useRef<T | null>(null);
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    if (!signal || signal === seen.current) return;
+    seen.current = signal;
+    latest.current(signal);
+  }, [signal]);
 }
 
 /** "3 changed files", for the Diff tab's count. */

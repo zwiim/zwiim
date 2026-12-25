@@ -1203,9 +1203,41 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // (c) The Agent hook response is only `{status, isAsync}`: live
             // sub-agent duration and tool-use counts are gone (tokens still
             // come from `background_watch`); history reads the transcript.
+            //
+            // 0.99.0 → 0.119.2 is taken for Opus 5.6 and Sonnet 5.6: the SDK
+            // moves to 0.3.355, whose CLI table adds `claude-opus-5-6`,
+            // `claude-sonnet-5-6` (and Fable 5.2 since 0.102.0). A saved pick
+            // the list no longer offers is dropped by
+            // `config_option_rejects_value`. What Zwiim adapts:
+            //
+            // (a) 0.101.0 (#1533) starts a session in `auto` (Claude decides
+            // what to ask). A new chat asked for no mode starts on the agent's
+            // first `standard` value, Manual (`session_options::ask_first_start`);
+            // clients see Claude's own modes by id.
+            //
+            // (b) 0.109.1 (#1674) titles an MCP tool call `<server>: <tool>`;
+            // `claude_tool_frames` puts `mcp__<server>__<tool>` back, which
+            // Zwiim's own tools are known by.
+            //
+            // (c) 0.117.1 (#1824) refuses a typed `/clear`, `/reset` or `/new`
+            // with -32600. The turn ends as `clear_unsupported` and the chat
+            // offers a new one (`refused_turn_reason`).
+            //
+            // (d) 0.100.0 (#1508) and 0.114.0 (#1719) refuse a start with the
+            // CLI's own message and `data.startupFailureReason` or
+            // `data.settingsErrors`; a load stops there instead of starting
+            // the chat over (`refused_session_start`).
+            //
+            // (e) 0.119.0 (#1885) sends narration as reply text and 0.119.2
+            // (#1908) hides the lines around a sub-agent report, while the
+            // transcript keeps both; the history parser reads them the same
+            // way.
+            //
+            // Not taken up (features): rewind, quota pushes, skill marks, Fast
+            // notices, Remote Control at start, `session.notices`.
             distribution: AgentDistribution::Npx {
-                version: "0.99.0",
-                package: "@agentclientprotocol/claude-agent-acp@0.99.0",
+                version: "0.119.2",
+                package: "@agentclientprotocol/claude-agent-acp@0.119.2",
                 cmd: "claude-agent-acp",
                 args: &[],
                 env: &[],
@@ -1732,13 +1764,37 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // dropped them when any ACP server came too), which is how Codex gets
             // zwiim-mcp with its tools listed directly
             // (`apply_codex_mcp_servers_policy`).
+            //
+            // 2.16.1: `@openai/codex` ^0.172.0 → ^0.178.0, for GPT-6.3 Astra
+            // (the new default, with a `persistent` effort); the bundled
+            // catalog is regenerated from codex 0.178.0. 2.14.1 needed Node
+            // 22.15 and 2.15.0 (#884) is back to 20.3.0. What Zwiim adapts:
+            //
+            // (a) 2.14.0 (#865) refuses a prompt over a usage or spend limit
+            // with -32003. The turn ends as `usage_limit` with the adapter's
+            // message (`refused_turn_reason`).
+            //
+            // (b) 2.16.0 (#890) refuses a load whose saved permissions match
+            // no mode with -32600; it stops there instead of starting the
+            // chat over (`refused_session_start`).
+            //
+            // (c) 2.16.1 (#821) sends the shell wrapper (`/bin/zsh -lc '…'`)
+            // as the command; an approval card lifts it off
+            // (`events::strip_shell_prefix`).
+            //
+            // The `fast-mode` switch became a Standard/Fast/Ultrafast select
+            // (2.16.0, #902), listing the speeds the current model supports.
+            // Zwiim passes it through as `speed` (its `category`), under the
+            // adapter's names. Claude's `fast` (an off/on select tagged
+            // `speed`, as Zwiim advertises no boolean config options) stays
+            // the Fast switch.
             distribution: AgentDistribution::Npx {
-                version: "2.13.0",
-                package: "@agentclientprotocol/codex-acp@2.13.0",
+                version: "2.16.1",
+                package: "@agentclientprotocol/codex-acp@2.16.1",
                 cmd: "codex-acp",
                 args: &[],
                 env: &[],
-                node_required: Some("20.0.0"),
+                node_required: Some("20.3.0"),
             },
         },
         AgentType::Gemini => AcpAgentMeta {
@@ -2914,8 +2970,8 @@ mod tests {
     fn registry_pins_current_acp_agent_versions() {
         assert_npx_version(
             AgentType::ClaudeCode,
-            "0.99.0",
-            "@agentclientprotocol/claude-agent-acp@0.99.0",
+            "0.119.2",
+            "@agentclientprotocol/claude-agent-acp@0.119.2",
             Some("22.0.0"),
         );
         assert_npx_version(
@@ -2956,9 +3012,9 @@ mod tests {
         );
         assert_npx_version(
             AgentType::Codex,
-            "2.13.0",
-            "@agentclientprotocol/codex-acp@2.13.0",
-            Some("20.0.0"),
+            "2.16.1",
+            "@agentclientprotocol/codex-acp@2.16.1",
+            Some("20.3.0"),
         );
         assert_npx_version(AgentType::Pi, "0.0.33", "pi-acp@0.0.33", Some("22.0.0"));
         assert_npx_version(

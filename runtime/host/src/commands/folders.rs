@@ -6012,24 +6012,28 @@ pub async fn create_file_tree_entry(
     };
 
     let target = parent_dir.join(validated_name);
-    if target.exists() {
-        return Err(AppCommandError::already_exists(
-            "A file or directory with this name already exists",
-        ));
+    let taken = || AppCommandError::already_exists("A file or directory with this name already exists");
+    // `symlink_metadata`, not `exists`: a dangling link is taken too.
+    if target.symlink_metadata().is_ok() {
+        return Err(taken());
     }
-
-    match kind.as_str() {
-        "file" => {
-            std::fs::File::create(&target).map_err(AppCommandError::io)?;
-        }
-        "dir" => {
-            std::fs::create_dir(&target).map_err(AppCommandError::io)?;
-        }
+    // Refuse whatever appeared since the check rather than follow or truncate it.
+    let made = match kind.as_str() {
+        "file" => std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map(drop),
+        "dir" => std::fs::create_dir(&target),
         _ => {
             return Err(AppCommandError::invalid_input(
                 "Kind must be 'file' or 'dir'",
             ));
         }
+    };
+    match made {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(taken()),
+        other => other.map_err(AppCommandError::io)?,
     }
 
     let rel = target

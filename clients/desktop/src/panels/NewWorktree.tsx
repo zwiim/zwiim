@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleX, CornerDownLeft, FolderGit2, ListChecks, Loader2, Paperclip, X } from "lucide-react";
 import {
+  askFirstMode,
+  currentMode,
   hasCapability,
   isClientError,
+  MODE_KIND,
+  modeOfKind,
   type BaseFetch,
   type PromptBlock,
   type WorkspaceInfo,
@@ -105,8 +109,10 @@ export function NewWorktree({
   const taskBlocked = noAgent && !steps?.created;
   // A task waits for the agents to be read before it can be sent.
   const agentsLoading = task && agents === null;
-  const canPlan = advertised?.mode?.available.includes("plan") ?? false;
-  const planning = start?.shown.mode?.current === "plan";
+  // Plan is the agent's own plan mode, or Codex's plan switch.
+  const planMode = modeOfKind(advertised?.modes ?? null, MODE_KIND.plan);
+  const canPlan = !!planMode || advertised?.plan != null;
+  const planning = currentMode(start?.shown.modes ?? null)?.kind === MODE_KIND.plan || start?.shown.plan === true;
   const created = steps?.created ?? null;
   const done = useRef<number | null>(null);
 
@@ -156,8 +162,14 @@ export function NewWorktree({
   }
 
   function togglePlan() {
-    if (!canPlan || !advertised?.mode) return;
-    picker.pick({ mode: planning ? advertised.mode.current : "plan" });
+    if (!canPlan || !advertised) return;
+    const modes = advertised.modes ?? null;
+    if (planMode && modes) {
+      // Out of plan goes to the mode that asks first: the start mode may be plan itself.
+      const off = askFirstMode(modes)?.value ?? modes.values.find((v) => v.kind !== MODE_KIND.plan)?.value;
+      if (planning && off) picker.pick({ mode_id: off });
+      else if (!planning) picker.pick({ mode_id: planMode.value });
+    } else picker.pick({ plan: !planning });
   }
 
   function finish() {

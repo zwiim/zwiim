@@ -96,10 +96,12 @@ export function AgentChips({
                 chip,
                 "pr-2.5 pl-1.5",
                 on ? "bg-brand-soft text-brand font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                !a.available && "opacity-50",
               )}
             >
-              <AgentIcon agent={a.agent} name={a.name} size={18} />
+              {/* An unavailable agent dims its icon only: its name stays readable (4.5:1), its reason on hover. */}
+              <span className={cn("inline-flex", !a.available && "opacity-40 grayscale")}>
+                <AgentIcon agent={a.agent} name={a.name} size={18} />
+              </span>
               {a.name}
             </button>
           );

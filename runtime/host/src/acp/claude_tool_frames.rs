@@ -15,6 +15,12 @@
 //!    so [`ClaudeToolFrames::fill_permission`] copies the last `kind` and
 //!    `content` seen for that tool call into the request.
 //!
+//! 3. claude-agent-acp 0.109.1 (#1674) titles an MCP tool call
+//!    `<server>: <tool>` and keeps `mcp__<server>__<tool>` only in
+//!    `_meta.claudeCode.toolName`. Zwiim knows its own tools (Git, browser,
+//!    delegation, connectors) by that name in the title, so the raw name goes
+//!    back in as the title, on tool calls and permission requests alike.
+//!
 //! The handler sits in the connection's handler chain, so it sees each frame
 //! in arrival order — the tool call is always recorded before the permission
 //! request the adapter sends after it. Without a recorded frame both steps
@@ -98,6 +104,13 @@ impl ClaudeToolFrames {
         if !fresh {
             restore(&frame.meta, &mut meta);
         }
+        if let Some(raw) = update
+            .get("title")
+            .and_then(Value::as_str)
+            .and_then(|title| raw_mcp_title(title, tool_name(&frame.meta)?))
+        {
+            update.insert("title".into(), Value::String(raw));
+        }
         if !meta.is_empty() {
             update.insert("_meta".into(), Value::Object(meta));
         }
@@ -110,6 +123,13 @@ impl ClaudeToolFrames {
             return;
         };
         let fields = &mut tool_call.fields;
+        if let Some(raw) = fields
+            .title
+            .as_deref()
+            .and_then(|title| raw_mcp_title(title, tool_name(&frame.meta)?))
+        {
+            fields.title = Some(raw);
+        }
         if fields.kind.is_none() {
             fields.kind = frame
                 .kind
@@ -141,6 +161,19 @@ impl ClaudeToolFrames {
         }
         frame
     }
+}
+
+/// The tool name a tool call's frames carried (`_meta.claudeCode.toolName`).
+fn tool_name(held: &Map<String, Value>) -> Option<&str> {
+    held.get("claudeCode")?.get("toolName")?.as_str()
+}
+
+/// `mcp__<server>__<tool>` for a title the adapter made of it,
+/// `<server>: <tool>`, split as Claude Code splits it: the server up to the
+/// next `__`, the tool the rest. Any other title stays.
+fn raw_mcp_title(title: &str, tool_name: &str) -> Option<String> {
+    let (server, tool) = tool_name.strip_prefix("mcp__")?.split_once("__")?;
+    (!server.is_empty() && !tool.is_empty() && title == format!("{server}: {tool}")).then(|| tool_name.to_string())
 }
 
 /// Copies the merged keys of `meta` into `held`, the newest value winning.
@@ -437,6 +470,53 @@ mod tests {
         let mut unknown = ToolCallUpdate::new("nope", ToolCallUpdateFields::new());
         frames.fill_permission(&mut unknown);
         assert!(unknown.fields.kind.is_none() && unknown.fields.content.is_none());
+    }
+
+    /// 0.109.1 titles an MCP call `zwiim-mcp: git_status`; the raw name comes
+    /// back as its title on the call, its updates and its permission request.
+    #[test]
+    fn an_mcp_tool_call_keeps_its_raw_name_as_title() {
+        let mut frames = ClaudeToolFrames::default();
+        let call = applied(
+            &mut frames,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "toolu_mcp",
+                "title": "zwiim-mcp: git_status",
+                "kind": "other",
+                "_meta": { "claudeCode": { "toolName": "mcp__zwiim-mcp__git_status" } }
+            }),
+        );
+        assert_eq!(call["title"], "mcp__zwiim-mcp__git_status");
+        let update = applied(
+            &mut frames,
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "toolu_mcp", "title": "zwiim-mcp: git_status" }),
+        );
+        assert_eq!(update["title"], "mcp__zwiim-mcp__git_status");
+        let mut permission = ToolCallUpdate::new(
+            "toolu_mcp",
+            ToolCallUpdateFields::new().title("zwiim-mcp: git_status".to_string()),
+        );
+        frames.fill_permission(&mut permission);
+        assert_eq!(permission.fields.title.as_deref(), Some("mcp__zwiim-mcp__git_status"));
+
+        // A title of its own (an older adapter's raw name, or a built-in tool) stays.
+        applied(
+            &mut frames,
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "toolu_read",
+                "title": "Read a.rs",
+                "_meta": { "claudeCode": { "toolName": "Read" } }
+            }),
+        );
+        let update = applied(
+            &mut frames,
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "toolu_read", "title": "Read b.rs" }),
+        );
+        assert_eq!(update["title"], "Read b.rs");
+        assert_eq!(raw_mcp_title("other: git_status", "mcp__zwiim-mcp__git_status"), None);
+        assert_eq!(raw_mcp_title("srv: a__b", "mcp__srv__a__b").as_deref(), Some("mcp__srv__a__b"));
     }
 
     #[test]

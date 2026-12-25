@@ -106,6 +106,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "settings.delegation",
   "connector.stdio",
   FREE_SESSION_CAPABILITY,
+  "session.native_modes",
 ];
 
 /** What an app says about itself in `host.hello`. */

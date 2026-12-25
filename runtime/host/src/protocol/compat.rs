@@ -127,7 +127,8 @@ use serde::{Deserialize, Serialize};
 /// `{values}` (a value sets a key, `null` clears it), refuses an unknown key
 /// or a wrong value with `invalid_input`, and returns what `settings.get`
 /// does. The keys are `defaults.agent`, `defaults.mode` and
-/// `defaults.<agent>.model` / `.effort` for Claude Code and Codex. Each
+/// `defaults.<agent>.model` / `.effort` for Claude Code and Codex
+/// (revision 71: `defaults.mode` is replaced by `defaults.<agent>.mode`). Each
 /// `agent.list` entry gains `default` (it is the default agent) and
 /// `defaults {model, effort, mode}` (the defaults it offers), and its
 /// `options` and `effort_by_model` show them current. `session.start` starts
@@ -1105,6 +1106,28 @@ use serde::{Deserialize, Serialize};
 /// naming the newest live session forked from it into a live worktree; absent
 /// from the summary, `null` in the history, while it has not moved.
 ///
+/// 70 (refused `/clear`): Claude Code refuses a typed `/clear`, `/reset` or
+/// `/new`, whose new conversation a reopened chat can't follow. The turn ends
+/// with the error code `turn_failed_clear_unsupported`, the session kept, so a
+/// client can offer a new chat. Older clients show its message. A prompt
+/// refused for a reached usage or spend limit ends the turn the same way,
+/// with `turn_failed_usage_limit` and the agent's own message.
+///
+/// 71 (native modes): `SessionOptions.modes` lists the agent's own modes
+/// (`value`, `label`, `description`, `kind` = the agent's `_meta.kind` or
+/// null) and replaces `mode`; `modes.ask_first` names the mode that asks
+/// before acting (where "Ask first again" and leaving plan go), null without
+/// one. `SessionOptions.plan` is Codex's plan switch.
+/// `OptionsRequest.mode_id` / `plan` set them. The old `mode` field is refused
+/// as an unknown field. `agent.list` defaults carry `mode_id`. Settings
+/// `defaults.claude_code.mode` / `defaults.codex.mode` replace
+/// `defaults.mode`. Capability `session.native_modes`. `SessionOptions.speed`
+/// is the agent's own speed choice for the current model (a choice like
+/// `effort`, under the agent's names; `null` when the model offers none), set
+/// with `OptionsRequest.speed`; `agent.list` entries carry `speed_by_model`,
+/// whose `current` (and a new session's) is the speed it starts at. A
+/// Host before this sends no `speed`, so clients show it only when present.
+///
 /// 72 (archive keeps the checkout): `settings` gains
 /// `git.archive_deletes_checkout` (a boolean; unset is on). Off, archiving a
 /// worktree hides it: the same refusals but no `workspace_dirty` (nothing is
@@ -1207,6 +1230,7 @@ pub const CAPABILITIES: &[&str] = &[
     "settings.delegation",
     "device.pair_approval",
     "session.free",
+    "session.native_modes",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1607,6 +1631,18 @@ mod tests {
     fn the_browser_downloads_list_is_revision_68() {
         // `browser.downloads.list`.
         const _: () = assert!(PROTOCOL_REVISION >= 68);
+    }
+
+    #[test]
+    fn native_modes_are_revision_71() {
+        assert!(CAPABILITIES.contains(&"session.native_modes"));
+        const _: () = assert!(PROTOCOL_REVISION >= 71);
+    }
+
+    #[test]
+    fn the_refused_clear_code_is_revision_70() {
+        // `turn_failed_clear_unsupported`.
+        const _: () = assert!(PROTOCOL_REVISION >= 70);
     }
 
     #[test]

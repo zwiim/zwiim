@@ -251,12 +251,35 @@ pub(crate) async fn carried_options(
             Default::default()
         }
     };
-    OptionsRequest {
+    let mut carried = OptionsRequest {
         model: current.model.map(|m| m.current),
         effort: current.effort.map(|e| e.current),
-        mode: current.mode.map(|m| m.current),
+        speed: current.speed.map(|s| s.current),
+        mode_id: current.modes.map(|m| m.current),
+        plan: current.plan,
         fast: current.fast,
+    };
+    // A mode a new session of the agent no longer offers (its adapter was
+    // updated under a live session) is left out, so the new chat still starts.
+    // Before the agent's first report here nothing is known to be dropped.
+    if let Some(id) = carried.mode_id.take() {
+        let dropped = crate::session_options::for_new_session(&db.conn, &row.agent_type)
+            .await
+            .is_some_and(|o| !o.modes.is_some_and(|m| m.values.iter().any(|v| v.value == id)));
+        carried.mode_id = (!dropped).then_some(id);
     }
+    // Likewise a speed the model it starts on no longer offers.
+    if let Some(speed) = carried.speed.take() {
+        let known = crate::session_options::speed_by_model(&db.conn, &row.agent_type).await;
+        let offered = match carried.model.as_ref().and_then(|m| known.get(m)) {
+            Some(choice) => choice.as_ref().is_some_and(|c| c.values.iter().any(|v| v.value == speed)),
+            None => crate::session_options::for_new_session(&db.conn, &row.agent_type)
+                .await
+                .is_none_or(|o| o.speed.is_some_and(|c| c.values.iter().any(|v| v.value == speed))),
+        };
+        carried.speed = offered.then_some(speed);
+    }
+    carried
 }
 
 /// `turn_in_progress` while session `row` has a turn running.
@@ -519,7 +542,7 @@ mod tests {
         db: &AppDatabase,
         mgr: &ConnectionManager,
         sid: &str,
-    ) -> (Option<String>, Option<String>, Option<crate::session_options::Mode>) {
+    ) -> (Option<String>, Option<String>, Option<String>) {
         let row = resolve(&db.conn, sid).await.unwrap();
         let options = crate::session_options::read(&db.conn, mgr, &row, sid)
             .await
@@ -527,7 +550,7 @@ mod tests {
         (
             options.model.map(|m| m.current),
             options.effort.map(|e| e.current),
-            options.mode.map(|m| m.current),
+            options.modes.map(|m| m.current),
         )
     }
 
@@ -571,7 +594,7 @@ mod tests {
             (
                 Some("haiku".into()),
                 Some("low".into()),
-                Some(crate::session_options::Mode::Plan)
+                Some("plan".into())
             )
         );
 
@@ -606,6 +629,78 @@ mod tests {
         assert!(summary.contains("## Claude Code"), "{summary}");
 
         assert!(record(&db, &old).await.is_some(), "the old session keeps its card");
+    }
+
+    /// The adapter was updated while the old session's agent was still live:
+    /// the mode it runs is one a new session no longer offers.
+    #[tokio::test]
+    async fn a_carried_mode_the_agent_dropped_is_not_carried() {
+        use crate::acp::types::{SessionConfigKindInfo, SessionConfigSelectOptionInfo};
+        let db = fresh_db().await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        crate::session_options::remember_agent_report(
+            &db.conn,
+            "claude_code",
+            &crate::session_options::tests::claude("default"),
+        )
+        .await;
+        let wid = workspace(&db).await;
+        let old = start(
+            &db,
+            &mgr,
+            &launcher,
+            &wid,
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        settle().await;
+        finish_turn(&mgr, "fake-conn-1").await;
+        // Only the mode, so the new chat asks the fake agent for nothing else.
+        let mut live = crate::session_options::tests::claude("retired");
+        live.retain(|o| o.id == "mode");
+        if let SessionConfigKindInfo::Select(s) = &mut live[0].kind {
+            s.options.push(SessionConfigSelectOptionInfo {
+                value: "retired".into(),
+                name: "Retired".into(),
+                description: None,
+                kind: Some("standard".into()),
+            });
+        }
+        mgr.get_state("fake-conn-1").await.unwrap().write().await.config_options = Some(live);
+        save(&db, &old, text("again")).await;
+
+        let row = resolve(&db.conn, &old).await.unwrap();
+        assert_eq!(carried_options(&db, &mgr, &row, &old).await.mode_id, None);
+        retry_in_new_chat(&db, &mgr, &launcher, &old, &old_history())
+            .await
+            .unwrap();
+    }
+
+    /// A new chat keeps the old one's speed, like its effort, while its
+    /// model still offers it.
+    #[tokio::test]
+    async fn a_new_chat_carries_the_speed_its_model_offers() {
+        use crate::session_options::tests::codex_with_speed;
+        let db = fresh_db().await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        crate::session_options::remember_agent_report(&db.conn, "codex", &codex_with_speed("off")).await;
+        let old = idle_session(&db, &mgr, &launcher).await;
+        let live = |speed: &str| {
+            let mgr = mgr.clone_ref();
+            let options = codex_with_speed(speed);
+            async move { mgr.get_state("fake-conn-1").await.unwrap().write().await.config_options = Some(options) }
+        };
+        live("fast").await;
+        let row = resolve(&db.conn, &old).await.unwrap();
+        assert_eq!(carried_options(&db, &mgr, &row, &old).await.speed.as_deref(), Some("fast"));
+        live("retired").await;
+        assert_eq!(carried_options(&db, &mgr, &row, &old).await.speed, None);
     }
 
     #[tokio::test]

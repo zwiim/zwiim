@@ -578,7 +578,7 @@ describe("starting a session", () => {
       agent: "claude_code",
       blocks: [{ type: "text" as const, text: "fix the login bug" }],
       client_message_id: "msg-1",
-      options: { model: "opus", effort: "high", mode: "plan" as const },
+      options: { model: "opus", effort: "high", mode_id: "plan" },
     };
     expect(await current.startSession(params)).toBe("s-new");
     // Sent as given: the worktree, never its root; every option through.
@@ -1004,24 +1004,27 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     const { current, s, listed } = await host();
     const b = s.w.host.backend;
     const effort = { current: "high", values: [{ value: "low", label: "Low", description: null }, { value: "high", label: "High", description: null }] };
-    const held: Record<string, { model: string; effort: string | null; mode: "normal" | "plan" | "unattended" }> = {
-      a: { model: "opus", effort: "high", mode: "normal" },
-      b: { model: "opus", effort: "high", mode: "normal" },
+    const held: Record<string, { model: string; effort: string | null; mode: string }> = {
+      a: { model: "opus", effort: "high", mode: "default" },
+      b: { model: "opus", effort: "high", mode: "default" },
     };
     // The host's agent: Haiku offers no effort, and a model change never keeps another model's.
     const options = (id: string) => ({
       model: { current: held[id]!.model, values: [{ value: "opus", label: "Opus", description: null }, { value: "haiku", label: "Haiku", description: null }] },
       effort: held[id]!.effort === null ? null : { ...effort, current: held[id]!.effort! },
-      mode: { current: held[id]!.mode, label: held[id]!.mode, available: ["normal", "plan", "unattended"] as ("normal" | "plan" | "unattended")[] },
+      modes: {
+        current: held[id]!.mode,
+        values: ["default", "plan"].map((v) => ({ value: v, label: v, description: null, kind: v === "plan" ? "plan" : "standard" })),
+      },
     });
-    b.handlers["session.set_options"] = (p: { session_id: string; model?: string; effort?: string; mode?: "normal" | "plan" | "unattended" }) => {
+    b.handlers["session.set_options"] = (p: { session_id: string; model?: string; effort?: string; mode_id?: string }) => {
       const h = held[p.session_id]!;
       if (p.model) Object.assign(h, { model: p.model, effort: p.model === "haiku" ? null : "high" });
       if (p.effort) {
         if (h.effort === null) throw new ZwiimClientError("option_unavailable", "no", 422, { option: "effort", value: p.effort });
         h.effort = p.effort;
       }
-      if (p.mode) h.mode = p.mode;
+      if (p.mode_id) h.mode = p.mode_id;
       return { session_id: p.session_id, options: options(p.session_id) };
     };
     const view = (id: string) => current.state.store!.getState().sessions[id];
@@ -1034,19 +1037,19 @@ describe("stopping agents and removing worktrees (R8.13)", () => {
     await current.setSessionOptions("a", changeRequest({ model: "opus" }));
     expect(view("a")?.options?.effort?.current).toBe("high");
     await current.setSessionOptions("a", changeRequest({ effort: "low" }));
-    await current.setSessionOptions("a", changeRequest({ mode: "plan" }));
-    expect(view("a")?.options).toMatchObject({ model: { current: "opus" }, effort: { current: "low" }, mode: { current: "plan" } });
+    await current.setSessionOptions("a", changeRequest({ mode_id: "plan" }));
+    expect(view("a")?.options).toMatchObject({ model: { current: "opus" }, effort: { current: "low" }, modes: { current: "plan" } });
     // Each request names one option: the old effort never rides along with a new model.
     expect(sent()).toEqual([
       { session_id: "a", model: "haiku" },
       { session_id: "a", effort: "low" },
       { session_id: "a", model: "opus" },
       { session_id: "a", effort: "low" },
-      { session_id: "a", mode: "plan" },
+      { session_id: "a", mode_id: "plan" },
     ]);
     // The other session in the worktree is untouched, and both stay listed.
     expect(view("b")?.options ?? null).toBeNull();
-    expect(held.b).toEqual({ model: "opus", effort: "high", mode: "normal" });
+    expect(held.b).toEqual({ model: "opus", effort: "high", mode: "default" });
     expect([listed("a")?.live, listed("b")?.live]).toEqual([true, true]);
     await current.clear();
   });

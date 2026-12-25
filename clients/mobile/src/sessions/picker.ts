@@ -1,8 +1,8 @@
 // The Agent & model sheet's decisions (DESIGN.md, Screen 5): which models
 // show, how hot each effort level looks, how the switch travels and snaps,
-// the three modes, and when the agent can still change.
+// and when the agent can still change.
 
-import type { ModeOption, OptionValue, SessionMode } from "@zwiim/sdk";
+import type { OptionValue } from "@zwiim/sdk";
 import { filterChoices } from "./controls";
 import { COPY } from "../constants";
 
@@ -72,25 +72,6 @@ export function travelPath(from: number, to: number): number[] {
 export function segmentAt(x: number, width: number, count: number): number {
   const i = Math.round(x / (width / count) - 0.5);
   return Math.min(count - 1, Math.max(0, i));
-}
-
-export interface ModeSegment {
-  mode: SessionMode;
-  label: "Ask first" | "Plan" | "Auto";
-  hint: string;
-  enabled: boolean;
-}
-
-const MODE_SEGMENTS: readonly Omit<ModeSegment, "enabled">[] = [
-  { mode: "normal", label: "Ask first", hint: "Asks before running commands or editing files." },
-  { mode: "plan", label: "Plan", hint: "Plans first, waits for your go before changing anything." },
-  { mode: "unattended", label: "Auto", hint: "Runs commands and edits files without asking." },
-];
-
-/** The three modes in order; the ones the agent lacks are disabled. */
-export function modeSegments(mode: ModeOption | null): ModeSegment[] {
-  if (!mode) return [];
-  return MODE_SEGMENTS.map((s) => ({ ...s, enabled: mode.available.includes(s.mode) }));
 }
 
 /** A session's agent can change only in a fork nothing was sent to yet, on a Host that allows it. */

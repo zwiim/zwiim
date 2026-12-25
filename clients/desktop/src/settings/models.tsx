@@ -1,24 +1,21 @@
-// What a new chat starts with on the host, on the Agents & models page — which agent, in
-// which mode, and each agent's model and effort. The host keeps these, so a
-// chat started from a phone starts the same way as one started here.
+// What a new chat starts with on the host, on the Agents & models page — which agent, and
+// each agent's model, effort and mode. The host keeps these, so a chat started
+// from a phone starts the same way as one started here.
 
 import { useEffect } from "react";
-import { effortFor, type AgentSummary, type AgentType, type HostSettingKey, type SessionMode } from "@zwiim/sdk";
+import { askFirstMode, effortFor, type AgentSummary, type AgentType, type HostSettingKey } from "@zwiim/sdk";
 import { useController, useHost, useOnline } from "@/lib/host-context";
-import { MODE_LABEL } from "@/panels/OptionsBar";
 import { LoadError, useHostSettings, type HostValues } from "@/settings/host-settings";
-import { SegmentedRow, SelectRow, SettingGroup, SettingRow } from "@/settings/rows";
+import { SelectRow, SettingGroup, SettingRow } from "@/settings/rows";
 
-/** The agents whose model and effort the host keeps a default for. */
-const PER_AGENT: { agent: AgentType; effortLabel: string }[] = [
-  { agent: "claude_code", effortLabel: "Effort" },
-  { agent: "codex", effortLabel: "Thinking level" },
+/**
+ * The agents whose model, effort and mode the host keeps a default for. `asksFirst`: unset, a new chat
+ * starts on the agent's first ask-first mode (Claude Code's Manual), so that is what unset shows.
+ */
+const PER_AGENT: { agent: AgentType; effortLabel: string; asksFirst: boolean }[] = [
+  { agent: "claude_code", effortLabel: "Effort", asksFirst: true },
+  { agent: "codex", effortLabel: "Thinking level", asksFirst: false },
 ];
-
-const MODES: SessionMode[] = ["normal", "plan", "unattended"];
-
-/** The mode a new chat starts in while none is chosen. */
-const DEFAULT_MODE: SessionMode = "unattended";
 
 /** While the host reads an agent's models, how often to ask again. */
 const LEARN_POLL_MS = 2000;
@@ -59,8 +56,6 @@ export function ModelsSettings() {
   const value = (key: HostSettingKey) => text(values[key]) ?? UNSET;
   const set = (key: HostSettingKey, v: string) => update({ [key]: v === UNSET ? null : v });
   const usable = (agents ?? []).filter((a) => a.available || a.agent === values["defaults.agent"]);
-  // Unset is the host's default mode, Auto: choosing Auto keeps it unset.
-  const mode = (text(values["defaults.mode"]) as SessionMode | null) ?? DEFAULT_MODE;
 
   return (
     <>
@@ -78,26 +73,17 @@ export function ModelsSettings() {
           ...usable.map((a) => ({ value: a.agent, label: a.name })),
         ]}
       />
-      <SegmentedRow
-        setting={{
-          id: "default-mode",
-          title: "Mode",
-          description: "Plan has the agent propose a plan before it changes anything.",
-        }}
-        value={mode}
-        disabled={!online}
-        onChange={(m) => set("defaults.mode", m === DEFAULT_MODE ? UNSET : m)}
-        options={MODES.map((m) => ({ value: m, label: MODE_LABEL[m] }))}
-      />
-      {PER_AGENT.map(({ agent, effortLabel }) => {
+      {PER_AGENT.map(({ agent, effortLabel, asksFirst }) => {
         const summary = agents?.find((a) => a.agent === agent);
         return summary ? (
           <AgentDefaultsRows
             key={agent}
             summary={summary}
             effortLabel={effortLabel}
+            asksFirst={asksFirst}
             model={text(values[`defaults.${agent}.model` as HostSettingKey])}
             effort={text(values[`defaults.${agent}.effort` as HostSettingKey])}
+            mode={text(values[`defaults.${agent}.mode` as HostSettingKey])}
             disabled={!online}
             onChange={(patch) =>
               update(
@@ -112,25 +98,32 @@ export function ModelsSettings() {
 }
 
 /**
- * One agent's model and effort, from what the agent offers on the host. The
- * host reads that before the agent's first chat; until it has, or while the
- * agent cannot run, there is nothing to choose from. Effort is the
- * chosen model's own, so a model without the chosen effort clears it.
+ * One agent's model, effort and mode, from what the agent offers on the host.
+ * The host reads that before the agent's first chat; until it has, or while
+ * the agent cannot run, there is nothing to choose from. Effort is the
+ * chosen model's own, so a model without the chosen effort clears it. The
+ * mode is one of the agent's own; unset, a new chat starts in the agent's own
+ * start mode, which for `asksFirst` is its first ask-first mode, shown as such
+ * (choosing it again writes nothing).
  */
 function AgentDefaultsRows({
   summary,
   effortLabel,
+  asksFirst,
   model,
   effort,
+  mode,
   disabled,
   onChange,
 }: {
   summary: AgentSummary;
   effortLabel: string;
+  asksFirst: boolean;
   model: string | null;
   effort: string | null;
+  mode: string | null;
   disabled: boolean;
-  onChange(patch: { model?: string | null; effort?: string | null }): Promise<unknown>;
+  onChange(patch: { model?: string | null; effort?: string | null; mode?: string | null }): Promise<unknown>;
 }) {
   const offered = summary.options?.model;
   if (!summary.options || !offered) {
@@ -144,6 +137,11 @@ function AgentDefaultsRows({
   }
   const efforts = (m: string | null) => effortFor(summary, m ?? offered.current);
   const shownEffort = efforts(model);
+  const modes = summary.options.modes ?? null;
+  // Unset shows as the agent's first ask-first mode where a new chat starts there.
+  const startMode = asksFirst ? (askFirstMode(modes)?.value ?? null) : null;
+  const unset = startMode ?? UNSET;
+  const shownMode = mode && modes?.values.some((v) => v.value === mode) ? mode : unset;
   return (
     <>
       <SelectRow
@@ -169,6 +167,18 @@ function AgentDefaultsRows({
           options={[
             { value: UNSET, label: "Model's default" },
             ...shownEffort.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
+          ]}
+        />
+      )}
+      {modes && (
+        <SelectRow
+          setting={{ id: `${summary.agent}-mode`, title: `${summary.name} mode` }}
+          value={shownMode}
+          disabled={disabled}
+          onChange={(v) => onChange({ mode: v === unset ? null : v })}
+          options={[
+            ...(startMode === null ? [{ value: UNSET, label: "Agent's default" }] : []),
+            ...modes.values.map((v) => ({ value: v.value, label: v.label, title: v.description ?? undefined })),
           ]}
         />
       )}

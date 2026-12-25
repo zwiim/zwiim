@@ -31,7 +31,6 @@ use crate::acp::manager::ConnectionManager;
 use crate::db::entities::{conversation, folder};
 use crate::db::AppDatabase;
 use crate::git_harness::{self, GitCaller, GitError, GitErrorCode, GitHost, GitOp, GitOpKind};
-use crate::session_options::Mode;
 
 /// Every tool name starts with this; the rest is the operation's name.
 const TOOL_PREFIX: &str = "git_";
@@ -292,7 +291,9 @@ impl GitToolAccess for HostGitTools {
                 let s = state.read().await;
                 AgentContext {
                     conversation_id: s.conversation_id,
-                    planning: s.config_options.as_deref().is_some_and(is_planning),
+                    planning: crate::session_options::is_planning(
+                        &crate::session_options::native_of(&s),
+                    ),
                 }
             }
             None => AgentContext::default(),
@@ -360,12 +361,6 @@ impl HostGitTools {
         }
         Ok(Some(exclusive))
     }
-}
-
-fn is_planning(options: &[crate::acp::types::SessionConfigOptionInfo]) -> bool {
-    crate::session_options::project(options)
-        .mode
-        .is_some_and(|m| m.current == Mode::Plan)
 }
 
 /// Run `op` for an agent in `ctx`: refuse a mutating operation while it plans,

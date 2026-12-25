@@ -58,7 +58,10 @@ export const COPY = {
   tryAgain: "Try again",
   tryAgainPeriod: "Try again.",
   tryAgainWhenBack: "Try again when it's back.",
-  turnOnAuto: "Turn on Auto",
+  /** Before the agent's full-access mode: "Turn on ⟨its name⟩". */
+  turnOn: "Turn on",
+  keepAsking: "Keep asking",
+  fullAccessBody: "The agent will run commands and edit files in this workspace without asking you first.",
   unsureRefreshed: "Not sure that went through. Refreshed from your Mac.",
   upOneFolder: "Up one folder",
 } as const;

@@ -669,6 +669,9 @@ pub struct AgentSummary {
     /// Whether each model that has run here offers fast mode, by model value.
     /// A model not listed has not run here yet.
     pub fast_by_model: std::collections::BTreeMap<String, bool>,
+    /// The speeds a new session can choose on each model that has run here
+    /// (`null`: that model offers none). Revision 71.
+    pub speed_by_model: std::collections::BTreeMap<String, Option<crate::session_options::ChoiceOption>>,
     /// The slash commands it offered in its last session here; `null`
     /// before its first.
     pub commands: Option<Vec<crate::session_commands::SessionCommand>>,
@@ -735,16 +738,17 @@ pub async fn agent_list(
             Ok(()) if !enabled => Some("disabled"),
             Ok(()) => None,
         };
-        let (mut options, mut effort_by_model, fast_by_model, commands, defaults) =
+        let (mut options, mut effort_by_model, fast_by_model, speed_by_model, commands, defaults) =
             match crate::session_options::agent_name(agent) {
                 Some(name) => (
                     crate::session_options::for_new_session(&state.db.conn, &name).await,
                     crate::session_options::effort_by_model(&state.db.conn, &name).await,
                     crate::session_options::fast_by_model(&state.db.conn, &name).await,
+                    crate::session_options::speed_by_model(&state.db.conn, &name).await,
                     crate::session_commands::for_new_session(&state.db.conn, &name).await,
                     crate::settings::agent_defaults(&state.db.conn, &name).await,
                 ),
-                None => (None, Default::default(), Default::default(), None, Default::default()),
+                None => (None, Default::default(), Default::default(), Default::default(), None, Default::default()),
             };
         let defaults = match options.as_mut() {
             Some(o) => {
@@ -756,7 +760,17 @@ pub async fn agent_list(
         };
         // A supported agent that has not run here yet: learn its options so a
         // first session can choose them too.
-        if reason.is_none() && managed.is_some() && options.is_none() {
+        // Also once where the agent's models' speeds were never kept, or its
+        // catalog lacks the fast mode a model is known to offer.
+        let can_learn = reason.is_none() && managed.is_some();
+        let relearn = match (can_learn && options.is_some(), crate::session_options::agent_name(agent)) {
+            (true, Some(name)) => {
+                crate::session_options::needs_speed_relearn(&state.db.conn, &name).await
+                    | crate::session_options::needs_fast_relearn(&state.db.conn, &name).await
+            }
+            _ => false,
+        };
+        if can_learn && (options.is_none() || relearn) {
             crate::session_options::learn_in_background(state.clone(), agent);
         }
         let (source, definition) = super::agents::custom_fields(agent);
@@ -775,6 +789,7 @@ pub async fn agent_list(
             options,
             effort_by_model,
             fast_by_model,
+            speed_by_model,
             commands,
             default: default_agent == Some(agent),
             defaults,
@@ -1977,8 +1992,11 @@ pub async fn files_create(
     let root = workspace::resolve(&state.db.conn, &p.workspace_id)
         .await?
         .path;
+    refuse_git_dir(&p.path)?;
+    // Trimmed, as the name is when it is made: ` .git` is `.git`.
+    refuse_git_dir(p.name.trim())?;
     let path = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind).await?;
-    Ok(Json(json!({ "path": path })))
+    Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
 
 /// A Git repository's own files, which no file operation may touch.
@@ -2011,7 +2029,7 @@ pub async fn files_rename(
         .await?
         .path;
     refuse_git_dir(&p.path)?;
-    refuse_git_dir(&p.new_name)?;
+    refuse_git_dir(p.new_name.trim())?;
     let path = folder_commands::rename_file_tree_entry(root, p.path, p.new_name).await?;
     Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
@@ -3028,7 +3046,7 @@ pub async fn session_start(
 /// `request` with what it leaves out taken from the Host's defaults for
 /// `agent`, where the agent offers them, before the agent's first session
 /// here only fast mode. Fast mode starts off unless asked for: it uses more.
-async fn with_start_defaults(
+pub(crate) async fn with_start_defaults(
     db: &sea_orm::DatabaseConnection,
     agent: AgentType,
     request: crate::session_options::OptionsRequest,
@@ -3046,7 +3064,18 @@ async fn with_start_defaults(
     let efforts = crate::session_options::effort_by_model(db, &name).await;
     let chosen = crate::settings::agent_defaults(db, &name).await;
     let offered = crate::settings::offered(&chosen, &options, &efforts);
-    crate::settings::fill_start(&request, &offered, &options, &efforts)
+    let mut request = crate::settings::fill_start(&request, &offered, &options, &efforts);
+    // What `agent.list` showed as its start mode, from the agent's own config,
+    // is applied too, so the mode shown is the mode run.
+    if request.mode_id.is_none() {
+        request.mode_id = crate::session_options::predicted_start(db, &name).await;
+    }
+    // Likewise the speed its config starts it at, on the model it starts on.
+    let start_model = request.model.clone().or_else(|| options.model.as_ref().map(|m| m.current.clone()));
+    if let (None, Some(model)) = (&request.speed, start_model) {
+        request.speed = crate::session_options::predicted_speed(db, &name, &model).await;
+    }
+    request
 }
 
 #[derive(Deserialize)]
@@ -3224,7 +3253,11 @@ pub struct SessionSetOptionsParams {
     #[serde(default)]
     pub effort: Option<String>,
     #[serde(default)]
-    pub mode: Option<crate::session_options::Mode>,
+    pub speed: Option<String>,
+    #[serde(default)]
+    pub mode_id: Option<String>,
+    #[serde(default)]
+    pub plan: Option<bool>,
     #[serde(default)]
     pub fast: Option<bool>,
 }
@@ -3237,7 +3270,9 @@ pub async fn session_set_options(
     let request = crate::session_options::OptionsRequest {
         model: p.model,
         effort: p.effort,
-        mode: p.mode,
+        speed: p.speed,
+        mode_id: p.mode_id,
+        plan: p.plan,
         fast: p.fast,
     };
     if request.is_empty() {

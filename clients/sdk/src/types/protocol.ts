@@ -1218,23 +1218,54 @@ export interface ChoiceOption {
 }
 
 /**
- * How the agent operates. `normal` asks before acting, `plan` plans first,
- * `unattended` runs tools without asking (only where the agent supports it).
+ * The `kind` tags agents put on their modes (ACP `_meta.kind`), passed through
+ * by the Host as-is. Other values may appear; untagged modes have none. Use
+ * them only to style a warning, never to rename or group the agent's modes.
  */
-export type SessionMode = "normal" | "plan" | "unattended";
+export const MODE_KIND = {
+  standard: "standard",
+  plan: "plan",
+  autoReview: "auto_review",
+  fullAccess: "full_access",
+} as const;
 
-export interface ModeOption {
-  current: SessionMode;
-  /** The agent's own name for the mode in effect. */
+/** One of the agent's own modes. `kind` is the agent's `_meta.kind`, passed through; null when untagged. */
+export interface ModeValue {
+  value: string;
   label: string;
-  available: SessionMode[];
+  description: string | null;
+  kind: string | null;
+}
+
+/** The agent's own modes: the one in effect and every one it offers. */
+export interface ModesOption {
+  current: string;
+  values: ModeValue[];
+  /**
+   * The mode that asks before acting, by id: where "Ask first again" and
+   * leaving plan go (Codex's Workspace access, not its read-only sandbox).
+   * Null when the agent has none.
+   */
+  ask_first: string | null;
 }
 
 /** What a session can choose; an option the agent does not offer is null. */
 export interface SessionOptions {
   model: ChoiceOption | null;
   effort: ChoiceOption | null;
-  mode: ModeOption | null;
+  /**
+   * The agent's own speed choice for the current model, under its names
+   * (codex-acp's Standard / Fast / Ultrafast); null when the model offers none,
+   * absent before revision 71. Claude's fast mode is `fast`, not this.
+   */
+  speed?: ChoiceOption | null;
+  /**
+   * The agent's own modes, by native id; null when it offers none, absent
+   * before revision 71. Capability `session.native_modes`.
+   */
+  modes?: ModesOption | null;
+  /** Whether Codex's plan switch is on; null without one, absent before revision 71. */
+  plan?: boolean | null;
   /**
    * Whether the agent's fast mode is on; null where the model offers none,
    * absent on older Hosts. Capability `session.fast`.
@@ -1252,7 +1283,12 @@ export interface SessionOptions {
 export interface OptionsRequest {
   model?: string;
   effort?: string;
-  mode?: SessionMode;
+  /** One of the agent's own speeds, by value. From revision 71. */
+  speed?: string;
+  /** One of the agent's own modes, by native id. Capability `session.native_modes`. */
+  mode_id?: string;
+  /** Codex's plan switch. Capability `session.native_modes`. */
+  plan?: boolean;
   /** Capability `session.fast`. A new session starts with it off unless `true`. */
   fast?: boolean;
 }
@@ -1324,6 +1360,11 @@ export interface AgentSummary {
    * offers it, by model value. See `fastFor`. Capability `session.fast`.
    */
   fast_by_model?: Record<string, boolean>;
+  /**
+   * The speeds a new session can choose on each model that has run here;
+   * null for a model that offers none. Absent before revision 71.
+   */
+  speed_by_model?: Record<string, ChoiceOption | null>;
   /** The slash commands it offered in its last session here; null before its first. */
   commands: SessionCommand[] | null;
   /** It is the agent new sessions start with (`defaults.agent`). Capability `settings`. */
@@ -1405,13 +1446,16 @@ export interface RecentProject {
 export interface AgentDefaults {
   model: string | null;
   effort: string | null;
-  mode: SessionMode | null;
+  /** One of the agent's own modes, by native id. From revision 71. */
+  mode_id?: string | null;
 }
 
 /**
  * The Host's settings, shared by every device. Keys: `defaults.agent`,
- * `defaults.mode`, `defaults.claude_code.model` / `.effort`,
- * `defaults.codex.model` / `.effort`, and from revision 17 (capability
+ * `defaults.claude_code.model` / `.effort`,
+ * `defaults.codex.model` / `.effort`, from revision 71 (capability
+ * `session.native_modes`) `defaults.claude_code.mode` / `defaults.codex.mode`
+ * (one of the agent's own modes, by native id), and from revision 17 (capability
  * `settings.git`) `git.branch_prefix` (`github` | `custom`),
  * `git.branch_prefix_custom` and `git.delete_branch_on_remove` (a boolean),
  * and from revision 18 (capability `settings.prompts`) the user's own
@@ -1445,11 +1489,12 @@ export interface AgentDefaults {
  */
 export type HostSettingKey =
   | "defaults.agent"
-  | "defaults.mode"
   | "defaults.claude_code.model"
   | "defaults.claude_code.effort"
   | "defaults.codex.model"
   | "defaults.codex.effort"
+  | "defaults.claude_code.mode"
+  | "defaults.codex.mode"
   | "git.branch_prefix"
   | "git.branch_prefix_custom"
   | "git.delete_branch_on_remove"
@@ -3439,6 +3484,8 @@ export interface Operations {
     { workspace_id: string; query: string; regex?: boolean; case_sensitive?: boolean; whole_word?: boolean } & FileQueryScope,
     SearchResults,
   ];
+  /** A new empty file or folder `name` in the folder `path` (`""`, the top); a taken name is `already_exists`. */
+  "files.create": [{ workspace_id: string; path: string; name: string; kind: "file" | "dir" }, { path: string }];
   /** Rename in the same folder (Hosts with `files.rename`); a taken name is `already_exists`. */
   "files.rename": [{ workspace_id: string; path: string; new_name: string }, { path: string }];
   /** Delete a file, or a folder and what it holds (Hosts with `files.delete`). A link goes, not its target. */
@@ -4230,6 +4277,7 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "workspace.create_worktree",
   "attachments.upload",
   "files.write",
+  "files.create",
   "files.rename",
   "files.delete",
   "workspace.remove_worktree",

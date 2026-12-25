@@ -636,9 +636,11 @@ mod tests {
         let models = snap();
         assert_eq!(
             models.len(),
-            12,
-            "snapshot should carry codex 0.165.0's catalog"
+            15,
+            "snapshot should carry codex 0.178.0's catalog"
         );
+        assert!(models.iter().any(|m| slug_of(m) == Some("gpt-6.3-astra")));
+        assert!(models.iter().any(|m| slug_of(m) == Some("gpt-6.2-sol")));
         assert!(models.iter().any(|m| slug_of(m) == Some("gpt-6-astra")));
         assert!(models.iter().any(|m| slug_of(m) == Some("gpt-6.1-sol")));
         assert!(models.iter().any(|m| slug_of(m) == Some("gpt-6-luna")));
@@ -682,7 +684,7 @@ mod tests {
                 "codex dropped {gone} — regenerate the snapshot"
             );
         }
-        assert_eq!(fallback_base_slug(&models).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(fallback_base_slug(&models).as_deref(), Some("gpt-6.3-astra"));
     }
 
     #[test]
@@ -699,8 +701,8 @@ mod tests {
             default: None,
         };
         let cat = expand_to_catalog(&config, &snap());
-        // All 12 officials auto-included + 1 custom = 13.
-        assert_eq!(slugs(&cat).len(), 13);
+        // All 15 officials auto-included + 1 custom = 16.
+        assert_eq!(slugs(&cat).len(), 16);
         // Custom is first (top of picker) and forced list + api.
         let c = find(&cat, "gw/opus").expect("custom present");
         assert_eq!(c.get("visibility").unwrap(), "list");
@@ -957,7 +959,7 @@ mod tests {
         assert_eq!(default_slug(&cfg2, &s).as_deref(), Some("mine"));
         // No custom, no default → first listable official (not hidden).
         let cfg3 = CodexModelConfig::default();
-        assert_eq!(default_slug(&cfg3, &s).as_deref(), Some("gpt-6-astra"));
+        assert_eq!(default_slug(&cfg3, &s).as_deref(), Some("gpt-6.3-astra"));
     }
 
     #[test]

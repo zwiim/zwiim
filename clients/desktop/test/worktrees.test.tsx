@@ -1077,7 +1077,14 @@ describe("sessions and removed worktrees", () => {
         options: {
           model: { current: "sonnet", values: [{ value: "sonnet", label: "Sonnet", description: null }] },
           effort: null,
-          mode: { current: "normal", label: "Manual", available: ["normal", "plan", "unattended"] },
+          modes: {
+            current: "default",
+            values: [
+              { value: "default", label: "Manual", description: null, kind: "standard" },
+              { value: "plan", label: "Plan", description: null, kind: "plan" },
+              { value: "bypassPermissions", label: "Bypass permissions", description: null, kind: "full_access" },
+            ],
+          },
         },
       },
     ];
@@ -1096,7 +1103,7 @@ describe("sessions and removed worktrees", () => {
     const dialog = screen.getByRole("dialog", { name: "New worktree" });
     // The remote's default branch is preselected; the picker shows the mode the session starts in.
     expect(within(dialog).getByLabelText("Start from: origin/main")).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: /^Auto mode, Claude Code, / })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /^Manual mode, Claude Code, / })).toBeTruthy();
     fireEvent.click(within(dialog).getByLabelText("Start from: origin/main"));
     // Remote first, then local, each newest first: undated ones by name.
     expect(
@@ -1137,8 +1144,72 @@ describe("sessions and removed worktrees", () => {
         { type: "attachment", attachment_id: "img00001" },
         { type: "attachment", attachment_id: "pdf00001" },
       ],
-      options: { model: "sonnet", mode: "plan" },
+      options: { model: "sonnet", mode_id: "plan" },
     });
+  });
+
+  /** New worktree with one agent whose options are `options`; Shift+Tab in the task box, then create. */
+  async function planWith(options: object) {
+    const t = new FakeTransport();
+    t.handlers["workspace.list"] = () => [root];
+    t.handlers["git.branches"] = () => ({ local: ["main"], remote: [], default: "main" });
+    t.handlers["agent.list"] = () => [
+      { agent: "codex", name: "Codex", available: true, reason: null, support: "supported", options },
+    ];
+    t.handlers["workspace.create_worktree"] = () => worktree("9f8e7d6c");
+    t.handlers["session.start"] = () => ({ session_id: "s9" });
+    const props = sidebarProps();
+    await mount(t, () => <Sidebar {...props} />);
+    fireEvent.click(screen.getByTitle("New worktree"));
+    await tick();
+    const dialog = screen.getByRole("dialog", { name: "New worktree" });
+    const box = within(dialog).getByLabelText("What should the agent do here?");
+    fireEvent.keyDown(box, { key: "Tab", shiftKey: true });
+    const planning = within(dialog).queryByTestId("plan-mode") !== null;
+    fireEvent.change(box, { target: { value: "plan it" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and start" }));
+    await waitFor(() => expect(t.calls.some((c) => c.op === "session.start")).toBe(true));
+    return { planning, options: t.calls.find((c) => c.op === "session.start")?.params.options };
+  }
+
+  const model = { current: "m", values: [{ value: "m", label: "M", description: null }] };
+
+  it("plans with Codex's own plan switch", async () => {
+    const codexModes = {
+      current: "workspace-write",
+      values: [
+        { value: "workspace-write", label: "Workspace access", description: null, kind: "standard" },
+        { value: "agent-full-access", label: "Full access", description: null, kind: "full_access" },
+      ],
+    };
+    const got = await planWith({ model, effort: null, modes: codexModes, plan: false });
+    expect(got.planning).toBe(true);
+    expect(got.options).toEqual({ model: "m", plan: true });
+  });
+
+  it("leaves plan for the mode that asks first, even when plan is the start mode", async () => {
+    // A Host default of Plan (moved from the old Host-wide default) makes plan the start.
+    const startsInPlan = {
+      current: "plan",
+      ask_first: "default",
+      values: [
+        { value: "plan", label: "Plan", description: null, kind: "plan" },
+        { value: "default", label: "Manual", description: null, kind: "standard" },
+      ],
+    };
+    const got = await planWith({ model, effort: null, modes: startsInPlan });
+    expect(got.planning).toBe(false);
+    expect(got.options).toEqual({ model: "m", mode_id: "default" });
+  });
+
+  it("offers no plan mode for an agent without one", async () => {
+    const geminiModes = {
+      current: "default",
+      values: ["default", "autoEdit", "yolo"].map((v) => ({ value: v, label: v, description: null, kind: null })),
+    };
+    const got = await planWith({ model, effort: null, modes: geminiModes, plan: null });
+    expect(got.planning).toBe(false);
+    expect(got.options).toEqual({ model: "m" });
   });
 
   it("offers the agent's slash commands in the task box; Escape closes the menu, not the dialog", async () => {

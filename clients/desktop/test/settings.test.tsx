@@ -200,6 +200,18 @@ describe("searching settings", () => {
     c.dispose();
   });
 
+  it("finds each agent's start mode by its own mode names", async () => {
+    const c = await mount();
+    openSettings("General");
+    fireEvent.change(search(), { target: { value: "bypass" } });
+    expect(results().some((r) => r?.startsWith("Claude Code mode"))).toBe(true);
+    fireEvent.change(search(), { target: { value: "Mode" } });
+    // The Host-wide Mode row is gone; each agent's own is found instead.
+    expect(SETTINGS.some((x) => x.id === "default-mode")).toBe(false);
+    expect(results().some((r) => r?.startsWith("Codex mode"))).toBe(true);
+    c.dispose();
+  });
+
   it("finds a row a page draws itself, and lands on it in its new page", async () => {
     const c = await mount();
     openSettings("General");

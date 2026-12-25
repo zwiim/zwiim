@@ -410,12 +410,12 @@ Approved layout (variant A):
   `todo · pune`; defaults to the worktree last opened from Workspaces, picking
   here does not change that; its sheet is the workspace tree below), **Agent** (`agent.list`, unavailable agents disabled with
   their reason), then only what the agent advertises: **Model**, **Effort**,
-  **Mode** (Ask / Plan / Auto, the names the Session screen uses; Auto is `unattended`).
+  **Mode** (the agent's own modes by its names, a list sheet; its full-access
+  mode asks first, "Turn on ⟨name⟩?", and shows in `need`).
   Effort follows the Model row: the levels that model offers, and no Effort
   row on a model without one (Haiku); an Effort pick comes back with a model
   that offers it (R8.14).
-  Auto asks first ("Turn on Auto?") and shows in `need`. Then
-  **First prompt** and a full-width **Start session** in the thumb zone. A
+  Then **First prompt** and a full-width **Start session** in the thumb zone. A
   selected worktree that was archived shows `zwiim · fix-auth was archived` in red
   (`Workspace removed` when the Host no longer lists it) and Start
   stays disabled until another is picked; it never falls back to the root.
@@ -657,10 +657,14 @@ the heading in its heat colour. The highlight heats with the level, spread
 evenly over however many there are: calm blue, blue, violet, pink, fire orange,
 with glow, a passing shine and sparks at its edges growing toward the top. A tap
 travels through each level in between, lighting and ticking (haptic) each; a
-drag follows the finger and settles on the level under it. **Mode** is the same
-switch with a plain `raised` highlight: shield **Ask first**, list-check
-**Plan**, shield-off **Auto** (`unattended`, `need` when lit), modes the agent
-lacks dimmed, and the mode's hint under it. Auto asks first ("Turn on Auto?").
+drag follows the finger and settles on the level under it. **Mode** is a row
+opening a list of the agent's modes with their descriptions (shield, list-check
+for its plan mode, shield-off for its full-access one); the full-access one (by
+the agent's kind) asks first and shows in `need`; Codex's Plan is a switch row.
+**Speed**, where the adapter offers its own speeds for the model (codex-acp's
+Standard / Fast / Ultrafast), is a row above Mode opening a list of them under
+the adapter's names with their descriptions; the chip names one other than the
+first ("Manual · GPT-5.5 · High · Fast").
 **Fast**, a switch row, shows only when the model offers it (`session.fast`).
 Each pick is sent alone (`session.set_options`, or `session.set_agent`) and the
 sheet stays open showing what the Host reports, so a new model brings its own
@@ -1037,8 +1041,9 @@ picks to 4.5:1.
    focus.
 2. Amber (`--warn`, `--warn-text`) means risk, and only warnings use it.
 3. `--done` and `--destructive` carry status, as in the mobile mapping above.
-4. **Exception: Auto mode stays brand blue** in the composer chip and its
-   banner. The user chose to keep today's composer as it is.
+4. **Exception: an agent's full-access mode stays brand blue** in the
+   composer chip and its banner. The user chose to keep today's composer as
+   it is.
 5. The sidebar stays uncolored. Nothing else is chromatic.
 
 **Switching.** A theme or palette switch suppresses transitions for one frame,
@@ -1282,35 +1287,66 @@ where one disagrees with the sections above, the sections above win.
   `Queue n` and `Context n%`, which open inline under the rail. A newly queued
   follow-up opens the queue. While the rail shows, its Context replaces the
   ring beside send. A plan that stopped part way keeps its resume bar above.
-- Desktop's composer carries one options chip, bottom left: the mode's icon
-  and label (accent when Auto), the agent's icon, the model in mono, the
-  effort, an accent `⚡` while fast mode is on, and `⌄`. Its name reads
-  "Auto mode, Claude, Opus 5.5, High effort".
-  It opens a panel upward, 440px wide: a search field, a column of icon-only
-  agent tiles (a dot marks the agent in use, a ring the one being browsed; the
-  column scrolls on its own), the list, `Effort ›`, `Mode ›` and `Fast` rows,
-  and a footer of keys. Picking a model picks its agent. Once a session has
-  run, other agents' models are disabled ("Start a new session to use ⟨agent⟩");
-  a fork can still move to another agent until its first message, and its
-  transcript carries the chat over. The list starts with
-  **Recent & favorites** (favorites first, marked ★, then at most 2 recent
-  models), then the browsed agent's models; each row shows the effort that
-  model remembers, and past 5 models "Show all n models" opens the rest.
-  Search filters the browsed agent and moves to the first agent that matches.
-  `Effort ›` and `Mode ›` open a side list of exactly what the agent reports
-  for that model. `Fast` ("2x speed · more usage") is a switch that flips in
-  place, shown only for a model that offers fast mode; it starts off, each
-  model remembers it, and a row with it on carries `⚡`. Mode reads Ask / Plan / **Auto** (Auto is the `unattended`
-  mode on the wire). A new session starts in Auto wherever the agent offers
-  it; picking Auto takes one click, with no confirmation, and the composer
-  keeps its Auto note with **Ask first again**. Keys: In the session
-  composer `⌘.` opens and closes the panel; in it `↑↓` move, `→` or `↵` open a side list, `←` or Escape step
-  back, `⌃1`-`⌃9` pick a quick row, `⌘D` stars a model, `⌘[` and `⌘]` switch
-  agent. `⌘⇧.` cycles effort and `⇧Tab` cycles mode. The New Worktree dialog
+- Desktop's composer carries one options chip, bottom left: the agent's
+  current mode's icon and label (accent in its full-access mode), the agent's
+  icon, the model, the effort, the agent's speed in muted text when it
+  is not the agent's default (its first, such as "Fast"), an accent `⚡`
+  while fast mode is on, and `⌄`. Its name reads "Manual mode, Claude,
+  Opus 5.5, High effort" (", Fast speed" after the effort when one is set).
+  It opens a panel upward, 500px wide (narrower where its column is): a search
+  field ("Search models, agents and settings"), a row of agent tabs (icon and
+  name; the browsed one `brand-soft`; an unavailable one dims only its icon, its
+  reason on hover) that stays put, the browsed agent's models, and under a rule
+  the settings. The list scrolls on its own and fades 24px on whichever edge
+  has more; it opens centred on the model in use. Every row in the panel,
+  model, setting and the new-chat question alike, is one row (`picker-row`):
+  32px, 8px inset, `rounded-control`, 13px, `muted` fill on hover and focus,
+  and a right-aligned trailing slot (`picker-trail`) for ✓, a shortcut, a
+  value and `›`, or a switch. A model row is the agent's icon, the name
+  (13/500), the effort a pick runs at in muted text ("Opus 5.5 High"), then
+  `★` (shown on favorites, on hover otherwise) and a `brand` `✓` on the model
+  in use; what the model is for, and the context window of the one in use,
+  are in its tooltip. Favorites come first. Picking another agent's model
+  before a session has run moves it to that agent; once it has run, the panel
+  asks in place ("Starts a new chat with ⟨agent⟩. This one stays." with Cancel
+  and Start) and this chat stays. Search lists every agent's matching models,
+  grouped by agent (others marked "new chat"), and the chat's matching
+  settings last. The settings, each a row and only where offered: **Thinking**
+  `›`, **Mode** `›`, **Speed** `›`, then the switch rows **Fast** and **Plan
+  mode**. A `›` row shows the value in effect and opens a side menu on the
+  panel's right, always (never flipped; over whatever is beside the panel, or
+  over the panel's own right edge where the window ends; level with the row)
+  listing every value with a `brand` `✓` on the current one. Thinking
+  lists the levels on offer; ones the model can't use are closed, with the
+  reason. Mode lists the agent's own modes under its own names, each with a
+  24px icon tile and its description on one line; the full-access modes sit
+  last, below a rule, in `brand`. The Mode row's value carries the mode's
+  icon, in `plan` while planning and `brand` in full access. Speed is the
+  adapter's own speeds for the model (codex-acp's Standard / Fast /
+  Ultrafast) with their descriptions; a new chat starts at the first unless
+  one is picked. Fast shows only for a model that offers fast mode (it starts
+  off, each model remembers it, and the chip carries `⚡`); Plan mode is
+  Codex's Plan switch. In the session composer the Thinking and Mode rows
+  show `⌘⇧.` and `⇧Tab`, the keys that cycle them. A new session starts in
+  the agent's own
+  start mode (Claude Code: Manual) unless Settings › Models chose one; picking
+  the agent's full-access mode takes one click, with no confirmation, and the
+  composer keeps its full-access note with **Ask first again** (the agent's
+  first ask-first mode). While the agent plans (its plan mode, or Codex's Plan
+  switch) the composer wears `plan` (violet, `--lane-2`): a `plan` ring, the
+  mode chip in `plan-soft`, and a note "⟨mode⟩ — the agent writes a plan for
+  you to approve before it changes anything." with **Leave plan** (the
+  ask-first mode, or the switch off); the full-access note wins when both are
+  on. Keys: In the session
+  composer `⌘.` opens and closes the panel; in it `↑↓` move down the models
+  and on through the setting rows and round, `↵` picks, `→` or `↵` opens a
+  side menu and `←` or Escape closes only it, Space flips a switch row, `⌘D`
+  stars a model, Tab goes round the panel's controls, and Escape clears the
+  search, then takes back a new-chat question, then closes. `⌘⇧.` cycles effort and `⇧Tab` cycles the agent's modes. The New Worktree dialog
   has the chip but none of these three keys. Mid-turn the chip is disabled with
   the reason "Options change between turns", and a shortcut press shows the same
-  message as an error line above the composer. The phone says Auto too, but
-  still asks first.
+  message as an error line above the composer. The phone lists the agent's
+  modes too, but asks first before its full-access mode.
 - Desktop folds each turn's work (spec §6.3): everything from the user's
   message to the answer (thinking, tool calls, sub-agents and the messages
   between them) sits under one line, `10 tool calls · 2 messages` or `12 tool
@@ -1941,3 +1977,5 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Mobile: the Sessions tab has a Workspaces \| Chats switch, as Desktop's sidebar does; this reverses the same day's "chats join the sections" | User call after trying it on the phone: chats mixed into the list, with a "No workspace" row in the worktree picker, was confusing. One list at a time, a view per kind, kept per Host. The segment not shown carries an amber count so a waiting chat is still in sight from Workspaces, and the review bar and Mac tab count both. New chat is the Chats view's `+`, with no Workspace field, so nothing about a chat is picked from a tree of worktrees. |
 | 2026-12-24 | Mobile: Move and Delete for a chat are in its `⋯` menu, and Move is never hidden | Same call as Desktop: Move is what makes a chat worth keeping, so it stays and says why when it can't run, instead of vanishing. The header's subtitle is plain `Chat`: the menu is the one place for actions, so no second entry point to explain. |
 | 2026-12-24 | Mobile: the Sessions tab has no title or header +; its create button is a start row at the top of each view | User call on the phone: the large "Sessions" heading repeated the tab bar and the + in its corner was far from the thumb and from what it made. The switch now opens the page, and the first row of each list starts there: "New session in zwiim · fix-auth", or "New chat". It is the page's one accent. An empty view keeps the row and says what is missing in a quiet line, so there are never two create buttons. The "n working · n waiting" line under the title went with it: the sections and the switch's count say it. |
+| 2026-12-24 | Desktop: the agent's own modes, by its names | Ask/Plan/Auto hid real modes (Claude's Accept edits and Auto read Ask; Codex's Read-only and Auto review were unreachable; Gemini had none, and its yolo read Ask). The picker lists exactly what the agent offers; kind only styles the full-access warning. New chats no longer default to full access. Supersedes 2026-10-17 |
+| 2026-12-24 | Phone: the agent's own modes in a list sheet | A three-segment switch can't hold Claude Code's five or Codex's four modes; a list shows each by the agent's name and description. Only the agent's full-access mode asks first and turns the border amber; untagged modes (Gemini's yolo) carry no warning because the agent gave no kind |
