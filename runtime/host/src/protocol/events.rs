@@ -466,6 +466,72 @@ fn plan_of(tool_call: &Value, text: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `bash`, `zsh` or `sh`, bare or as an absolute path.
+fn is_shell(executable: &str) -> bool {
+    let name = match executable.rsplit_once('/') {
+        Some((dir, name)) if dir.is_empty() || dir.starts_with('/') => name,
+        Some(_) => return false,
+        None => executable,
+    };
+    matches!(name, "bash" | "zsh" | "sh")
+}
+
+/// The command a shell wrapper runs, as codex-acp's `stripShellPrefix` reads
+/// it: codex-acp 2.16.1 (#821) sends `/bin/zsh -lc '<command>'` as the
+/// command, and an approval card shows what runs. A single-quoted script
+/// comes out as it is, a double-quoted one unescaped; anything else stays.
+fn strip_shell_prefix(command: &str) -> String {
+    let Some((shell, rest)) = command.split_once(char::is_whitespace) else {
+        return command.to_string();
+    };
+    if !is_shell(shell) {
+        return command.to_string();
+    }
+    let mut script = rest.trim_start();
+    if let Some((flags, after)) = script.split_once(char::is_whitespace) {
+        if flags.len() > 1
+            && flags.starts_with('-')
+            && flags[1..].chars().all(|c| c == 'l' || c == 'c')
+        {
+            script = after.trim_start();
+        }
+    }
+    if script.starts_with('-') {
+        return command.to_string();
+    }
+    if let Some(inner) = script
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .filter(|inner| !inner.contains('\''))
+    {
+        return inner.to_string();
+    }
+    if let Some(inner) = script.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::new();
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                return script.to_string();
+            }
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('\n') => {}
+                Some(e @ ('$' | '`' | '"' | '\\')) => out.push(e),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => return script.to_string(),
+            }
+        }
+        return out;
+    }
+    script.to_string()
+}
+
 /// The tool a permission request is about: its text content, file edits and
 /// shell command. Raw ACP input never crosses; only these fields do.
 fn permission_tool(tool_call: &Value, root: Option<&str>) -> (Value, Option<String>) {
@@ -494,14 +560,14 @@ fn permission_tool(tool_call: &Value, root: Option<&str>) -> (Value, Option<Stri
         })
         .collect();
     let command = match tool_call.pointer("/rawInput/command") {
-        Some(Value::String(c)) => Some(c.clone()),
-        Some(Value::Array(parts)) => Some(
-            parts
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
+        Some(Value::String(c)) => Some(strip_shell_prefix(c)),
+        Some(Value::Array(parts)) => {
+            let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+            Some(match parts.as_slice() {
+                [shell, "-lc" | "-c", script] if is_shell(shell) => script.to_string(),
+                _ => parts.join(" "),
+            })
+        }
         _ => None,
     };
     let plan = plan_of(tool_call, text.as_deref()).map(|p| rel(&capped(&p)));
@@ -2042,6 +2108,29 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(other.get("input").is_none());
+    }
+
+    /// codex-acp 2.16.1 sends the shell wrapper as the command; the card shows
+    /// what runs, read as codex-acp's `stripShellPrefix` reads it.
+    #[test]
+    fn a_shell_wrapper_is_lifted_off_the_command() {
+        for (wrapped, runs) in [
+            ("/bin/zsh -lc 'pnpm build'", "pnpm build"),
+            ("bash -c 'ls -la'", "ls -la"),
+            ("/usr/bin/bash -lc \"echo \\\"hi\\\" \\$HOME\"", "echo \"hi\" $HOME"),
+            ("sh -lc git status", "git status"),
+            ("/bin/zsh -lc 'it'\\''s'", "'it'\\''s'"),
+            ("bash -x 'ls'", "bash -x 'ls'"),
+            ("./bash -lc 'ls'", "./bash -lc 'ls'"),
+            ("git status", "git status"),
+            ("ls", "ls"),
+        ] {
+            assert_eq!(strip_shell_prefix(wrapped), runs, "{wrapped}");
+        }
+        let card = |raw: Value| permission_tool(&json!({ "toolCallId": "t", "rawInput": raw }), None).0;
+        assert_eq!(card(json!({ "command": "/bin/zsh -lc 'pnpm build'" }))["command"], "pnpm build");
+        assert_eq!(card(json!({ "command": ["/bin/bash", "-lc", "cargo test"] }))["command"], "cargo test");
+        assert_eq!(card(json!({ "command": ["git", "status"] }))["command"], "git status");
     }
 
     #[test]

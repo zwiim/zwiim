@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 70 and reads a refused /clear and a usage limit", () => {
+    expect(CLIENT_REVISION).toBe(70);
+  });
+
   it("speaks revision 69 and starts sessions with no workspace", () => {
-    expect(CLIENT_REVISION).toBe(69);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(69);
     expect(CLIENT_CAPABILITIES).toContain("session.free");
   });
 

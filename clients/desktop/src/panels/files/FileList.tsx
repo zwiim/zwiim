@@ -14,7 +14,7 @@ import { filesHidden, filesIgnored, rememberFilesHidden, rememberFilesIgnored } 
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { ListSkeleton } from "../DiffPanel";
-import { DeleteDialog, ListOptions, RenameDialog, RowMenu, type RowActions } from "./FileActions";
+import { DeleteDialog, ListOptions, NewDialog, RenameDialog, RowMenu, type NewKind, type RowActions } from "./FileActions";
 import { useChangedFiles, useFindFiles, useSearchFiles } from "./queries";
 import {
   CHANGE,
@@ -264,6 +264,8 @@ export function FilesPanel({
 
   const [renaming, setRenaming] = useState<Extract<Row, { kind: "file" | "dir" }> | null>(null);
   const [deleting, setDeleting] = useState<Extract<Row, { kind: "file" | "dir" }> | null>(null);
+  /** A new file or folder asked for, in `folder` (`""`, the top). */
+  const [making, setMaking] = useState<{ kind: NewKind; folder: string } | null>(null);
 
   function actionsFor(row: Extract<Row, { kind: "file" | "dir" }>): RowActions {
     return {
@@ -275,6 +277,7 @@ export function FilesPanel({
           () => setNotice("Couldn't copy the path"),
         );
       },
+      onNew: row.kind === "dir" ? (kind) => setMaking({ kind, folder: row.path }) : undefined,
       onRename: can.rename ? () => setRenaming(row) : undefined,
       onDelete: can.remove ? () => setDeleting(row) : undefined,
     };
@@ -566,6 +569,7 @@ export function FilesPanel({
           onHidden={rememberFilesHidden}
           onCollapse={() => setOpen(new Set())}
           onRefresh={reset}
+          onNew={(kind) => setMaking({ kind, folder: "" })}
         />
       </PanelToolbar>
       {notice && (
@@ -617,6 +621,34 @@ export function FilesPanel({
             moveTo(`${renaming.kind}:${path}`);
           }}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {making && (
+        <NewDialog
+          kind={making.kind}
+          folder={making.folder}
+          onCreate={async (name) => {
+            const { path } = await controller.client.request("files.create", {
+              workspace_id: workspaceId,
+              path: making.folder,
+              name,
+              kind: making.kind,
+            });
+            // The list shows the whole tree, not a filter or the branch's changes, open at the new entry.
+            setFilter("");
+            setChangedOnly(false);
+            // Every folder down to it opens: the changes view may have shown it with its parents shut.
+            const parts = making.folder ? making.folder.split("/") : [];
+            const folders = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+            for (const folder of ["", ...folders.slice(0, -1)]) {
+              if (!shown.current.listings[folder]) await load(folder);
+            }
+            await load(making.folder);
+            setOpen((o) => new Set([...o, ...folders]));
+            moveTo(`${making.kind}:${path}`);
+            if (making.kind === "file") onOpen(path);
+          }}
+          onClose={() => setMaking(null)}
         />
       )}
       {deleting && (

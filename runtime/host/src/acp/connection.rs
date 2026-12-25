@@ -7229,7 +7229,8 @@ async fn run_connection(
                         // transcript links back to the old one so the history
                         // reads as one conversation.
                         let err_str = e.to_string();
-                        let forgotten_session = classify_session_load_failure(e.code, &err_str);
+                        let forgotten_session = refused_session_start(&e)
+                            .or_else(|| classify_session_load_failure(e.code, &err_str));
                         let recovers_locally =
                             recovers_load_failure_locally(agent_type, forgotten_session);
                         if let Some(code) = forgotten_session.filter(|_| !recovers_locally) {
@@ -9759,6 +9760,55 @@ fn with_plan_mode_notice(
     notices
 }
 
+/// The turn's error for a reached usage or spend limit: the agent's own
+/// message, which names the limit, and the turn's code.
+fn usage_limit_error_event(e: &sacp::Error, agent_type: AgentType) -> AcpEvent {
+    let message = if e.message.trim().is_empty() {
+        format!("{agent_type} reached a usage limit.")
+    } else {
+        e.message.clone()
+    };
+    AcpEvent::Error {
+        message,
+        agent_type: agent_type.to_string(),
+        code: Some("turn_failed_usage_limit".to_string()),
+        details: None,
+        // The connection outlives the turn, as for a sign-in refusal.
+        terminal: false,
+    }
+}
+
+/// A prompt Claude Code reads as `/clear` (or its aliases `/reset`, `/new`): the
+/// last block is text that starts with the command, then ends or carries arguments.
+/// claude-agent-acp 0.117.1 (#1824) refuses it with -32600, because the new
+/// conversation it starts is one `session/load` can't find again.
+fn is_typed_clear(blocks: &[PromptInputBlock]) -> bool {
+    let Some(PromptInputBlock::Text { text }) = blocks.last() else {
+        return false;
+    };
+    ["/clear", "/reset", "/new"].iter().any(|cmd| {
+        text.strip_prefix(cmd)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })
+}
+
+/// A rejected `session/prompt` that ends only the turn, not the connection:
+/// -32000 asks the user to sign in, -32600 for a typed `/clear` tells them to
+/// start a new chat, and -32003 says a usage or spend limit is reached
+/// (codex-acp 2.14.0, #865). Every other rejection still unwinds the connection.
+fn refused_turn_reason(e: &sacp::Error, typed_clear: bool) -> Option<&'static str> {
+    match e.code {
+        sacp::schema::ErrorCode::AuthRequired => Some("auth_required"),
+        sacp::schema::ErrorCode::InvalidRequest if typed_clear => Some("clear_unsupported"),
+        sacp::schema::ErrorCode::Other(USAGE_LIMIT_CODE) => Some("usage_limit"),
+        _ => None,
+    }
+}
+
+/// The ACP error a prompt is refused with once a usage or spend limit is
+/// reached. Its message says which limit, and often when it resets.
+const USAGE_LIMIT_CODE: i32 = -32003;
+
 /// The single final agent boundary. `delegation_enabled` is this connection's
 /// launch verdict, so routing is appended for EVERY agent that received the
 /// companion's delegation group — that flag is the only gate, and it is already
@@ -10201,6 +10251,27 @@ fn classify_session_load_failure(
         return Some("session_unavailable");
     }
     None
+}
+
+/// A `session/load` the agent refused to start for a reason the user can fix,
+/// with the session itself intact: Claude Code that won't start
+/// (claude-agent-acp 0.100.0, `data.startupFailureReason`: a held session, a
+/// bad proxy, an invalid config), settings files it skipped (0.114.0,
+/// `data.settingsErrors`), or saved Codex permissions that match no mode
+/// (codex-acp 2.16.0). A `session/new` would start the chat over without its
+/// context, so the load stops with the agent's message, as for a session that
+/// is unavailable. An authRequired refusal keeps its own path.
+fn refused_session_start(e: &sacp::Error) -> Option<&'static str> {
+    if matches!(e.code, sacp::schema::ErrorCode::AuthRequired) {
+        return None;
+    }
+    let data = e.data.as_ref();
+    let refused = ["startupFailureReason", "settingsErrors"]
+        .iter()
+        .any(|key| data.and_then(|d| d.get(key)).is_some_and(|v| !v.is_null()))
+        || (matches!(e.code, sacp::schema::ErrorCode::InvalidRequest)
+            && e.message.contains("permissions do not match an available mode"));
+    refused.then_some("session_unavailable")
 }
 
 /// Whether Zwiim can absorb a "the agent forgot this session" load failure by
@@ -10837,6 +10908,11 @@ fn turn_failure_error_event(
             format!("{agent_type} needs you to sign in again before it can run this turn."),
             None,
         ),
+        "clear_unsupported" => (
+            "turn_failed_clear_unsupported",
+            format!("{agent_type} can't clear this chat. Start a new chat to begin with a clear context."),
+            None,
+        ),
         "empty" => {
             // A missing report can only happen on a path that didn't run the
             // diagnosis; fall back to the pre-split behavior rather than
@@ -11067,6 +11143,7 @@ async fn run_conversation_loop<'a>(
                     let notices = with_plan_mode_notice(notices, &blocks, st.config_options.as_deref());
                     (st.delegation_enabled, st.take_instructions(&blocks), notices)
                 };
+                let typed_clear = agent_type == AgentType::ClaudeCode && is_typed_clear(&blocks);
                 let prompt_blocks = prepare_agent_bound_prompt(
                     agent_type,
                     blocks,
@@ -11489,14 +11566,11 @@ async fn run_conversation_loop<'a>(
                             // outcome rather than an error to surface.
                             let response = match prompt_result {
                                 Ok(response) => response,
-                                Err(e)
-                                    if matches!(
-                                        e.code,
-                                        sacp::schema::ErrorCode::AuthRequired
-                                    ) =>
-                                {
+                                Err(e) if refused_turn_reason(&e, typed_clear).is_some() => {
+                                    let reason = refused_turn_reason(&e, typed_clear)
+                                        .expect("checked by the guard");
                                     tracing::warn!(
-                                        "[ACP] session/prompt refused with authRequired ({e}); \
+                                        "[ACP] session/prompt refused ({reason}: {e}); \
                                          ending the turn and keeping the session"
                                     );
                                     if !tracked_terminal_tool_calls.is_empty() {
@@ -11518,11 +11592,12 @@ async fn run_conversation_loop<'a>(
                                     // (a transient alert plus a persistent strip
                                     // with the way back in), and this Error is
                                     // the only surface for agents with no AIR.
-                                    if let Some(err_event) = turn_failure_error_event(
-                                        "auth_required",
-                                        agent_type,
-                                        None,
-                                    ) {
+                                    let err_event = if reason == "usage_limit" {
+                                        Some(usage_limit_error_event(&e, agent_type))
+                                    } else {
+                                        turn_failure_error_event(reason, agent_type, None)
+                                    };
+                                    if let Some(err_event) = err_event {
                                         emit_with_state(state, emitter, err_event).await;
                                     }
                                     // Not journaled (that is `end_turn` only),
@@ -11533,7 +11608,7 @@ async fn run_conversation_loop<'a>(
                                     record_turn_end(
                                         agent_type,
                                         &sid.0,
-                                        "auth_required",
+                                        reason,
                                         turn_started_at_ms,
                                         current_session_model_id(state).await,
                                     )
@@ -11548,7 +11623,7 @@ async fn run_conversation_loop<'a>(
                                         emitter,
                                         AcpEvent::TurnComplete {
                                             session_id: sid.0.to_string(),
-                                            stop_reason: "auth_required".into(),
+                                            stop_reason: reason.into(),
                                             agent_type: agent_type.to_string(),
                                         },
                                     )
@@ -22965,6 +23040,67 @@ mod tests {
         assert!(details.is_none());
         assert!(!terminal, "a sign-out never kills the connection");
         assert!(message.contains("sign in"), "message was {message:?}");
+    }
+
+    /// claude-agent-acp 0.117.1 refuses a typed `/clear` with -32600. That ends
+    /// the turn with its own code (the chat offers a new one) and keeps the
+    /// connection; any other -32600, or one for a prompt that isn't `/clear`,
+    /// still unwinds it.
+    #[test]
+    fn a_refused_clear_ends_only_the_turn() {
+        let text = |t: &str| PromptInputBlock::Text { text: t.into() };
+        let image = PromptInputBlock::Image {
+            data: String::new(),
+            mime_type: "image/png".into(),
+            uri: None,
+        };
+        for typed in [vec![text("/clear")], vec![text("/reset")], vec![text("/new later")], vec![image.clone(), text("/clear")]] {
+            assert!(is_typed_clear(&typed), "{typed:?}");
+        }
+        for not in [vec![text("/clearly")], vec![text("  /clear")], vec![text("/CLEAR")], vec![text("/clear"), image], vec![text("hi /clear")]] {
+            assert!(!is_typed_clear(&not), "{not:?}");
+        }
+
+        let refused = sacp::Error::new(-32600, "/clear would start a new conversation that this session can't follow.");
+        assert_eq!(refused_turn_reason(&refused, true), Some("clear_unsupported"));
+        assert_eq!(refused_turn_reason(&refused, false), None);
+        assert_eq!(refused_turn_reason(&sacp::Error::new(-32603, "boom"), true), None);
+        assert_eq!(refused_turn_reason(&sacp::Error::new(-32000, "Authentication required"), true), Some("auth_required"));
+        let limit = sacp::Error::new(-32003, "You've hit your usage limit. Try again at 3:00 PM.");
+        assert_eq!(refused_turn_reason(&limit, false), Some("usage_limit"));
+        let Some(AcpEvent::Error { code, terminal, message, .. }) = Some(usage_limit_error_event(&limit, AgentType::Codex)) else {
+            unreachable!()
+        };
+        assert_eq!(code.as_deref(), Some("turn_failed_usage_limit"));
+        assert!(!terminal);
+        assert_eq!(message, "You've hit your usage limit. Try again at 3:00 PM.");
+
+        let Some(AcpEvent::Error { code, terminal, message, .. }) =
+            turn_failure_error_event("clear_unsupported", AgentType::ClaudeCode, None)
+        else {
+            panic!("clear_unsupported should produce an error event");
+        };
+        assert_eq!(code.as_deref(), Some("turn_failed_clear_unsupported"));
+        assert!(!terminal);
+        assert!(message.contains("new chat"), "message was {message:?}");
+    }
+
+    /// A load the agent refused to start (its CLI, its settings, its saved
+    /// permissions) stops with its message instead of starting the chat over.
+    #[test]
+    fn a_refused_start_stops_the_load() {
+        let held = sacp::Error::new(-32603, "This session is open in a background task.")
+            .data(serde_json::json!({ "startupFailureReason": "session_held_by_background" }));
+        assert_eq!(refused_session_start(&held), Some("session_unavailable"));
+        let settings = sacp::Error::new(-32603, "Claude Code skipped ~/.claude/settings.json")
+            .data(serde_json::json!({ "settingsErrors": [{ "file": "~/.claude/settings.json" }] }));
+        assert_eq!(refused_session_start(&settings), Some("session_unavailable"));
+        let codex = sacp::Error::new(-32600, "The session permissions do not match an available mode.");
+        assert_eq!(refused_session_start(&codex), Some("session_unavailable"));
+        let signed_out = sacp::Error::new(-32000, "Sign in")
+            .data(serde_json::json!({ "startupFailureReason": "not_logged_in" }));
+        assert_eq!(refused_session_start(&signed_out), None);
+        assert_eq!(refused_session_start(&sacp::Error::new(-32603, "boom")), None);
     }
 
     #[test]

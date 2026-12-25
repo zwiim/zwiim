@@ -1964,8 +1964,11 @@ pub async fn files_create(
     let root = workspace::resolve(&state.db.conn, &p.workspace_id)
         .await?
         .path;
+    refuse_git_dir(&p.path)?;
+    // Trimmed, as the name is when it is made: ` .git` is `.git`.
+    refuse_git_dir(p.name.trim())?;
     let path = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind).await?;
-    Ok(Json(json!({ "path": path })))
+    Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
 
 /// A Git repository's own files, which no file operation may touch.
@@ -1998,7 +2001,7 @@ pub async fn files_rename(
         .await?
         .path;
     refuse_git_dir(&p.path)?;
-    refuse_git_dir(&p.new_name)?;
+    refuse_git_dir(p.new_name.trim())?;
     let path = folder_commands::rename_file_tree_entry(root, p.path, p.new_name).await?;
     Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }

@@ -320,6 +320,41 @@ describe("files list", () => {
     expect(within(tree()).queryByText("old")).toBeNull();
   });
 
+  it("makes a file in a folder and a folder at the top", async () => {
+    const t = new FakeTransport();
+    const dirs: Record<string, object[]> = { "": [dir("src"), file("a.txt")], src: [] };
+    workspace(t, dirs);
+    t.handlers["files.create"] = (p) => {
+      const path = p.path ? `${p.path}/${p.name}` : p.name;
+      dirs[p.path] = [...dirs[p.path]!, p.kind === "dir" ? dir(path) : file(path)];
+      return { path };
+    };
+    const onOpen = vi.fn();
+    await mount(t, <FilesPanel workspaceId="w1" selected={null} onOpen={onOpen} />);
+    // A file's menu makes nothing; a folder's makes inside it.
+    fireEvent.contextMenu(row("a.txt"));
+    expect(screen.queryByRole("menuitem", { name: "New file…" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.contextMenu(row("src"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New file…" }));
+    expect(screen.getByRole("dialog").textContent).toContain("New file in src");
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "main.ts" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await tick();
+    expect(t.calls.find((c) => c.op === "files.create")!.params).toEqual({ workspace_id: "w1", path: "src", name: "main.ts", kind: "file" });
+    expect(onOpen).toHaveBeenCalledWith("src/main.ts");
+    expect(row("main.ts")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "docs" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await tick();
+    expect(t.calls.filter((c) => c.op === "files.create").at(-1)!.params).toEqual({ workspace_id: "w1", path: "", name: "docs", kind: "dir" });
+    expect(row("docs")).toBeTruthy();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
   it("offers neither filter nor rename on a Host without them", async () => {
     const t = new FakeTransport();
     const hello = t.handlers["host.hello"]!;
