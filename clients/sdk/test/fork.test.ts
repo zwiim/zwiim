@@ -79,7 +79,11 @@ describe("the composer's waiting transcript", () => {
   const view: SessionView = { ...initialSessionView("s1"), pendingTranscript };
 
   it("names the two ways to fork", () => {
-    expect(FORK_LABELS).toEqual({ current: "Fork to new tab", new_worktree: "Fork to new worktree" });
+    expect(FORK_LABELS).toEqual({
+      current: "Fork to new tab",
+      new_worktree: "Fork to new worktree",
+      worktree: "Move to worktree",
+    });
   });
 
   it("shows until a turn takes the message that carries it", () => {

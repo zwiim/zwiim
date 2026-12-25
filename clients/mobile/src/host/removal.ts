@@ -9,6 +9,7 @@
 // the host is never touched.
 
 import { busyDetails, dirtyDetails, isClientError, type OpName, type OpParams, type OpResult, type WorkspaceBusyDetails } from "@zwiim/sdk";
+import { notConnectedText } from "../constants";
 
 export interface RemovalHost {
   removeWorktree(workspace_id: string, opts: { force?: boolean }): Promise<unknown>;
@@ -108,20 +109,28 @@ export function archiveBusyText(busy: WorkspaceBusyDetails): string {
 
 export function removalError(e: unknown, hostName: string): string {
   if (isClientError(e, "unknown_outcome")) return `Not sure that went through. Check ${hostName} before trying again.`;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   if (isClientError(e, "invalid_input")) return "A to-do task is still working in this worktree. Finish or cancel it first.";
   return "Couldn't archive the worktree. Try again.";
 }
 
 export function workspaceRemovalError(e: unknown, hostName: string): string {
   if (isClientError(e, "unknown_outcome")) return `Not sure that went through. Check ${hostName} before trying again.`;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   if (isClientError(e, "invalid_input")) return "A to-do task is still working in one of its worktrees. Finish or cancel it first.";
   return "Couldn't remove the workspace. Try again.";
 }
 
 export function stopAgentError(e: unknown, hostName: string): string {
   if (isClientError(e, "unknown_outcome")) return `Not sure the agent stopped. Check it on ${hostName} before trying again.`;
-  if (isClientError(e, "network") || isClientError(e, "timeout")) return `Not connected to ${hostName}. Try again when it's back.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
   return "Couldn't stop the agent. Try again.";
+}
+
+/** What to say about a chat that did not delete. */
+export function deleteError(e: unknown, hostName: string): string {
+  if (isClientError(e, "turn_in_progress")) return "The agent is still working. Stop it or wait, then delete.";
+  if (isClientError(e, "unknown_outcome")) return `Not sure the chat was deleted. Check Sessions on ${hostName} before trying again.`;
+  if (isClientError(e, "network") || isClientError(e, "timeout")) return notConnectedText(hostName);
+  return "Couldn't delete the chat. Try again.";
 }

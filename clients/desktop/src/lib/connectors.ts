@@ -5,6 +5,7 @@
 // on the grant shown, the one for this workspace or else the one for every
 // workspace. A grant made for one agent is left alone here.
 
+import { CONNECTORS_AGENTS_IN_CHATS, CONNECTORS_NOT_ALLOWED_ANYWHERE, CONNECTORS_ONLY_SOME_WORKSPACES } from "@/constants";
 import type {
   Connector,
   ConnectorExecution,
@@ -30,15 +31,40 @@ export const HEAVY = 2000;
 /** Above this across the connectors a session gets, the user is warned (r3 §8.2). Nothing is held back. */
 export const SESSION_WARNING = 12000;
 
-/** The root workspace a worktree belongs to: grants name roots. */
-export function rootOf(workspaces: readonly WorkspaceInfo[] | null | undefined, workspaceId: string): string {
+/** What grants are read against: a root workspace, or null for a chat, which only every-workspace grants reach. */
+export type Root = string | null;
+
+/** The root workspace a worktree belongs to: grants name roots. A chat has no workspace, so no root. */
+export function rootOf(workspaces: readonly WorkspaceInfo[] | null | undefined, workspaceId: string | null): Root {
+  if (workspaceId === null) return null;
   return workspaces?.find((w) => w.workspace_id === workspaceId)?.parent_workspace_id ?? workspaceId;
 }
 
-/** The grant the dialog shows and edits: this workspace's, else every workspace's. */
-export function shownGrant(grants: readonly ConnectorGrant[], root: string): ConnectorGrant | null {
+/** The grant the dialog shows and edits: this workspace's, else every workspace's. A chat has only the latter. */
+export function shownGrant(grants: readonly ConnectorGrant[], root: Root): ConnectorGrant | null {
   const anyAgent = grants.filter((g) => g.agent === null);
-  return anyAgent.find((g) => g.workspace_id === root) ?? anyAgent.find((g) => g.workspace_id === null) ?? null;
+  const own = root === null ? null : (anyAgent.find((g) => g.workspace_id === root) ?? null);
+  return own ?? anyAgent.find((g) => g.workspace_id === null) ?? null;
+}
+
+/** A new grant's place: this root's, or none (every workspace, and so chats) for a chat. */
+export const grantPlace = (root: Root) => (root === null ? {} : { workspace_id: root });
+
+/** Who gets a connector just added: "Agents in zwiim", or for a chat, every workspace's too. */
+export const agentsIn = (rootName: string | null) => (rootName === null ? CONNECTORS_AGENTS_IN_CHATS : `Agents in ${rootName}`);
+
+/** Why a connector isn't on in a chat: the workspaces it is limited to, else that nothing allows it. */
+export function notInChatsLine(
+  grants: readonly ConnectorGrant[],
+  workspaces: readonly WorkspaceInfo[] | null | undefined,
+): string {
+  if (grants.length === 0) return CONNECTORS_NOT_ALLOWED_ANYWHERE;
+  const names = new Set<string>();
+  for (const g of grants) {
+    const name = workspaces?.find((w) => w.workspace_id === g.workspace_id)?.name;
+    if (name) names.add(name);
+  }
+  return names.size ? `Only in ${[...names].join(", ")}` : CONNECTORS_ONLY_SOME_WORKSPACES;
 }
 
 export function scopeOf(grant: ConnectorGrant | null): Scope {
@@ -59,16 +85,16 @@ export function usable(c: Connector): boolean {
 export function sessionCost(
   connectors: readonly Connector[],
   grants: Readonly<Record<string, readonly ConnectorGrant[]>>,
-  root: string,
+  root: Root,
 ): number {
   return connectors
     .filter((c) => usable(c) && allowedHere(grants[c.connector_id] ?? [], root))
     .reduce((sum, c) => sum + c.tools_used, 0);
 }
 
-/** Whether a session in `root` gets the connector, by any grant. */
-export function allowedHere(grants: readonly ConnectorGrant[], root: string): boolean {
-  return grants.some((g) => g.workspace_id === null || g.workspace_id === root);
+/** Whether a session in `root` gets the connector, by any grant; a chat (null root) by an every-workspace one only. */
+export function allowedHere(grants: readonly ConnectorGrant[], root: Root): boolean {
+  return grants.some((g) => g.workspace_id === null || (root !== null && g.workspace_id === root));
 }
 
 export function toolChoice(tool: ConnectorTool, grant: ConnectorGrant | null): ToolChoice {

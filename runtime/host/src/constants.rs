@@ -9,3 +9,7 @@ pub const KEYCHAIN_SERVICE: &str = if cfg!(debug_assertions) {
 } else {
     "zwiim"
 };
+
+/// The directory under the data directory that holds the scratch folders of
+/// chats and free sessions: `<data_dir>/chat-sessions/<date>/<uuid>`.
+pub const CHAT_SESSIONS_DIR: &str = "chat-sessions";

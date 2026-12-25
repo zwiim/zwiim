@@ -14,7 +14,10 @@ import {
   requestAction,
   requestTitle,
   respondError,
+  sessionItem,
+  sessionMeta,
   sessionSections,
+  waitingIn,
   sessionState,
   togglePick,
 } from "../src/sessions/model";
@@ -130,7 +133,7 @@ describe("sessionState", () => {
 
 describe("sessionSections", () => {
   it("is not loaded before the host's lists arrive", () => {
-    expect(sessionSections({ workspaces: null, sessionsByWorkspace: {}, sessions: {} }).loaded).toBe(false);
+    expect(sessionSections({ workspaces: null, sessionsByWorkspace: {}, freeSessions: [], sessions: {} }).loaded).toBe(false);
   });
 
   it("groups, orders and lists every session once", () => {
@@ -145,6 +148,7 @@ describe("sessionSections", () => {
       workspaces: [workspace("w1", "site")],
       // The same session listed twice (as a replay could) shows once.
       sessionsByWorkspace: { w1: listed, w2: [listed[3]!] },
+      freeSessions: [],
       sessions: {
         "old-wait": view({ pendingRequest: bash }),
         "new-wait": view({ pendingRequest: { ...plan } }),
@@ -167,6 +171,7 @@ describe("sessionSections", () => {
     const s = sessionSections({
       workspaces: [workspace("w1", "zwiim"), worktree],
       sessionsByWorkspace: { w1: [summary("root")], w2: [summary("wt", { workspace_id: "w2" })] },
+      freeSessions: [],
       sessions: {},
     });
     const where = Object.fromEntries(s.recent.map((i) => [i.session_id, i.workspace]));
@@ -178,6 +183,7 @@ describe("sessionSections", () => {
       {
         workspaces: [],
         sessionsByWorkspace: { w1: [summary("a", { live: true }), summary("b", { live: true })] },
+        freeSessions: [],
         sessions: { a: view({ pendingRequest: bash }), b: view({ pendingRequest: plan }) },
       },
       (id) => (id === "r1" ? 200 : 100),
@@ -190,10 +196,118 @@ describe("sessionSections", () => {
 
   it("caps RECENT and counts the rest", () => {
     const many = Array.from({ length: RECENT_LIMIT + 3 }, (_, i) => summary(`s${i}`, { updated_at: iso(i) }));
-    const s = sessionSections({ workspaces: [], sessionsByWorkspace: { w1: many }, sessions: {} });
+    const s = sessionSections({ workspaces: [], sessionsByWorkspace: { w1: many }, freeSessions: [], sessions: {} });
     expect(s.recent).toHaveLength(RECENT_LIMIT);
     expect(s.recent[0]!.session_id).toBe(`s${RECENT_LIMIT + 2}`);
     expect(s.more).toBe(3);
+  });
+
+  it("lists a chat, which has no workspace, in its section", () => {
+    const chat = (id: string, over: Partial<SessionSummary> = {}) => summary(id, { workspace_id: null, ...over });
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: { w1: [summary("in-site", { updated_at: iso(1) })] },
+      freeSessions: [chat("asks", { live: true }), chat("busy", { live: true, status: "in_progress" }), chat("old", { updated_at: iso(2) })],
+      sessions: { asks: view({ pendingRequest: bash }), busy: view({ agentStatus: "prompting" }) },
+    };
+    const s = sessionSections(state);
+    expect(s.needsYou.map((i) => i.session_id)).toEqual(["asks"]);
+    expect(s.working.map((i) => i.session_id)).toEqual(["busy"]);
+    expect(s.recent.map((i) => i.session_id)).toEqual(["old", "in-site"]);
+    expect(s.needsYou[0]).toMatchObject({ free: true, workspace_id: null, workspace: "no workspace" });
+    expect(s.recent[1]).toMatchObject({ free: false, workspace: "site · main" });
+    expect(sessionItem(state, "old")).toMatchObject({ session_id: "old", free: true, workspace: "no workspace" });
+    expect(sessionItem(state, "nope")).toBeNull();
+  });
+
+  it("says where a chat moved to, or that the worktree is gone", () => {
+    const worktree: WorkspaceInfo = { ...workspace("w2", "zwiim-3f9e1a2c"), kind: "worktree", parent_workspace_id: "w1", branch: "fix-auth" };
+    const moved = (id: string, workspace_id: string) =>
+      summary(id, { workspace_id: null, moved_to: { session_id: `${id}-new`, workspace_id, title: null } });
+    const s = sessionSections({
+      workspaces: [workspace("w1", "zwiim"), worktree],
+      sessionsByWorkspace: {},
+      freeSessions: [moved("there", "w2"), moved("lost", "deleted"), summary("plain", { workspace_id: null })],
+      sessions: {},
+    });
+    const by = Object.fromEntries(s.recent.map((i) => [i.session_id, i]));
+    expect(by.there).toMatchObject({ workspace: "moved to zwiim · fix-auth", movedTo: { session_id: "there-new", workspace_id: "w2" } });
+    expect(by.lost).toMatchObject({ workspace: "moved to a worktree", movedTo: { session_id: "lost-new" } });
+    expect(by.plain).toMatchObject({ workspace: "no workspace", movedTo: null });
+  });
+
+  describe("by the Sessions tab's view", () => {
+    const chat = (id: string, over: Partial<SessionSummary> = {}) => summary(id, { workspace_id: null, ...over });
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: {
+        w1: [summary("ask-w", { live: true }), summary("busy-w", { live: true, status: "in_progress" }), summary("old-w", { updated_at: iso(1) })],
+      },
+      freeSessions: [
+        chat("ask-c1", { live: true }),
+        chat("ask-c2", { live: true }),
+        chat("busy-c", { live: true, status: "in_progress" }),
+        chat("old-c", { updated_at: iso(2) }),
+      ],
+      sessions: {
+        "ask-w": view({ pendingRequest: bash }),
+        "ask-c1": view({ pendingRequest: { ...plan } }),
+        "ask-c2": view({ pendingRequest: { ...question } }),
+        "busy-w": view({ agentStatus: "prompting" }),
+        "busy-c": view({ agentStatus: "prompting" }),
+      },
+    };
+    const ids = (items: { session_id: string }[]) => items.map((i) => i.session_id);
+
+    it("lists workspace sessions and chats apart, each in all three sections", () => {
+      const w = sessionSections(state, undefined, "workspaces");
+      expect([ids(w.needsYou), ids(w.working), ids(w.recent)]).toEqual([["ask-w"], ["busy-w"], ["old-w"]]);
+      const c = sessionSections(state, undefined, "chats");
+      expect([ids(c.needsYou).sort(), ids(c.working), ids(c.recent)]).toEqual([["ask-c1", "ask-c2"], ["busy-c"], ["old-c"]]);
+    });
+
+    it("lists every session when no view is given", () => {
+      const all = sessionSections(state);
+      expect(all.needsYou).toHaveLength(3);
+      expect(all.working).toHaveLength(2);
+      expect(all.recent).toHaveLength(2);
+    });
+
+    it("caps RECENT within a view, so chats do not crowd out workspace sessions", () => {
+      const many = Array.from({ length: RECENT_LIMIT + 2 }, (_, i) => chat(`c${i}`, { updated_at: iso(i) }));
+      const s = sessionSections({ ...state, freeSessions: many, sessions: {} }, undefined, "workspaces");
+      expect(ids(s.recent).sort()).toEqual(["ask-w", "old-w"]);
+      expect(s.more).toBe(0);
+      expect(sessionSections({ ...state, freeSessions: many, sessions: {} }, undefined, "chats").more).toBe(2);
+    });
+
+    it("counts what waits in each view, for the badge on the segment not shown", () => {
+      const waiting = sessionSections(state).needsYou;
+      expect(waitingIn(waiting, "chats")).toBe(2);
+      expect(waitingIn(waiting, "workspaces")).toBe(1);
+      expect(waitingIn([], "chats")).toBe(0);
+    });
+  });
+
+  it("drops a chat's place from its row in Chats, but not where it moved to", () => {
+    const moved_to = { session_id: "n1", workspace_id: "w1", title: null };
+    const state = {
+      workspaces: [workspace("w1", "site")],
+      sessionsByWorkspace: { w1: [summary("in-site")] },
+      freeSessions: [summary("plain", { workspace_id: null }), summary("gone", { workspace_id: null, moved_to })],
+      sessions: {},
+    };
+    const meta = (id: string, inChats: boolean) => sessionMeta(sessionItem(state, id)!, inChats);
+    expect(meta("plain", true)).toBe("claude_code · turn finished");
+    expect(meta("plain", false)).toBe("claude_code · no workspace · turn finished");
+    expect(meta("gone", true)).toBe("claude_code · moved to site · main · turn finished");
+    expect(meta("in-site", false)).toBe("claude_code · site · main · turn finished");
+  });
+
+  it("counts a chat once, however it is listed", () => {
+    const chat = summary("c", { workspace_id: null });
+    const s = sessionSections({ workspaces: [], sessionsByWorkspace: {}, freeSessions: [chat, chat], sessions: {} });
+    expect(s.recent).toHaveLength(1);
   });
 
   it("counts pending requests for the badge", () => {

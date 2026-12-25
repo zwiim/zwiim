@@ -153,6 +153,20 @@ describe("VaultPreferences", () => {
     await expect(after.setFoldedGroups("bad id", [])).rejects.toThrow("Not a host id");
   });
 
+  it("keeps the Sessions tab's view on each host, Chats only", async () => {
+    const vault = new MapVault();
+    const before = new VaultPreferences(vault);
+    expect(await before.sessionViews()).toEqual({});
+    await before.setSessionsView("host-1", "chats");
+    await before.setSessionsView("host-2", "chats");
+    await before.setSessionsView("host-2", "workspaces");
+    const after = new VaultPreferences(vault);
+    expect(await after.sessionViews()).toEqual({ "host-1": "chats" });
+    vault.items.set("session-views", JSON.stringify({ "host-1": "chats", "host-2": "sideways", "bad id": "chats" }));
+    expect(await after.sessionViews()).toEqual({ "host-1": "chats" });
+    await expect(after.setSessionsView("bad id", "chats")).rejects.toThrow("Not a host id");
+  });
+
   it("reads damaged entries as absent", async () => {
     const vault = new MapVault();
     const prefs = new VaultPreferences(vault);

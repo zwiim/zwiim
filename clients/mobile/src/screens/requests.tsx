@@ -149,6 +149,7 @@ export function RequestCard({
           visible={reviewing}
           onClose={() => setReviewing(false)}
           session_id={item.session_id}
+          free={item.free}
           request={request}
           hostName={hostName}
         />
@@ -162,12 +163,15 @@ export function RequestSheet({
   visible,
   onClose,
   session_id,
+  free,
   request,
   hostName,
 }: {
   visible: boolean;
   onClose(): void;
   session_id: string;
+  /** A chat: the Host refuses a plan's hand-off from it. */
+  free: boolean;
   request: AgentRequest;
   hostName: string;
 }) {
@@ -189,7 +193,7 @@ export function RequestSheet({
       >
         <RequestBody request={request} sending={sending} onAnswer={answer} />
       </ScrollView>
-      <RequestControls request={request} sending={sending} onAnswer={answer} />
+      <RequestControls free={free} request={request} sending={sending} onAnswer={answer} />
       {error ? (
         <T variant="callout" color={theme.err} testID="sheet-error">
           {error}
@@ -223,7 +227,13 @@ export function RequestBody({ request, sending, onAnswer, more = false }: Answer
 }
 
 /** The answers to a request, by kind, primary last (nearest the thumb). A question answers in its body. */
-export function RequestControls({ request, sending, onAnswer, more = false }: AnswerProps) {
+export function RequestControls({
+  free,
+  request,
+  sending,
+  onAnswer,
+  more = false,
+}: AnswerProps & { free: boolean }) {
   if (request.kind === "permission") {
     return (
       <View style={styles.stack}>
@@ -249,7 +259,9 @@ export function RequestControls({ request, sending, onAnswer, more = false }: An
     );
   }
   if (request.kind === "plan_approval") {
-    return <PlanActions markdown={request.plan_markdown} sending={sending} more={more} onAnswer={onAnswer} />;
+    return (
+      <PlanActions free={free} markdown={request.plan_markdown} sending={sending} more={more} onAnswer={onAnswer} />
+    );
   }
   if (request.kind === "connector_approval") {
     return (
@@ -337,11 +349,13 @@ function PlanText({ markdown }: { markdown: string }) {
 }
 
 function PlanActions({
+  free,
   markdown,
   sending,
   more,
   onAnswer,
 }: {
+  free: boolean;
   markdown: string;
   sending: string | null;
   more: boolean;
@@ -349,7 +363,7 @@ function PlanActions({
 }) {
   const theme = useTheme();
   const { view } = useCurrentHost();
-  const canHandOff = hasCapability(view?.compat ?? null, "session.plan_hand_off");
+  const canHandOff = hasCapability(view?.compat ?? null, "session.plan_hand_off") && !free;
   const [feedback, setFeedback] = useState("");
   const [abandoning, setAbandoning] = useState(false);
   const [copied, setCopied] = useState(false);

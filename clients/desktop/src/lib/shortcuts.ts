@@ -6,7 +6,8 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { useEffect, useRef } from "react";
+import { NEW_CHAT } from "@/constants";
+import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
 export type ShortcutScope = "app" | "composer" | "review" | "terminal";
@@ -26,6 +27,9 @@ export type ShortcutId =
   | "zoom-reset"
   | "new-session"
   | "new-chat"
+  | "new-chat-anywhere"
+  | "show-workspaces"
+  | "show-chats"
   | "close-tab"
   | "reopen-tab"
   | `tab-${TabNumber}`
@@ -149,10 +153,31 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: "new-chat",
     combo: "Mod+T",
-    label: "New chat in this worktree",
+    label: "New tab",
     group: "Sessions and worktrees",
     scope: "app",
     note: "In the page: opens a tab",
+  },
+  {
+    id: "new-chat-anywhere",
+    combo: "Mod+Alt+N",
+    label: NEW_CHAT,
+    group: "Sessions and worktrees",
+    scope: "app",
+  },
+  {
+    id: "show-workspaces",
+    combo: "Mod+Alt+1",
+    label: "Show Workspaces",
+    group: "Sessions and worktrees",
+    scope: "app",
+  },
+  {
+    id: "show-chats",
+    combo: "Mod+Alt+2",
+    label: "Show Chats",
+    group: "Sessions and worktrees",
+    scope: "app",
   },
   {
     id: "close-tab",
@@ -538,6 +563,9 @@ function dispatch(e: KeyboardEvent): void {
   }
 }
 
+/** Whether the commands of what is below it are on; false for a surface that is mounted but out of view. */
+export const ShortcutsOn = createContext(true);
+
 /**
  * Run `run` when the app shortcut `id` is pressed, wherever focus is (the
  * dispatcher's rules: not while a modal dialog other than a shell drawer is open, not over what a
@@ -551,6 +579,9 @@ export function useShortcut(
   run: (e?: KeyboardEvent) => void,
   enabled = true,
 ): void {
+  // A surface kept mounted but out of view (the worktree, behind the chats) turns its commands off.
+  const on = useContext(ShortcutsOn);
+  enabled = enabled && on;
   const ref = useRef<Subscription>({ run, enabled });
   ref.current = { run, enabled };
   useEffect(changed, [id, enabled]);
@@ -613,12 +644,14 @@ export const APP_MENU: readonly ShortcutId[] = ["settings"];
 
 /** The menus of the macOS menu bar, in order, after the app menu and Edit. "-" is a separator. */
 export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "-")[] }[] = [
-  { title: "File", items: ["new-session", "new-chat", "-", "close-tab", "reopen-tab"] },
+  { title: "File", items: ["new-session", "new-chat-anywhere", "new-chat", "-", "close-tab", "reopen-tab"] },
   {
     title: "View",
     items: [
       "palette",
       "-",
+      "show-workspaces",
+      "show-chats",
       "toggle-sidebar",
       "toggle-panel",
       "show-files",

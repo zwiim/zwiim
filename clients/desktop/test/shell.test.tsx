@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -257,15 +257,19 @@ describe("agent picker", () => {
     c.dispose();
   });
 
-  it("hints at what to ask above the composer, with no title block", async () => {
+  it("heads a new session with the worktree it runs in, and starters that fill the composer", async () => {
     const t = new FakeTransport();
     t.handlers["workspace.list"] = () => [{ ...ws("w1"), kind: "worktree", parent_workspace_id: "r1" }, ws("r1")];
     t.handlers["agent.list"] = () => [
       { agent: "claude_code", name: "Claude Code", available: true, reason: null, support: "supported", default: true, options: { model: null, effort: null, mode: null } },
     ];
     const c = await mount(t, <SessionPanel workspaceId="w1" sessionId={null} onSessionStarted={() => {}} />);
-    expect(screen.getByText("Ask Claude Code anything in repo-w1")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "New session in main" })).toBeTruthy();
+    expect(screen.getByTitle("Runs in this worktree").textContent).toBe("main");
     expect(screen.queryByText("Start a session")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fix failing tests" }));
+    await tick();
+    expect(box().value).toBe("Run the tests and fix what fails.");
     c.dispose();
   });
 
@@ -336,7 +340,8 @@ describe("agent picker", () => {
     expect(starts(t).map((x) => [x.params.agent, x.params.blocks])).toEqual([
       ["claude_code", [{ type: "text", text: "Fix the flaky tests" }]],
     ]);
-    expect(started).toHaveBeenCalledWith("s1");
+    // The landing fades first (140ms), then the thread shows.
+    await waitFor(() => expect(started).toHaveBeenCalledWith("s1"));
     expect(screen.queryByText("Sends when Claude Code is ready")).toBeNull();
     await t.feedEvent("agent.list_changed", {});
     await tick();
@@ -892,18 +897,23 @@ describe("workbench", () => {
     c.dispose();
   });
 
-  it("lays the sidebar out as the design: live dot, New session, and Settings with the account at its foot", async () => {
+  it("lays the sidebar out as the design: live dot, no New session button, and Settings with the account at its foot", async () => {
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     const sidebar = within(screen.getByTestId("sidebar"));
     // Healthy is the header's dot, not a line of its own.
     expect(within(screen.getByTestId("sidebar-header")).getByRole("img", { name: "Connected" })).toBeTruthy();
     expect(screen.queryByTestId("connection-status")).toBeNull();
-    // New session starts one in the worktree shown, as ⌘N does.
-    fireEvent.click(screen.getByText("repo-w2"));
+    // A session starts in a worktree: its row's +, and the tab bar's, as ⌘N does. The sidebar has no button of its own.
+    expect(sidebar.queryByRole("button", { name: "New session" })).toBeNull();
+    fireEvent.click(sidebar.getByText("repo-w1"));
     await tick();
-    fireEvent.click(sidebar.getByRole("button", { name: /^New session/ }));
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).queryByText("old task")).toBeNull();
+    fireEvent.click(sidebar.getByRole("button", { name: "New session in repo-w2" }));
+    await tick();
     expect(screen.getByPlaceholderText(/^Describe the task/)).toBeTruthy();
+    // It opened in that worktree, not the one that was shown.
+    expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("old task")).toBeTruthy();
     // The foot: Settings over the account, which names the host it shows.
     expect(sidebar.getByTestId("control-center").textContent).toContain("Local · this Mac");
     fireEvent.click(sidebar.getByRole("button", { name: /^Settings/ }));

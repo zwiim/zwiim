@@ -1,10 +1,11 @@
-import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
+import { buildWorkspaceTree, ZwiimClientError, type AgentSummary, type AttachmentTarget, type SessionOptions, type WorkspaceInfo } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import {
   agentNote,
   canStart,
   choiceValue,
   defaultAgent,
+  draftLost,
   filesTarget,
   modeChoosable,
   modeValue,
@@ -13,9 +14,11 @@ import {
   startError,
   startOptions,
   startParams,
+  startRowSub,
   startTarget,
   type StartTarget,
 } from "../src/sessions/start";
+import { EMPTY_PENDING, pendingReducer, uploadPending, type DraftRef, type PendingAction, type PendingFile, type PendingState } from "../src/attachments/pending";
 import { worktreeChoices } from "../src/host/workspace";
 import { worktreeSessions } from "../src/sessions/worktree";
 
@@ -86,6 +89,107 @@ describe("a first prompt with files", () => {
     expect(startError(new ZwiimClientError("attachment_not_found", "gone", 404), "Mac", null)).toBe(
       "An attachment is no longer available. Attach it again.",
     );
+  });
+});
+
+describe("the start row's line under its title", () => {
+  it("names where New session would start", () => {
+    expect(startRowSub(ready("fix"), "workspaces")).toBe("in zwiim · fix-auth");
+    expect(startRowSub(startTarget(LIST, "zwiim"), "workspaces")).toBe("in zwiim · new worktree");
+  });
+
+  it("asks to pick a worktree when there is none to start in", () => {
+    expect(startRowSub(startTarget([], null), "workspaces")).toBe("Pick a worktree");
+    expect(startRowSub(startTarget(LIST, "old"), "workspaces")).toBe("Pick a worktree");
+    expect(startRowSub(startTarget(null, null), "workspaces")).toBe("Pick a worktree");
+  });
+
+  it("says what a chat is in Chats, whatever worktree there is", () => {
+    expect(startRowSub(ready("fix"), "chats")).toBe("No project needed. Move it into a worktree any time.");
+    expect(startRowSub(startTarget([], null), "chats")).toBe("No project needed. Move it into a worktree any time.");
+  });
+
+  it("follows the same default as New session's own", () => {
+    expect(startRowSub(filesTarget(LIST, null), "workspaces")).toBe("in zwiim · fix-auth");
+  });
+});
+
+describe("a new chat", () => {
+  const chat: StartTarget = { kind: "free" };
+  const base = { target: chat, agent: CLAUDE, picks: {}, prompt: "hi", client_message_id: "m" };
+  const files = [{ type: "attachment" as const, attachment_id: "att-1" }];
+
+  it("starts with no workspace", () => {
+    expect(canStart(base)).toBe(true);
+    const params = startParams(base)!;
+    expect(params).toMatchObject({ agent: "claude_code", blocks: [{ type: "text", text: "hi" }] });
+    expect(params).not.toHaveProperty("workspace_id");
+    expect(params).not.toHaveProperty("draft_id");
+  });
+
+  it("names the draft its files went to", () => {
+    expect(startParams({ ...base, files, draft_id: "d1" })).toMatchObject({ draft_id: "d1", blocks: [{ type: "text" }, ...files] });
+    expect(startParams({ ...base, prompt: " ", files, draft_id: "d1" })?.blocks).toEqual(files);
+  });
+
+  it("needs a prompt or a file, and a runnable agent", () => {
+    expect(startParams({ ...base, prompt: " " })).toBeNull();
+    expect(canStart({ ...base, prompt: " ", files })).toBe(true);
+    expect(canStart({ ...base, agent: null })).toBe(false);
+  });
+
+  it("is never sent to a workspace start, which has no draft", () => {
+    const params = startParams({ target: ready("fix"), agent: CLAUDE, picks: {}, prompt: "hi", draft_id: "d1", client_message_id: "m" })!;
+    expect(params.workspace_id).toBe("fix");
+    expect(params).not.toHaveProperty("draft_id");
+  });
+
+  it("says its draft is gone, not a workspace, when the start named one", () => {
+    const gone = "An attachment is no longer available. Attach it again.";
+    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null, "d1")).toBe(gone);
+    expect(startError(new ZwiimClientError("invalid_input", "taken", 400), "Mac", null, "d1")).toBe(gone);
+    expect(startError(new ZwiimClientError("not_found", "gone", 404), "Mac", null)).toMatch(/workspace is gone/);
+  });
+
+  it("blames no draft when a text-only start was refused", () => {
+    // Nothing was attached, so nothing is to be attached again.
+    expect(startError(new ZwiimClientError("invalid_input", "no", 400), "Mac", null)).toBe("Couldn't start the session. Try again.");
+    expect(draftLost(new ZwiimClientError("invalid_input", "no", 400), undefined)).toBe(false);
+  });
+
+  it("loses its draft only to a refusal that names it", () => {
+    expect(draftLost(new ZwiimClientError("not_found", "x", 404), "d1")).toBe(true);
+    expect(draftLost(new ZwiimClientError("invalid_input", "x", 400), "d1")).toBe(true);
+    expect(draftLost(new ZwiimClientError("network", "x", 0), "d1")).toBe(false);
+    expect(draftLost(new ZwiimClientError("agent_not_installed", "x", 400), "d1")).toBe(false);
+  });
+
+  it("goes up again to a new draft after the Host lost the first", async () => {
+    const draft: DraftRef = { current: null };
+    let state: PendingState = pendingReducer(EMPTY_PENDING, {
+      type: "add",
+      files: [{ id: "a", name: "a.pdf", size: 1, mime_type: "application/pdf", uri: "file:///a.pdf" }],
+    });
+    const dispatch = (a: PendingAction) => (state = pendingReducer(state, a));
+    const targets: unknown[] = [];
+    const put = (draft_id: string) => async (_f: PendingFile, to: AttachmentTarget) => {
+      targets.push(to);
+      return { attachment_id: `att-${draft_id}`, name: "a.pdf", size: 1, mime_type: "application/pdf", draft_id };
+    };
+    const describe = () => "x";
+
+    const first = (await uploadPending(state.files, { draft: true }, put("d1"), dispatch, describe, draft))!;
+    const request = startParams({ ...base, files: first, draft_id: draft.current ?? undefined })!;
+    expect(request.draft_id).toBe("d1");
+
+    // The start is refused: the draft is dropped, and the file goes to a new one.
+    const refusal = new ZwiimClientError("not_found", "gone", 404);
+    expect(draftLost(refusal, request.draft_id)).toBe(true);
+    draft.current = null;
+    dispatch({ type: "forget_uploads" });
+    const again = (await uploadPending(state.files, { draft: true }, put("d2"), dispatch, describe, draft))!;
+    expect(targets).toEqual([{ draft: true }, { draft: true }]);
+    expect(startParams({ ...base, files: again, draft_id: draft.current ?? undefined })?.draft_id).toBe("d2");
   });
 });
 

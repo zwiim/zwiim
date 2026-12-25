@@ -115,6 +115,20 @@ function treeHost() {
 }
 
 describe("workspace tree", () => {
+  it("starts a session from a worktree's +, which a repository, an archived worktree and a Sidebar without the handler have not", async () => {
+    const { t } = treeHost();
+    const onNewSession = vi.fn();
+    await mount(t, () => <Sidebar {...sidebarProps({ onNewSession })} />);
+    expect(screen.getAllByRole("button", { name: /^New session in / })).toHaveLength(1);
+    const plus = screen.getByRole("button", { name: "New session in zwiim/a1b2c3d4" });
+    expect(plus.closest("[data-testid=workspace-a1b2c3d4]")).not.toBeNull();
+    fireEvent.click(plus);
+    expect(onNewSession).toHaveBeenCalledWith("a1b2c3d4");
+    cleanup();
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    expect(screen.queryByRole("button", { name: /^New session in / })).toBeNull();
+  });
+
   it("shows root → worktrees with branch, base, and working counts, but not sessions", async () => {
     const { t } = treeHost();
     await mount(t, () => <Sidebar {...sidebarProps()} />);

@@ -47,6 +47,9 @@ export interface LastHost {
   name: string | null;
 }
 
+/** What the Sessions tab lists: sessions in workspaces, or chats (sessions with no workspace). */
+export type SessionsView = "workspaces" | "chats";
+
 /**
  * Choices kept across launches. Not secrets, but kept in the same platform
  * storage as them, so the app writes nothing anywhere else.
@@ -63,6 +66,9 @@ export interface Preferences {
   /** The workspace groups folded on this phone, for each host. */
   foldedGroups(): Promise<Record<string, string[]>>;
   setFoldedGroups(hostId: string, group_ids: readonly string[]): Promise<void>;
+  /** The Sessions tab's view on each host, when it is Chats; absent means Workspaces. */
+  sessionViews(): Promise<Record<string, SessionsView>>;
+  setSessionsView(hostId: string, view: SessionsView): Promise<void>;
   /** The hosts this phone paired with, in pairing order; null before the list was first kept. */
   pairedHosts(): Promise<string[] | null>;
   setPairedHosts(hostIds: readonly string[]): Promise<void>;

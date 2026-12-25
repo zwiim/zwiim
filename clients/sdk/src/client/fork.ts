@@ -12,6 +12,7 @@ import { revertRefusalText } from "./revert";
 export const FORK_LABELS: Record<ForkTarget, string> = {
   current: "Fork to new tab",
   new_worktree: "Fork to new worktree",
+  worktree: "Move to worktree",
 };
 
 /** Why fork actions are off while the session's agent is running. */

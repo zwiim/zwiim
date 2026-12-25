@@ -8,6 +8,7 @@ import type {
   AgentUiCard,
   ConnectorUiCard,
   ForkedFrom,
+  MovedTo,
   AgentRequest,
   AgentStatus,
   DetachReason,
@@ -114,6 +115,8 @@ export interface SessionView {
   continuedIn: string | null;
   /** The session this one was forked from. */
   forkedFrom: ForkedFrom | null;
+  /** Where this free session was moved to, as the last history read reported it. */
+  movedTo: MovedTo | null;
   /** The transcript the next message carries, as the last history read reported it; see `waitingTranscript`. */
   pendingTranscript: AttachmentBlock | null;
   /** The MCP Apps shown in this session, oldest first, as the last history read reported them. */
@@ -140,6 +143,7 @@ export type SessionFrame =
       continues?: PlanContinues | null;
       continuedIn?: string | null;
       forkedFrom?: ForkedFrom | null;
+      movedTo?: MovedTo | null;
       pendingTranscript?: AttachmentBlock | null;
       connectorUi?: readonly ConnectorUiCard[];
       agentUi?: readonly AgentUiCard[];
@@ -274,6 +278,7 @@ export function initialSessionView(session_id: string): SessionView {
     continues: null,
     continuedIn: null,
     forkedFrom: null,
+    movedTo: null,
     pendingTranscript: null,
     connectorUi: [],
     agentUi: [],
@@ -319,6 +324,7 @@ export function reduceSession(view: SessionView, frame: SessionFrame): SessionVi
         continues: frame.continues ?? null,
         continuedIn: frame.continuedIn ?? null,
         forkedFrom: frame.forkedFrom ?? null,
+        movedTo: frame.movedTo ?? null,
         pendingTranscript: frame.pendingTranscript ?? null,
         connectorUi: frame.connectorUi ?? [],
         agentUi: frame.agentUi ?? [],

@@ -277,6 +277,40 @@ describe("host feed reducers", () => {
     expect(ids(s.sessionsByWorkspace.root)).toEqual(["s1"]);
   });
 
+  it("keeps free sessions, which have no workspace, in a bucket of their own", () => {
+    const free = (id: string, created: number, extra: Partial<SessionSummary> = {}) =>
+      ({ ...session(id, "root", created, extra), workspace_id: null }) as SessionSummary;
+    let s = fromSnapshot({
+      workspaces: [ws("root")],
+      sessions: [session("s1", "root", 1), free("f2", 2), free("f1", 1)],
+    });
+    expect(ids(s.freeSessions)).toEqual(["f2", "f1"]);
+    expect(ids(s.sessionsByWorkspace.root)).toEqual(["s1"]);
+
+    s = apply(
+      s,
+      { type: "session.changed", payload: { session: free("f3", 3) } },
+      { type: "session.changed", payload: { session: free("f2", 2, { title: "t" }) } },
+    );
+    expect(ids(s.freeSessions)).toEqual(["f3", "f2", "f1"]);
+    expect(s.freeSessions[1]).toMatchObject({ session_id: "f2", title: "t" });
+    expect(ids(s.sessionsByWorkspace.root)).toEqual(["s1"]);
+
+    // A workspace session's change leaves the free list as it is.
+    const before = s.freeSessions;
+    s = apply(s, { type: "session.changed", payload: { session: session("s1", "root", 1, { title: "x" }) } });
+    expect(s.freeSessions).toBe(before);
+
+    // Where a free session went rides on its summary.
+    const moved_to = { session_id: "s9", workspace_id: "w1", title: "t" };
+    s = apply(s, { type: "session.changed", payload: { session: free("f2", 2, { moved_to }) } });
+    expect(s.freeSessions[1]!.moved_to).toEqual(moved_to);
+
+    s = apply(s, { type: "session.removed", payload: { session_id: "f3", workspace_id: null } });
+    expect(ids(s.freeSessions)).toEqual(["f2", "f1"]);
+    expect(ids(s.sessionsByWorkspace.root)).toEqual(["s1"]);
+  });
+
   it("terminal.changed adds or retitles; terminal.removed ends or drops", () => {
     let s = fromSnapshot({ terminals: [term("t1")] });
     s = reduceHost(s, { type: "terminal", terminal_id: "t1", patch: { attached: true } });

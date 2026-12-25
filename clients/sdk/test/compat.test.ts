@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
-  it("speaks revision 69 and archives a worktree keeping its checkout", () => {
-    expect(CLIENT_REVISION).toBe(69);
+  it("speaks revision 72 and archives a worktree keeping its checkout", () => {
+    expect(CLIENT_REVISION).toBe(72);
+  });
+
+  it("speaks revision 69 and starts sessions with no workspace", () => {
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(69);
+    expect(CLIENT_CAPABILITIES).toContain("session.free");
   });
 
   it("speaks revision 68 and lists a browser tab's downloads", () => {

@@ -94,19 +94,20 @@ export function ForkedFromRow({
   onOpenSession,
 }: {
   from: { session_id: string; title?: string | null };
-  onOpenSession?(workspaceId: string, id: string): void;
+  onOpenSession?(workspaceId: string | null, id: string): void;
 }) {
+  // Where the session it came from is listed: a workspace's id, null for a chat with no workspace, undefined when gone.
   const workspaceId = useHost((s) => {
     for (const [id, list] of Object.entries(s.sessionsByWorkspace)) {
       if (list.some((x) => x.session_id === from.session_id)) return id;
     }
-    return null;
+    return s.freeSessions.some((x) => x.session_id === from.session_id) ? null : undefined;
   });
   const listed = useSessionTitle(from.session_id);
   const label = `Forked from ${from.title || listed || "a session that is gone"}`;
   return (
     <p className="text-muted-foreground text-xs" data-testid="forked-from">
-      {workspaceId !== null && onOpenSession ? (
+      {workspaceId !== undefined && onOpenSession ? (
         <button
           type="button"
           className="hover:text-foreground underline-offset-2 transition-colors hover:underline"

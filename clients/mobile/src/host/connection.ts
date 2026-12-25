@@ -365,6 +365,11 @@ export class HostConnection {
     await this.#live().stopSession(session_id);
   }
 
+  /** Delete a session (`session.delete`); the Host refuses while its agent works (`turn_in_progress`). Never retried. */
+  async deleteSession(session_id: string): Promise<void> {
+    await this.#live().deleteSession(session_id);
+  }
+
   /** An Agent UI surface as the agent last set it (`agent_ui.open`). */
   openAgentUi(session_id: string, surface_id: string): Promise<AgentUiOpened> {
     return this.#live().openAgentUi(session_id, surface_id);
@@ -389,9 +394,9 @@ export class HostConnection {
     return this.#live().revertSession(session_id, turn_id, what);
   }
 
-  /** Start a new session from history turn `turn_id` (`session.fork`). Never retried. */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.#live().forkSession(session_id, turn_id, target);
+  /** Start a new session from history turn `turn_id` (`session.fork`); `workspace_id` is the worktree of target `worktree`. Never retried. */
+  async forkSession(session_id: string, turn_id: string, target: ForkTarget, workspace_id?: string): Promise<OpResult<"session.fork">> {
+    return this.#live().forkSession(session_id, turn_id, target, workspace_id);
   }
 
   /**

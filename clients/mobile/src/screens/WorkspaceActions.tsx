@@ -121,7 +121,7 @@ export function GroupActions({ group_id, step, onBack }: { group_id: string; ste
         <T variant="title">Delete {group.name}?</T>
         <T color={theme.mut}>{deleteGroupText(members)}</T>
         <Failure text={write.error} />
-        <Button tall kind="destructive" label="Delete" loading={write.busy} onPress={() => void remove()} testID="group-delete-confirm" />
+        <Button tall kind="destructive" label={COPY.delete} loading={write.busy} onPress={() => void remove()} testID="group-delete-confirm" />
         <Button tall kind="secondary" label={COPY.cancel} disabled={write.busy} onPress={() => setShown("menu")} testID="group-delete-cancel" />
       </>
     );
@@ -132,7 +132,7 @@ export function GroupActions({ group_id, step, onBack }: { group_id: string; ste
       <Action label={COPY.rename} more disabled={write.busy} onPress={() => setShown("rename")} testID="group-rename" />
       <StepActions layout={layout} source={ref} write={write} />
       <Action
-        label="Delete"
+        label={COPY.delete}
         color={theme.err}
         disabled={write.busy}
         onPress={members ? () => setShown("delete") : () => void remove()}

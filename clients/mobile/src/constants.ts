@@ -14,29 +14,40 @@ export const COPY = {
   cancel: "Cancel",
   /** An Agent UI picker with nothing chosen yet. */
   choose: "Choose…",
+  chat: "Chat",
+  chats: "Chats",
   checkAgain: "Check again",
+  chatSub: "No project needed. Move it into a worktree any time.",
   close: "Close",
   continueWithGoogle: "Continue with Google",
   copied: "Copied",
+  delete: "Delete",
+  deleteChat: "Delete chat",
   findInFile: "Find in file",
   findWorkspace: "Find a workspace",
   highlightColor: "Highlight color",
   merge: "Merge",
+  movedTo: "Moved to",
   moveToGroup: "Move to group",
+  moveToWorktree: "Move to worktree…",
+  newChat: "New chat",
   newSession: "New session",
   newTerminal: "New terminal",
   newWorkspace: "New workspace",
   newWorktree: "New worktree",
   notAHostId: "Not a host id",
+  noWorkspace: "No workspace",
   noWorkspaces: "No workspaces yet",
   notConnected: "Not connected to the host",
   noUncommitted: "No uncommitted changes",
+  pickWorktree: "Pick a worktree",
   reconnecting: "Reconnecting…",
   rename: "Rename",
   resetToHere: "Reset to here",
   retry: "Retry",
   reviewAll: "Review all",
   searchWorkspaces: "Search workspaces",
+  searchModels: "Search models",
   send: "Send",
   share: "Share",
   showLess: "Show less",
@@ -51,6 +62,12 @@ export const COPY = {
   unsureRefreshed: "Not sure that went through. Refreshed from your Mac.",
   upOneFolder: "Up one folder",
 } as const;
+
+/** What a failed call says when the host cannot be reached. */
+export const notConnectedText = (host: string) => `Not connected to ${host}. ${COPY.tryAgainWhenBack}`;
+
+/** Where a chat went once its worktree is gone from the Host. */
+export const PLACE_GONE = "a worktree";
 
 /** The line under the connecting step rail: how far connecting to the Mac has got (`connectRail`). */
 export const CONNECT_STEP_COPY = {

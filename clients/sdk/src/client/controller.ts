@@ -635,10 +635,20 @@ export class HostController {
    * Start a new session from turn `turn_id` (one whose history turn lists
    * `target` in `fork_targets`), leaving this one as it is. Refused with
    * `turn_in_progress`, `workspace_busy`, `checkpoint_unavailable`,
-   * `root_workspace` or `fork_unavailable`. Never retried.
+   * `root_workspace`, `invalid_input` (`workspace_id` missing from target
+   * `worktree`, or given with another), `free_session` (target `current` or
+   * `new_worktree` on a free session) or `fork_unavailable`. Target `worktree`
+   * moves a free session's last exchange into the existing worktree
+   * `workspace_id`, once: a chat that moved offers it no more while its
+   * destination lives. Never retried.
    */
-  async forkSession(session_id: string, turn_id: string, target: ForkTarget): Promise<OpResult<"session.fork">> {
-    return this.client.forkSession({ session_id, turn_id, target });
+  async forkSession(
+    session_id: string,
+    turn_id: string,
+    target: ForkTarget,
+    workspace_id?: string,
+  ): Promise<OpResult<"session.fork">> {
+    return this.client.forkSession(workspace_id === undefined ? { session_id, turn_id, target } : { session_id, turn_id, target, workspace_id });
   }
 
   /** Take a fork's waiting transcript back; the session's `session.changed` updates the view. Never retried. */
@@ -811,7 +821,7 @@ export class HostController {
     try {
       do {
         this.historyDirty.delete(session_id);
-        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, pending_transcript, connector_ui, agent_ui } = await this.client.request("session.history", { session_id });
+        const { turns, history_generation, last_error, progress, continues, continued_in, forked_from, moved_to, pending_transcript, connector_ui, agent_ui } = await this.client.request("session.history", { session_id });
         if (!this.openSessions.has(session_id)) return;
         const settled = this.store.getState().sessions[session_id]?.settled ?? null;
         const delay = HISTORY_SETTLE_DELAYS_MS[settleAttempt];
@@ -835,6 +845,7 @@ export class HostController {
             continues: continues ?? null,
             continuedIn: continued_in?.session_id ?? null,
             forkedFrom: forked_from ?? null,
+            movedTo: moved_to ?? null,
             pendingTranscript: pending_transcript ?? null,
             connectorUi: connector_ui ?? [],
             agentUi: agent_ui ?? [],

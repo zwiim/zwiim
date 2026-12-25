@@ -6,3 +6,65 @@ export const PAIR_ASKS = "wants to connect to this Mac";
 
 /** The Host revision that clears a browser profile and opens the sign-in window. */
 export const BROWSER_PROFILE_REVISION = 68;
+/** The chat column beside an expanded browser, in a worktree or a chat. */
+export const WIDE_CHAT = 400;
+
+/** The Chats landing's heading and the line under it (a worktree's landing names its worktree). */
+export const CHATS_HEADING = "What do you want to work on?";
+export const CHATS_SUB = "No project needed. Move it into a worktree any time.";
+export const WORKTREE_SUB = "The agent works in this worktree. Files, Diff and Git are on the right.";
+
+/** A landing starter: its label, and the text it puts in the composer. */
+export interface Starter {
+  label: string;
+  text: string;
+}
+export const CHAT_STARTERS: readonly Starter[] = [
+  { label: "Explain an error", text: "Explain this error and how to fix it:\n" },
+  { label: "Compare two options", text: "Compare these two options for me: " },
+  { label: "Write a shell command", text: "Write a shell command that " },
+  { label: "Summarize a page", text: "Summarize this page: https://" },
+];
+export const WORKTREE_STARTERS: readonly Starter[] = [
+  { label: "Review my changes", text: "Review the uncommitted changes in this worktree." },
+  { label: "Fix failing tests", text: "Run the tests and fix what fails." },
+  { label: "Explain this code", text: "Give me a tour of this codebase." },
+  { label: "Write the commit", text: "Write a commit message for the staged changes." },
+];
+
+/** What a chat that waits on the person says, beside its amber diamond. */
+export const WAITING_LABEL = "Waiting on you";
+
+/** How long the landing fades before the first send starts the session; matches `--animate-landing-out`. */
+export const LANDING_OUT_MS = 140;
+
+/** How many worktrees "Where it runs" lists, the ones worked in last. */
+export const RECENT_WORKTREES = 6;
+
+/** What a chat with no title, a new chat's tab and button, and a chat with no place are called. */
+export const UNTITLED_CHAT = "Untitled chat";
+export const NEW_CHAT = "New chat";
+export const NO_WORKSPACE = "No workspace";
+
+/** What a chat's move says it is, in a button, a menu item, a palette row and a dialog. */
+export const MOVE_LABEL = "Move to worktree…";
+
+/** The palette's row for it. */
+export const MOVE_CHAT_LABEL = "Move chat to worktree…";
+
+/** How a chat that moved says where it went (sentence case; lower-case inside a line), and how an entry that cannot run says so. */
+export const MOVED_TO = "Moved to";
+export const UNAVAILABLE = "Unavailable";
+
+/** The names of the tab strips, which a focus that lost its place looks for. */
+export const OPEN_TABS = "Open tabs";
+export const OPEN_CHATS = "Open chats";
+
+/** What the connectors dialog calls a chat's place: connectors on for every workspace are the ones a chat gets. */
+export const CONNECTORS_IN_CHATS = "In chats";
+export const CONNECTORS_NOT_IN_CHATS = "Not on in chats";
+export const CONNECTORS_ONLY_SOME_WORKSPACES = "Only in some workspaces";
+export const CONNECTORS_NOT_ALLOWED_ANYWHERE = "Not allowed anywhere yet";
+export const CONNECTORS_EVERY_WORKSPACE_AND_CHATS = "All workspaces and chats";
+export const CONNECTORS_CHATS_RULE = "Chats use the connectors that are on for every workspace.";
+export const CONNECTORS_AGENTS_IN_CHATS = "Agents in chats and every workspace";

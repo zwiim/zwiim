@@ -34,6 +34,7 @@ export function HostFrame({
   loads,
   children,
 }: {
+  /** The large title; a tab whose page opens on its own controls has none. */
   title?: string;
   /** A line under the title, such as what works and what waits. */
   subtitle?: string | null;
@@ -90,12 +91,14 @@ export function HostFrame({
         <View style={[styles.page, { paddingBottom: clearance }]}>{content}</View>
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: clearance }} keyboardShouldPersistTaps="handled">
-          <View style={styles.titleRow}>
-            <T variant="display" style={styles.title}>
-              {title}
-            </T>
-            {accessory && status === "live" ? accessory : null}
-          </View>
+          {title ? (
+            <View style={styles.titleRow}>
+              <T variant="display" style={styles.title}>
+                {title}
+              </T>
+              {accessory && status === "live" ? accessory : null}
+            </View>
+          ) : null}
           {subtitle && status === "live" ? (
             <T variant="callout" color={theme.mut} style={styles.subtitle} testID="frame-subtitle">
               {subtitle}

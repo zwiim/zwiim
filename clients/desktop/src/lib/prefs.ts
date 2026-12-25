@@ -90,6 +90,31 @@ export function rememberSidebar(layout: SidebarLayout): void {
   write("sidebar", layout);
 }
 
+/** What the sidebar lists: the workspaces' tree, or the chats that have no workspace. */
+export type SidebarView = "workspaces" | "chats";
+
+export function sidebarView(): SidebarView {
+  return read<string>("sidebar-view", "workspaces") === "chats" ? "chats" : "workspaces";
+}
+
+export function rememberSidebarView(view: SidebarView): void {
+  write("sidebar-view", view);
+}
+
+/** The chats pinned to the top of Chats, newest pin last: per host, and a preference of this computer, not the Host's. */
+export function pinnedChats(hostId: string): string[] {
+  const v = read<unknown>(`pinned.${hostId}`, []);
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** Pins a chat, or unpins it when it is pinned; returns whether it is pinned now. */
+export function togglePinnedChat(hostId: string, sessionId: string): boolean {
+  const all = pinnedChats(hostId);
+  const on = !all.includes(sessionId);
+  write(`pinned.${hostId}`, on ? [...all, sessionId] : all.filter((id) => id !== sessionId));
+  return on;
+}
+
 export const TERMINAL_MIN = 0.2;
 export const TERMINAL_MAX = 0.8;
 const TERMINAL_DEFAULT = 0.4;

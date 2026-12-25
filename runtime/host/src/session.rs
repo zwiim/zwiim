@@ -52,6 +52,9 @@ pub struct SessionInfo {
     /// What the session's live agent waits on the person for, if anything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<Attention>,
+    /// Where a free session was moved to, once it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<crate::session_fork::MovedTo>,
 }
 
 /// Why a session wants the person: `needs_you` while a question, an approval
@@ -95,6 +98,31 @@ async fn attention_of(connections: &ConnectionManager, conn_id: &str) -> Option<
 
 fn db_err(e: sea_orm::DbErr) -> AppCommandError {
     AppCommandError::from(DbError::from(e))
+}
+
+/// Whether `folder` is the hidden Chat folder of a free session, which has
+/// no workspace.
+pub(crate) fn is_free(folder: &crate::db::entities::folder::Model) -> bool {
+    folder.kind == crate::db::entities::folder::FolderKind::Chat
+}
+
+/// The `workspace_id` of session `row`'s workspace, for what only a session
+/// in a workspace can do: a free session is refused with `free_session`.
+pub(crate) async fn workspace_id_of_session(
+    conn: &DatabaseConnection,
+    row: &conversation::Model,
+) -> Result<String, ZwiimError> {
+    let folder = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
+        .one(conn)
+        .await
+        .map_err(db_err)?;
+    if folder.as_ref().is_some_and(is_free) {
+        return Err(ZwiimError::free_session());
+    }
+    match crate::workspace::workspace_id_of(conn, row.folder_id).await? {
+        Some(workspace_id) => Ok(workspace_id),
+        None => Err(ZwiimError::not_found("Session has no workspace")),
+    }
 }
 
 /// `session_id → Conversation row`. Only live (not soft-deleted) rows resolve;
@@ -182,6 +210,7 @@ fn to_info(
         attached,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        moved_to: None,
     })
 }
 
@@ -201,6 +230,46 @@ pub async fn list_for_workspace(
         .all(conn)
         .await
         .map_err(db_err)?;
+    Ok(infos(connections, rows, Some(workspace_id)).await)
+}
+
+/// Live free sessions (those in a hidden Chat folder), newest first, with no
+/// `workspace_id`.
+pub async fn list_free(
+    conn: &DatabaseConnection,
+    connections: &ConnectionManager,
+) -> Result<Vec<SessionInfo>, AppCommandError> {
+    use crate::db::entities::folder;
+    let chat_folders = sea_orm::sea_query::Query::select()
+        .column(folder::Column::Id)
+        .from(folder::Entity)
+        .and_where(folder::Column::Kind.eq(folder::FolderKind::Chat))
+        .and_where(folder::Column::DeletedAt.is_null())
+        .to_owned();
+    let rows = conversation::Entity::find()
+        .filter(conversation::Column::FolderId.in_subquery(chat_folders))
+        .filter(conversation::Column::SessionId.is_not_null())
+        .filter(conversation::Column::DeletedAt.is_null())
+        .order_by_desc(conversation::Column::CreatedAt)
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    let mut free = infos(connections, rows, None).await;
+    let ids: Vec<String> = free.iter().map(|s| s.session_id.clone()).collect();
+    let mut moved = crate::session_fork::moved_to_all(conn, &ids).await;
+    for session in &mut free {
+        session.moved_to = moved.remove(&session.session_id);
+    }
+    Ok(free)
+}
+
+/// The listed form of session `rows`, in `workspace_id` (`None` for free
+/// sessions).
+async fn infos(
+    connections: &ConnectionManager,
+    rows: Vec<conversation::Model>,
+    workspace_id: Option<&str>,
+) -> Vec<SessionInfo> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let live = connection_for(connections, &row).await;
@@ -210,12 +279,12 @@ pub async fn list_for_workspace(
         };
         out.extend(to_info(
             row,
-            Some(workspace_id.to_string()),
+            workspace_id.map(str::to_string),
             live.is_some(),
             attention,
         ));
     }
-    Ok(out)
+    out
 }
 
 /// Completed turns of session `session_id`, read from the agent-native
@@ -464,12 +533,183 @@ pub(crate) async fn start_tracked<L: AgentLauncher>(
     if folder.parent_id.is_none() {
         return Err(ZwiimError::root_workspace());
     }
-    // `launching` is held through the first prompt, so the new agent's turn
-    // is under way before anything can change the workspace's branch.
+    launch_first(
+        db,
+        connections,
+        launcher,
+        &folder,
+        (starting, launching),
+        agent_type,
+        blocks,
+        client_message_id,
+        options,
+        preferred,
+        dispatched,
+    )
+    .await
+}
+
+/// Create a free session: one with no workspace. Its agent runs in a fresh
+/// scratch directory under `data_dir`, behind a hidden Chat folder that marks
+/// the session as free. Otherwise as [`start`]. Whatever was made for a start
+/// that fails before a session exists is removed again.
+///
+/// `draft_dir` is a scratch directory made earlier, to hold the first
+/// message's attachments: the session runs there instead of in a new one, and
+/// a start that fails leaves the directory, with no folder over it, for a retry.
+pub async fn start_free<L: AgentLauncher>(
+    db: &AppDatabase,
+    connections: &ConnectionManager,
+    launcher: &L,
+    data_dir: &std::path::Path,
+    draft_dir: Option<String>,
+    agent_type: AgentType,
+    blocks: Vec<PromptInputBlock>,
+    client_message_id: Option<String>,
+    options: &OptionsRequest,
+) -> Result<String, ZwiimError> {
+    if blocks.is_empty() {
+        return Err(empty_prompt());
+    }
+    let preferred =
+        crate::session_options::preferred_for_start(&db.conn, agent_type, options).await?;
+    let from_draft = draft_dir.is_some();
+    let dir = match draft_dir {
+        Some(dir) => dir,
+        None => crate::commands::conversations::create_chat_dir_core(data_dir)?,
+    };
+    // Counted as starting by the directory's path, which no workspace shares,
+    // from before the folder row is made.
+    let starting = StartingGuard::new(&dir);
+    match start_in_new_chat_folder(
+        db,
+        connections,
+        launcher,
+        &dir,
+        starting,
+        agent_type,
+        blocks,
+        client_message_id,
+        options,
+        preferred,
+    )
+    .await
+    {
+        Ok(session_id) => Ok(session_id),
+        Err((folder_id, e)) => {
+            discard_unused_chat_folder(&db.conn, folder_id, &dir, from_draft).await;
+            Err(e)
+        }
+    }
+}
+
+/// The hidden Chat folder over scratch directory `dir`, and the first launch
+/// and prompt in it. An error carries the folder's id, once it exists.
+async fn start_in_new_chat_folder<L: AgentLauncher>(
+    db: &AppDatabase,
+    connections: &ConnectionManager,
+    launcher: &L,
+    dir: &str,
+    starting: StartingGuard,
+    agent_type: AgentType,
+    blocks: Vec<PromptInputBlock>,
+    client_message_id: Option<String>,
+    options: &OptionsRequest,
+    preferred: Option<BTreeMap<String, String>>,
+) -> Result<String, (Option<i32>, ZwiimError)> {
+    let chat = crate::db::service::folder_service::add_chat_folder(&db.conn, dir)
+        .await
+        .map_err(|e| {
+            // The folder's path is unique: another start took this draft first.
+            let taken = matches!(
+                &e,
+                crate::db::error::DbError::Database(d)
+                    if matches!(d.sql_err(), Some(sea_orm::SqlErr::UniqueConstraintViolation(_)))
+            );
+            let e = if taken {
+                ZwiimError::invalid_input("That draft is already in use")
+            } else {
+                AppCommandError::from(e).into()
+            };
+            (None, e)
+        })?;
+    let fail = |e: ZwiimError| (Some(chat.id), e);
+    let (folder, launching) = crate::workspace::begin_launch(&db.conn, chat.id)
+        .await
+        .map_err(|e| fail(e.into()))?;
+    launch_first(
+        db,
+        connections,
+        launcher,
+        &folder,
+        (starting, launching),
+        agent_type,
+        blocks,
+        client_message_id,
+        options,
+        preferred,
+        &mut false,
+    )
+    .await
+    .map_err(fail)
+}
+
+/// Retire Chat folder `folder_id` (if it was made) and scratch directory `dir`
+/// of a free start that failed, unless a session came to live in the folder.
+/// A `draft` directory is kept, for the client to start again in.
+async fn discard_unused_chat_folder(
+    db: &DatabaseConnection,
+    folder_id: Option<i32>,
+    dir: &str,
+    draft: bool,
+) {
+    if let Some(folder_id) = folder_id {
+        let used = conversation::Entity::find()
+            .filter(conversation::Column::FolderId.eq(folder_id))
+            .filter(conversation::Column::DeletedAt.is_null())
+            .one(db)
+            .await;
+        if !matches!(used, Ok(None)) {
+            return;
+        }
+        let retired = if draft {
+            crate::db::service::folder_service::delete_folder(db, folder_id).await
+        } else {
+            crate::db::service::folder_service::remove_folder(db, dir).await
+        };
+        if let Err(e) = retired {
+            tracing::warn!("[session] could not retire an unused chat folder: {e}");
+        }
+    }
+    if draft {
+        return;
+    }
+    if let Err(e) = tokio::fs::remove_dir_all(dir).await {
+        tracing::warn!("[session] could not remove an unused scratch directory: {e}");
+    }
+}
+
+/// Launch `agent_type` in `folder`, set its initial `options` and send the
+/// first prompt: the half of a start that is the same in a workspace and in a
+/// chat folder. `hold` is dropped once the prompt is sent, so the new agent's
+/// turn is under way before anything can change the workspace's branch.
+async fn launch_first<L: AgentLauncher>(
+    db: &AppDatabase,
+    connections: &ConnectionManager,
+    launcher: &L,
+    folder: &crate::db::entities::folder::Model,
+    hold: impl Sized,
+    agent_type: AgentType,
+    blocks: Vec<PromptInputBlock>,
+    client_message_id: Option<String>,
+    options: &OptionsRequest,
+    preferred: Option<BTreeMap<String, String>>,
+    dispatched: &mut bool,
+) -> Result<String, ZwiimError> {
     let connection_id = launcher
         .launch(
             agent_type,
-            folder.path,
+            folder.path.clone(),
             folder.id,
             LaunchIntent::New,
             preferred.clone().unwrap_or_default(),
@@ -494,8 +734,7 @@ pub(crate) async fn start_tracked<L: AgentLauncher>(
             client_message_id,
         )
         .await;
-    drop(launching);
-    drop(starting);
+    drop(hold);
     match sent {
         Ok(Some(conversation_id)) => {
             *dispatched = true;
@@ -608,7 +847,7 @@ pub(crate) async fn send_locked<L: AgentLauncher>(
     // between its busy check and this turn starting. Never resume in a removed
     // worktree, nor anywhere else instead of it.
     let (folder, _entered) = crate::workspace::begin_launch(&db.conn, row.folder_id).await?;
-    if folder.parent_id.is_none() {
+    if folder.parent_id.is_none() && !is_free(&folder) {
         return Err(ZwiimError::root_workspace());
     }
     let owed = crate::session_fork::prepare_message(db, connections, row, &mut blocks).await?;
@@ -802,6 +1041,7 @@ pub async fn delete(
     db: &AppDatabase,
     emitter: &EventEmitter,
     connections: &ConnectionManager,
+    data_dir: &std::path::Path,
     session_id: &str,
 ) -> Result<(), ZwiimError> {
     let row = resolve(&db.conn, session_id).await?;
@@ -829,7 +1069,20 @@ pub async fn delete(
         .one(&db.conn)
         .await
     {
-        checkpoint_roots.push(folder.path.into());
+        if !is_free(&folder) {
+            checkpoint_roots.push(folder.path.into());
+        } else if folder.deleted_at.is_some()
+            && crate::commands::conversations::is_chat_scratch_dir(data_dir, &folder.path)
+        {
+            // A free session's scratch directory goes with its Chat folder,
+            // which the delete retired unless another session still lives in
+            // it. It is no repository, so it holds no checkpoints. Any other
+            // path (an older chat's, which a client chose) is left to the
+            // startup sweep.
+            if let Err(e) = tokio::fs::remove_dir_all(&folder.path).await {
+                tracing::warn!("[session] could not remove a scratch directory: {e}");
+            }
+        }
     }
     checkpoint_roots.sort();
     checkpoint_roots.dedup();
@@ -948,6 +1201,9 @@ async fn revert_locked<L: AgentLauncher>(
         .await
         .map_err(db_err)?
         .ok_or_else(|| ZwiimError::not_found("Workspace not found"))?;
+    if is_free(&folder) {
+        return Err(ZwiimError::free_session());
+    }
     let own = connection_for(connections, row).await;
     if let Some(connection_id) = &own {
         if let Some(state) = connections.get_state(connection_id).await {
@@ -1343,9 +1599,7 @@ async fn hand_off<L: AgentLauncher>(
     answer: PlanApprovalAnswer,
 ) -> Result<RespondOutcome, ZwiimError> {
     let row = resolve(&db.conn, session_id).await?;
-    let workspace_id = crate::workspace::workspace_id_of(&db.conn, row.folder_id)
-        .await?
-        .ok_or_else(|| ZwiimError::not_found("Session has no workspace"))?;
+    let workspace_id = workspace_id_of_session(&db.conn, &row).await?;
     let unattended = match connections.get_state(connection_id).await {
         Some(state) => {
             let options = state.read().await.config_options.clone().unwrap_or_default();
@@ -2247,7 +2501,7 @@ pub(crate) mod orchestration_tests {
         settle().await;
         end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
         assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 1, "end")).await);
-        delete(&db, &EventEmitter::Noop, &mgr, &sid).await.unwrap();
+        delete(&db, &EventEmitter::Noop, &mgr, Path::new("data"), &sid).await.unwrap();
         assert_eq!(zwiim_refs(&dir), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2357,12 +2611,12 @@ pub(crate) mod orchestration_tests {
         )
         .await
         .unwrap();
-        let busy = delete(&db, &emitter, &mgr, &sid).await.unwrap_err();
+        let busy = delete(&db, &emitter, &mgr, Path::new("data"), &sid).await.unwrap_err();
         assert_eq!(busy.code, "turn_in_progress");
         assert!(resolve(&db.conn, &sid).await.is_ok(), "nothing deleted mid-turn");
 
         finish_turn(&mgr, "fake-conn-1").await;
-        delete(&db, &emitter, &mgr, &sid).await.unwrap();
+        delete(&db, &emitter, &mgr, Path::new("data"), &sid).await.unwrap();
         settle().await;
         assert!(mgr.get_state("fake-conn-1").await.is_none(), "agent stopped");
         assert!(resolve(&db.conn, &sid).await.is_err());
@@ -2390,8 +2644,325 @@ pub(crate) mod orchestration_tests {
         .await
         .unwrap();
         mgr.disconnect("fake-conn-2").await.unwrap();
-        delete(&db, &emitter, &mgr, &other).await.unwrap();
+        delete(&db, &emitter, &mgr, Path::new("data"), &other).await.unwrap();
         assert!(resolve(&db.conn, &other).await.is_err());
+    }
+
+    /// A free session on a fresh scratch directory under `data_dir`.
+    async fn started_free(
+        db: &AppDatabase,
+        mgr: &ConnectionManager,
+        launcher: &FakeLauncher,
+        data_dir: &Path,
+    ) -> String {
+        start_free(
+            db,
+            mgr,
+            launcher,
+            data_dir,
+            None,
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn start_free_runs_the_agent_in_a_scratch_chat_folder() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+
+        let row = resolve(&db.conn, &sid).await.unwrap();
+        let folder = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(folder.kind, crate::db::entities::folder::FolderKind::Chat);
+        assert_eq!(folder.workspace_id, None);
+        assert!(Path::new(&folder.path).starts_with(data.path().join(crate::constants::CHAT_SESSIONS_DIR)));
+        assert!(Path::new(&folder.path).is_dir());
+        assert_eq!(launcher.working_dirs.lock().unwrap()[0], folder.path);
+        assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_free_session_removes_only_scratch_it_owns() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        let dir = launcher.working_dirs.lock().unwrap()[0].clone();
+        finish_turn(&mgr, "fake-conn-1").await;
+
+        // The Host's data directory is elsewhere: the folder's path is not
+        // under its `chat-sessions`, so the directory is left alone.
+        let elsewhere = tempfile::tempdir().unwrap();
+        delete(&db, &EventEmitter::Noop, &mgr, elsewhere.path(), &sid)
+            .await
+            .unwrap();
+        assert!(Path::new(&dir).is_dir(), "a directory it did not make stays");
+
+        let owned = started_free(&db, &mgr, &launcher, data.path()).await;
+        let owned_dir = launcher.working_dirs.lock().unwrap()[1].clone();
+        finish_turn(&mgr, "fake-conn-2").await;
+        delete(&db, &EventEmitter::Noop, &mgr, data.path(), &owned)
+            .await
+            .unwrap();
+        assert!(!Path::new(&owned_dir).exists());
+    }
+
+    #[tokio::test]
+    async fn a_free_session_is_sent_to_and_resumed_in_its_chat_folder() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        let dir = launcher.working_dirs.lock().unwrap()[0].clone();
+
+        finish_turn(&mgr, "fake-conn-1").await;
+        send(&db, &mgr, &launcher, &sid, text("again"), None)
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+        assert_eq!(launcher.commands_for("fake-conn-1"), ["prompt", "prompt"]);
+
+        // The agent is gone (idle sweep, crash, host restart): the next send
+        // resumes it by its external id, in the same scratch directory.
+        mgr.disconnect("fake-conn-1").await.unwrap();
+        let external_id = resolve(&db.conn, &sid).await.unwrap().external_id;
+        assert_eq!(external_id.as_deref(), Some("native-1"));
+        send(&db, &mgr, &launcher, &sid, text("back"), None)
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+        assert_eq!(launcher.resumed.lock().unwrap()[1], external_id);
+        assert_eq!(launcher.working_dirs.lock().unwrap()[1], dir);
+        assert_eq!(launcher.commands_for("fake-conn-2"), ["prompt"]);
+    }
+
+    #[tokio::test]
+    async fn a_session_in_a_root_workspace_is_still_refused() {
+        let db = fresh_in_memory_db().await;
+        let wid = workspace(&db).await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = start(
+            &db,
+            &mgr,
+            &launcher,
+            &wid,
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+        let folder_id = resolve(&db.conn, &sid).await.unwrap().folder_id;
+        let mut folder = crate::db::entities::folder::Entity::find_by_id(folder_id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        folder.parent_id = Set(None);
+        folder.update(&db.conn).await.unwrap();
+        finish_turn(&mgr, "fake-conn-1").await;
+
+        let err = send(&db, &mgr, &launcher, &sid, text("again"), None)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.code, "root_workspace");
+    }
+
+    #[tokio::test]
+    async fn operations_that_need_a_workspace_refuse_a_free_session() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = started_free(&db, &mgr, &launcher, data.path()).await;
+        finish_turn(&mgr, "fake-conn-1").await;
+        let row = resolve(&db.conn, &sid).await.unwrap();
+
+        let turns = transcript(&["hi"]);
+        let revert = revert_with(&db, &mgr, &launcher, &sid, &turns, "turn-1", true, true)
+            .await
+            .unwrap_err();
+        // Plan approve, retry, continue and fork share this refusal.
+        let shared = workspace_id_of_session(&db.conn, &row).await.unwrap_err();
+
+        for err in [revert, shared] {
+            assert_eq!(err.code, "free_session");
+            assert_eq!(err.status, axum::http::StatusCode::CONFLICT);
+        }
+        assert!(launcher.forks.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_free_start_leaves_no_folder_or_directory_behind() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        launcher.launch_fails.store(true, Ordering::SeqCst);
+
+        let err = start_free(
+            &db,
+            &mgr,
+            &launcher,
+            data.path(),
+            None,
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code, "internal");
+        let live = crate::db::service::folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .unwrap();
+        assert!(live.is_empty());
+        let scratch: Vec<_> = walk_dirs(&data.path().join(crate::constants::CHAT_SESSIONS_DIR));
+        assert!(scratch.is_empty(), "left {scratch:?}");
+    }
+
+    #[tokio::test]
+    async fn start_free_in_a_draft_runs_in_that_directory() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+
+        let sid = start_free(
+            &db,
+            &mgr,
+            &launcher,
+            data.path(),
+            Some(draft.clone()),
+            AgentType::ClaudeCode,
+            text("hi"),
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+
+        let row = resolve(&db.conn, &sid).await.unwrap();
+        let folder = crate::db::entities::folder::Entity::find_by_id(row.folder_id)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(folder.path, draft);
+        assert_eq!(launcher.working_dirs.lock().unwrap()[0], draft);
+        assert_eq!(walk_dirs(&data.path().join(crate::constants::CHAT_SESSIONS_DIR)).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_free_start_keeps_its_draft_for_a_retry() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+        let note = Path::new(&draft).join("kept.txt");
+        std::fs::write(&note, "x").unwrap();
+        let options = OptionsRequest::default();
+        let start_in_draft = || {
+            start_free(
+                &db,
+                &mgr,
+                &launcher,
+                data.path(),
+                Some(draft.clone()),
+                AgentType::ClaudeCode,
+                text("hi"),
+                None,
+                &options,
+            )
+        };
+
+        launcher.launch_fails.store(true, Ordering::SeqCst);
+        assert_eq!(start_in_draft().await.unwrap_err().code, "internal");
+        assert!(note.is_file(), "the draft's files stay");
+        let live = crate::db::service::folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .unwrap();
+        assert!(live.is_empty());
+
+        launcher.launch_fails.store(false, Ordering::SeqCst);
+        let sid = start_in_draft().await.unwrap();
+        let row = resolve(&db.conn, &sid).await.unwrap();
+        assert_eq!(launcher.working_dirs.lock().unwrap().last().unwrap(), &draft);
+        assert!(note.is_file());
+        assert!(row.folder_id > 0);
+    }
+
+    #[tokio::test]
+    async fn two_starts_in_one_draft_leave_one_session_and_one_refusal() {
+        let db = fresh_in_memory_db().await;
+        let data = tempfile::tempdir().unwrap();
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let draft = crate::commands::conversations::create_chat_dir_core(data.path()).unwrap();
+        let options = OptionsRequest::default();
+        let start = || {
+            start_free(
+                &db,
+                &mgr,
+                &launcher,
+                data.path(),
+                Some(draft.clone()),
+                AgentType::ClaudeCode,
+                text("hi"),
+                None,
+                &options,
+            )
+        };
+
+        let (a, b) = tokio::join!(start(), start());
+
+        let (won, lost) = if a.is_ok() { (a, b) } else { (b, a) };
+        won.unwrap();
+        let lost = lost.unwrap_err();
+        assert_eq!((lost.code, lost.status), ("invalid_input", axum::http::StatusCode::BAD_REQUEST));
+        // The loser takes nothing from the winner: its folder and directory stay.
+        let live = crate::db::service::folder_service::list_live_chat_folder_paths(&db.conn)
+            .await
+            .unwrap();
+        assert_eq!(live, std::slice::from_ref(&draft));
+        assert!(Path::new(&draft).is_dir());
+    }
+
+    /// The directories two levels under `root` (`<date>/<uuid>`).
+    fn walk_dirs(root: &Path) -> Vec<std::path::PathBuf> {
+        let Ok(dates) = std::fs::read_dir(root) else {
+            return Vec::new();
+        };
+        dates
+            .flatten()
+            .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .collect()
     }
 
     #[tokio::test]

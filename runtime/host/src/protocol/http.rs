@@ -1837,7 +1837,19 @@ pub async fn files_download(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentUploadParams {
-    pub workspace_id: String,
+    /// Where to store it: a workspace, the session's own folder (for a session
+    /// without a workspace), or a draft, the scratch folder of a free
+    /// session's first message. Exactly one is given: `workspace_id`,
+    /// `session_id`, `draft: true` (starts a draft) or `draft_id` (adds to
+    /// one).
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub draft_id: Option<String>,
     pub name: String,
     /// Standard base64.
     pub data: String,
@@ -1848,9 +1860,34 @@ pub async fn attachments_upload(
     ZJson(p): ZJson<AttachmentUploadParams>,
 ) -> ZResult<Value> {
     use base64::Engine as _;
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
+    let mut draft_id = p.draft_id.clone();
+    // `None`: a new draft, whose directory is made once the file is known to be good.
+    let root = match (&p.workspace_id, &p.session_id, p.draft, &p.draft_id) {
+        (Some(workspace_id), None, false, None) => {
+            Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
+        }
+        (None, Some(session_id), false, None) => {
+            let row = session::resolve(&state.db.conn, session_id).await?;
+            let folder = crate::workspace::begin_launch(&state.db.conn, row.folder_id)
+                .await?
+                .0;
+            Some(folder.path)
+        }
+        (None, None, true, None) => None,
+        (None, None, false, Some(id)) => Some(
+            crate::commands::conversations::resolve_chat_draft(
+                &state.db.conn,
+                &state.data_dir,
+                id,
+            )
+            .await?,
+        ),
+        _ => {
+            return Err(ZwiimError::invalid_request(
+                "Give one of workspace_id, session_id, draft or draft_id",
+            ))
+        }
+    };
     // Refuse before decoding: base64 is 4/3 of the decoded size.
     if p.data.len() / 4 * 3 > crate::attachments::ATTACHMENT_MAX_BYTES + 3 {
         return Err(ZwiimError::attachment_too_large());
@@ -1858,13 +1895,44 @@ pub async fn attachments_upload(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(p.data.as_bytes())
         .map_err(|_| ZwiimError::invalid_request("data is not valid base64"))?;
-    let stored = crate::attachments::store(std::path::Path::new(&root), &p.name, &bytes).await?;
-    Ok(Json(json!({
+    // A new draft's directory is made only for a file `store` will take, so a
+    // bad name leaves nothing behind; one `store` still fails on is removed.
+    let new_draft = root.is_none();
+    let root = match root {
+        Some(root) => root,
+        None => {
+            if crate::attachments::clean_name(&p.name).is_none() {
+                return Err(ZwiimError::invalid_name());
+            }
+            let dir = crate::commands::conversations::create_chat_dir_core(&state.data_dir)?;
+            draft_id = crate::commands::conversations::chat_draft_id(&state.data_dir, &dir);
+            dir
+        }
+    };
+    let stored = match crate::attachments::store(std::path::Path::new(&root), &p.name, &bytes).await
+    {
+        Ok(stored) => stored,
+        Err(e) => {
+            if new_draft {
+                let _ = tokio::fs::remove_dir_all(&root).await;
+                // The date's directory too, when this was its only draft.
+                if let Some(date) = std::path::Path::new(&root).parent() {
+                    let _ = tokio::fs::remove_dir(date).await;
+                }
+            }
+            return Err(e);
+        }
+    };
+    let mut stored_json = json!({
         "attachment_id": stored.attachment_id,
         "name": stored.name,
         "size": stored.size,
         "mime_type": stored.mime_type,
-    })))
+    });
+    if let Some(draft_id) = draft_id {
+        stored_json["draft_id"] = json!(draft_id);
+    }
+    Ok(Json(stored_json))
 }
 
 #[derive(Deserialize)]
@@ -2877,7 +2945,10 @@ fn prompt_blocks(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionStartParams {
-    pub workspace_id: String,
+    /// Where the session runs. Absent or null: a free session, in a scratch
+    /// folder of its own, with no workspace.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub agent: AgentType,
     pub blocks: Vec<Block>,
     #[serde(default)]
@@ -2885,30 +2956,72 @@ pub struct SessionStartParams {
     /// Initial session options; absent ones keep the agent's defaults.
     #[serde(default)]
     pub options: crate::session_options::OptionsRequest,
+    /// A free session only: the draft `attachments.upload` made for the first
+    /// message's attachments. The session runs in that draft's folder.
+    #[serde(default)]
+    pub draft_id: Option<String>,
 }
 
 pub async fn session_start(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionStartParams>,
 ) -> ZResult<Value> {
-    let root = if has_attachments(&p.blocks) {
-        Some(workspace::resolve(&state.db.conn, &p.workspace_id).await?.path)
-    } else {
-        None
+    if p.workspace_id.is_some() && p.draft_id.is_some() {
+        return Err(ZwiimError::invalid_input(
+            "draft_id is for a session without a workspace",
+        ));
+    }
+    // A free session's attachments wait in its draft; without one it has none.
+    let draft_dir = match &p.draft_id {
+        Some(draft_id) => Some(
+            crate::commands::conversations::resolve_chat_draft(
+                &state.db.conn,
+                &state.data_dir,
+                draft_id,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    let root = match &p.workspace_id {
+        Some(workspace_id) if has_attachments(&p.blocks) => {
+            Some(workspace::resolve(&state.db.conn, workspace_id).await?.path)
+        }
+        None if has_attachments(&p.blocks) => draft_dir.clone(),
+        _ => None,
     };
     let blocks = prompt_blocks(p.blocks, root.as_deref().map(std::path::Path::new))?;
     let options = with_start_defaults(&state.db.conn, p.agent, p.options).await;
-    let session_id = session::start(
-        &state.db,
-        &state.connection_manager,
-        &RuntimeLauncher { state: &state },
-        &p.workspace_id,
-        p.agent,
-        blocks,
-        p.client_message_id,
-        &options,
-    )
-    .await?;
+    let launcher = RuntimeLauncher { state: &state };
+    let session_id = match &p.workspace_id {
+        Some(workspace_id) => {
+            session::start(
+                &state.db,
+                &state.connection_manager,
+                &launcher,
+                workspace_id,
+                p.agent,
+                blocks,
+                p.client_message_id,
+                &options,
+            )
+            .await?
+        }
+        None => {
+            session::start_free(
+                &state.db,
+                &state.connection_manager,
+                &launcher,
+                &state.data_dir,
+                draft_dir,
+                p.agent,
+                blocks,
+                p.client_message_id,
+                &options,
+            )
+            .await?
+        }
+    };
     Ok(Json(json!({ "session_id": session_id })))
 }
 
@@ -3168,6 +3281,7 @@ pub async fn session_delete(
         &state.db,
         &state.emitter,
         &state.connection_manager,
+        &state.data_dir,
         &p.session_id,
     )
     .await?;
@@ -3211,6 +3325,9 @@ pub struct SessionSummary {
     /// What its live agent waits on the person for; absent when nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attention: Option<session::Attention>,
+    /// Where a free session was moved to; absent while it stays free.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<crate::session_fork::MovedTo>,
 }
 
 impl From<session::SessionInfo> for SessionSummary {
@@ -3226,6 +3343,7 @@ impl From<session::SessionInfo> for SessionSummary {
             updated_at: s.updated_at,
             follow_ups: s.follow_ups,
             attention: s.attention,
+            moved_to: s.moved_to,
         }
     }
 }
@@ -3314,6 +3432,7 @@ pub async fn session_history(
     let fork_targets = crate::session_fork::fork_targets(&state.db, &row, &turns).await;
     super::events::with_fork_targets(&mut projected, &fork_targets);
     let forked_from = crate::session_fork::forked_from(&state.db.conn, &p.session_id).await;
+    let moved_to = crate::session_fork::moved_to(&state.db.conn, &p.session_id).await;
     let pending_transcript = crate::session_fork::pending_transcript(
         &state.db.conn,
         &state.connection_manager,
@@ -3334,6 +3453,7 @@ pub async fn session_history(
         "continues": continues,
         "continued_in": continued_in.map(|session_id| json!({ "session_id": session_id })),
         "forked_from": forked_from,
+        "moved_to": moved_to,
         "pending_transcript": pending_transcript,
     })))
 }
@@ -3508,6 +3628,10 @@ pub struct SessionForkParams {
     pub session_id: String,
     pub turn_id: String,
     pub target: crate::session_fork::ForkTarget,
+    /// The worktree a `worktree` target moves a free session into; given for
+    /// no other target.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
 }
 
 /// Start a new session from a finished exchange of this one. The original
@@ -3516,7 +3640,7 @@ pub async fn session_fork(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<SessionForkParams>,
 ) -> ZResult<Value> {
-    let forked = crate::session_fork::fork(state, p.session_id, p.turn_id, p.target).await?;
+    let forked = crate::session_fork::fork(state, p.session_id, p.turn_id, p.target, p.workspace_id).await?;
     Ok(Json(json!({
         "session_id": forked.session_id,
         "workspace_id": forked.workspace_id,

@@ -6,6 +6,34 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. The mobile app shares
 the version; its store build numbers are listed under Compatibility.
 
+## [Unreleased]
+
+### Added
+- Desktop: Chats. A new switch under the sidebar's header chooses Workspaces or Chats (⌥⌘1, ⌥⌘2). Chats lists the sessions that have no workspace, as Pinned, Today and Earlier, each with a ⋯ menu (Pin, Delete), and shows them as tabs with the Browser beside them. A new chat (⌥⌘N from anywhere) starts on a page with the composer in the middle and starters under it; "where it runs" is its first control and starts at No workspace, or a recent worktree, which makes it a regular session. The first send fades the page into the chat. A Host without free sessions shows only Workspaces. A chat moves into a worktree once, from "Move to worktree…" in its bar, its ⋯ menu, ⌘K, or by dragging it onto Workspaces: a new session there carries it on with a summary, and the chat stays, dimmed, saying where it went. A chat has the Connectors plug too: it lists the connectors that are on for every workspace, which chats already used, says why each of the others isn't on in chats, and a connector added there is allowed for every workspace.
+- A session can run with no workspace: `session.start` without `workspace_id` runs the agent in a scratch folder of its own that the Host makes and removes with the session. Such a session can be sent to, resumed after a Host restart, listed and deleted. It has no workspace, so files, Git and terminals cannot reach it; plan hand-off, retry, continue and revert refuse it with `free_session`. Its last exchange can move into an existing worktree (`session.fork`, target `worktree`): the chat carries over as a transcript to a new session there, and the free session stays, saying where it went (once: it does not move again while that session lives).
+- Phone: chats. On a Host with chats the Sessions tab has a Workspaces | Chats switch, as Desktop's sidebar does, kept per Host; the segment not shown counts what waits on you, and the review bar covers both. New chat is the first row of the Chats view, with no workspace to pick; it can attach files. The Sessions title and its + are gone: each view starts with its own New session or New chat row. A chat opens like any session, attaches files, moves once into a worktree from its ⋯ menu (the new session opens and carries the draft; the chat says where it went) and is deleted from the same menu. It has no worktree tools, retry, Continue or plan hand-off.
+
+### Changed
+- Desktop: Workspaces no longer has a New session button. A session starts from the + on a worktree's row, the tab bar's + or ⌘N. A new session in a worktree starts on the same page as a new chat, with starters for the worktree. ⌘T is now called New tab.
+
+### Fixed
+- None.
+
+### Security
+- None.
+
+### Compatibility
+- Protocol revision 69, capability `session.free`: `session.start`'s `workspace_id` is optional (absent or null starts a free session). `attachments.upload` takes `session_id` instead of `workspace_id` (exactly one) and stores into that session's folder; with `draft: true` it makes a draft folder for a free session's first message and answers its `draft_id`, which later uploads (`draft_id`) and `session.start` (`draft_id`, free sessions only) take. The host feed lists a free session in `session.changed` and the snapshot with `workspace_id: null`, and `session.removed` carries `workspace_id: null` for it; clients from before drop sessions with no workspace. `session.fork` gains the target `worktree` and `workspace_id` (the worktree), and a free session's summary and `session.history` gain `moved_to`.
+
+### Provider changes
+- None.
+
+### Migration notes
+- None.
+
+### Known limitations
+- A free session's first-message files wait in a draft folder that is not limited in number: a draft never sent is removed at the next Host start, and not before.
+
 ## [0.2.6]
 
 ### Added
