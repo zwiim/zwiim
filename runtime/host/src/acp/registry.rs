@@ -1785,7 +1785,9 @@ pub fn get_agent_meta(agent_type: AgentType) -> AcpAgentMeta {
             // The `fast-mode` switch became a Standard/Fast/Ultrafast select
             // (2.16.0, #902), listing the speeds the current model supports.
             // Zwiim passes it through as `speed` (its `category`), under the
-            // adapter's names; Claude's boolean `fast` stays the Fast switch.
+            // adapter's names. Claude's `fast` (an off/on select tagged
+            // `speed`, as Zwiim advertises no boolean config options) stays
+            // the Fast switch.
             distribution: AgentDistribution::Npx {
                 version: "2.16.1",
                 package: "@agentclientprotocol/codex-acp@2.16.1",

@@ -42,7 +42,8 @@ const MODE_CATEGORY: &str = "mode";
 const MODEL_CATEGORY: &str = "model";
 const EFFORT_CATEGORY: &str = "thought_level";
 /// A select of the speeds the current model supports (codex-acp 2.16's
-/// `fast-mode`: Standard / Fast / Ultrafast). Claude's boolean `fast` is not one.
+/// `fast-mode`: Standard / Fast / Ultrafast). An `off` / `on` select tagged
+/// `speed` (Claude's `fast`) is the Fast switch, not a speed.
 const SPEED_CATEGORY: &str = "speed";
 /// Codex keeps plan on its own select, separate from the permission mode.
 const COLLABORATION_ID: &str = "collaboration_mode";
@@ -229,33 +230,74 @@ fn select_where<'a>(
     })
 }
 
-/// A boolean option passed through from the agent.
+/// An on/off switch passed through from the agent: an ACP boolean, or the
+/// `off` / `on` select an adapter sends a client that does not advertise
+/// boolean config options (Zwiim does not).
 struct Toggle<'a> {
     id: &'a str,
     current: bool,
+    /// Whether it is an `off` / `on` select rather than a boolean.
+    on_off: bool,
 }
 
-fn toggle_where<'a>(
-    options: &'a [SessionConfigOptionInfo],
-    pred: impl Fn(&SessionConfigOptionInfo) -> bool,
-) -> Option<Toggle<'a>> {
-    options.iter().find(|o| pred(o)).and_then(|o| match &o.kind {
+impl Toggle<'_> {
+    /// The native value that turns it `on` or off.
+    fn value(&self, on: bool) -> &'static str {
+        match (self.on_off, on) {
+            (true, true) => ON,
+            (true, false) => OFF,
+            (false, on) => encoded(on),
+        }
+    }
+}
+
+const ON: &str = "on";
+const OFF: &str = "off";
+
+/// Whether `option` is an `off` / `on` select: a switch, not a choice.
+fn is_on_off(option: &SessionConfigOptionInfo) -> bool {
+    match &option.kind {
+        SessionConfigKindInfo::Select(select) => {
+            let mut values: Vec<&str> = select
+                .options
+                .iter()
+                .chain(select.groups.iter().flat_map(|g| g.options.iter()))
+                .map(|v| v.value.as_str())
+                .collect();
+            values.sort_unstable();
+            values == [OFF, ON]
+        }
+        SessionConfigKindInfo::Boolean(_) => false,
+    }
+}
+
+/// `option` as a switch, when it is one.
+fn as_toggle(option: &SessionConfigOptionInfo) -> Option<Toggle<'_>> {
+    match &option.kind {
         SessionConfigKindInfo::Boolean(b) => Some(Toggle {
-            id: &o.id,
+            id: &option.id,
             current: b.current_value,
+            on_off: false,
+        }),
+        SessionConfigKindInfo::Select(select) if is_on_off(option) => Some(Toggle {
+            id: &option.id,
+            current: select.current_value == ON,
+            on_off: true,
         }),
         SessionConfigKindInfo::Select(_) => None,
-    })
+    }
 }
 
-/// The agent's fast-mode switch: the boolean `fast` (Claude), else the first
-/// boolean tagged `speed` (codex-acp before 2.16's `fast-mode`), by its own id.
+/// The agent's fast-mode switch, by its own id: the switch `fast` (Claude:
+/// an `off` / `on` select from claude-agent-acp, a boolean where an adapter
+/// sends one), else the first switch tagged `speed` (codex-acp ≤ 2.15's
+/// `fast-mode`). A `speed` select with real choices is the Speed row.
 fn fast_toggle(options: &[SessionConfigOptionInfo]) -> Option<Toggle<'_>> {
-    toggle_where(options, |o| o.id == FAST_ID).or_else(|| {
-        toggle_where(options, |o| {
-            o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Boolean(_))
-        })
-    })
+    let switches = || options.iter().filter_map(|o| as_toggle(o).map(|t| (o, t)));
+    switches()
+        .find(|(o, _)| o.id == FAST_ID)
+        .or_else(|| switches().find(|(o, _)| o.category.as_deref() == Some(SPEED_CATEGORY)))
+        .map(|(_, t)| t)
 }
 
 /// A boolean's native value, as ACP config sets carry it.
@@ -282,7 +324,9 @@ impl<'a> Native<'a> {
             }),
             effort: select_where(options, |o| o.category.as_deref() == Some(EFFORT_CATEGORY)),
             speed: select_where(options, |o| {
-                o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Select(_))
+                o.category.as_deref() == Some(SPEED_CATEGORY)
+                    && matches!(o.kind, SessionConfigKindInfo::Select(_))
+                    && !is_on_off(o)
             }),
             mode: select_where(options, |o| o.category.as_deref() == Some(MODE_CATEGORY)),
             collaboration: select_where(options, |o| {
@@ -325,7 +369,7 @@ impl<'a> Native<'a> {
             .into_iter()
             .flatten()
             .map(|s| (s.id.to_string(), s.current().to_string()))
-            .chain(self.fast.iter().map(|t| (t.id.to_string(), encoded(t.current).to_string())))
+            .chain(self.fast.iter().map(|t| (t.id.to_string(), t.value(t.current).to_string())))
             .collect()
     }
 }
@@ -505,7 +549,7 @@ impl Sets {
 
     fn toggle(&mut self, toggle: &Toggle<'_>, on: bool) {
         if toggle.current != on {
-            self.0.push((toggle.id.to_string(), encoded(on).to_string()));
+            self.0.push((toggle.id.to_string(), toggle.value(on).to_string()));
         }
     }
 
@@ -706,10 +750,8 @@ fn with_model_speed(
     mut catalog: Vec<SessionConfigOptionInfo>,
     speed: Option<SessionConfigOptionInfo>,
 ) -> Vec<SessionConfigOptionInfo> {
-    // Only the speed select: a boolean tagged `speed` is the fast switch.
-    catalog.retain(|o| {
-        o.category.as_deref() != Some(SPEED_CATEGORY) || matches!(o.kind, SessionConfigKindInfo::Boolean(_))
-    });
+    // Only the speed select: a switch tagged `speed` is the fast switch.
+    catalog.retain(|o| o.category.as_deref() != Some(SPEED_CATEGORY) || as_toggle(o).is_some());
     catalog.extend(speed);
     catalog
 }
@@ -1083,7 +1125,7 @@ async fn idle_view(
 /// chat never takes the last one's speed.
 fn at_default_speed(mut options: Vec<SessionConfigOptionInfo>) -> Vec<SessionConfigOptionInfo> {
     for option in &mut options {
-        if option.category.as_deref() != Some(SPEED_CATEGORY) {
+        if option.category.as_deref() != Some(SPEED_CATEGORY) || is_on_off(option) {
             continue;
         }
         if let SessionConfigKindInfo::Select(select) = &mut option.kind {
@@ -1197,7 +1239,7 @@ pub async fn change(
         .await
         .unwrap_or_default()
         .into_iter()
-        .filter(|o| o.category.as_deref() == Some(SPEED_CATEGORY) && matches!(o.kind, SessionConfigKindInfo::Select(_)))
+        .filter(|o| o.category.as_deref() == Some(SPEED_CATEGORY) && as_toggle(o).is_none())
         .map(|o| o.id)
         .collect();
     for speed_id in &catalog_speeds {
@@ -1326,7 +1368,7 @@ pub async fn preferred_for_start(
     let mut values: BTreeMap<String, String> = resolve(&catalog, request)?.into_iter().collect();
     // A boolean has no empty value to clear: send a requested one either way.
     if let (Some(on), Some(fast)) = (request.fast, Native::of(&catalog).fast) {
-        values.insert(fast.id.to_string(), encoded(on).to_string());
+        values.insert(fast.id.to_string(), fast.value(on).to_string());
     }
     // A Claude chat asked for no mode is set from the mode it really starts
     // in (`ask_first_start`), which only the live agent knows: the cached
@@ -2275,44 +2317,49 @@ pub(crate) mod tests {
         assert_eq!(err.details.unwrap()["option"], "fast");
     }
 
-    /// codex-acp before 2.16 sent fast mode as a boolean `fast-mode` tagged
-    /// `speed`: it is the Fast switch, set by its own id.
-    fn speed_toggle(on: bool) -> SessionConfigOptionInfo {
-        SessionConfigOptionInfo {
-            id: "fast-mode".into(),
-            name: "Fast mode".into(),
-            description: None,
-            category: Some("speed".into()),
-            kind: SessionConfigKindInfo::Boolean(SessionConfigBooleanInfo { current_value: on }),
-            recommended_value: None,
-        }
+    /// The Fast switch as adapters send it to Zwiim, which does not advertise
+    /// boolean config options: a select of exactly `off` / `on`, tagged
+    /// `speed` (claude-agent-acp 0.119.2's `fast`, codex-acp ≤ 2.15's
+    /// `fast-mode`).
+    pub(crate) fn on_off(id: &str, on: bool) -> SessionConfigOptionInfo {
+        select(id, "speed", if on { "on" } else { "off" }, vec![value("off", "Off", None), value("on", "On", None)])
     }
 
     #[tokio::test]
-    async fn a_boolean_speed_option_is_the_fast_switch() {
-        let mut options = codex("agent", "default");
-        options.push(speed_toggle(false));
-        let p = project(&options);
+    async fn an_on_off_speed_select_is_the_fast_switch() {
+        // claude-agent-acp 0.119.2: `fast`, not a second Speed row.
+        let mut claude_now = claude("default");
+        claude_now.retain(|o| o.id != "fast");
+        claude_now.push(on_off("fast", false));
+        let p = project(&claude_now);
         assert_eq!(p.fast, Some(false));
         assert!(p.speed.is_none());
         let on = OptionsRequest {
             fast: Some(true),
             ..Default::default()
         };
-        assert_eq!(resolve(&options, &on).unwrap(), sets(&[("fast-mode", "true")]));
-        assert_eq!(Native::of(&options).tracked_values().get("fast-mode").map(String::as_str), Some("false"));
-        // A boolean tagged speed listed first leaves the speed select alone.
-        let mut mixed = codex("agent", "default");
-        mixed.push(speed_toggle(true));
+        assert_eq!(resolve(&claude_now, &on).unwrap(), sets(&[("fast", "on")]));
+        let mut claude_on = claude_now.clone();
+        *claude_on.last_mut().unwrap() = on_off("fast", true);
+        assert_eq!(project(&claude_on).fast, Some(true));
+        assert_eq!(Native::of(&claude_on).tracked_values().get("fast").map(String::as_str), Some("on"));
+        // codex-acp ≤ 2.15: `fast-mode`, found by its category.
+        let mut options = codex("agent", "default");
+        options.push(on_off("fast-mode", false));
+        assert_eq!(project(&options).fast, Some(false));
+        assert!(project(&options).speed.is_none());
+        assert_eq!(resolve(&options, &on).unwrap(), sets(&[("fast-mode", "on")]));
+        // A real speed select stays the Speed row, next to the switch.
+        let mut mixed = options.clone();
         mixed.push(codex_speed("fast"));
-        assert_eq!(project(&mixed).fast, Some(true));
+        assert_eq!(project(&mixed).fast, Some(false));
         assert_eq!(project(&mixed).speed.unwrap().current, "fast");
         // `fast` wins where both are sent.
         let mut both = claude("default");
-        both.push(speed_toggle(true));
+        both.push(on_off("fast-mode", true));
         assert_eq!(project(&both).fast, Some(false));
         assert_eq!(resolve(&both, &on).unwrap(), sets(&[("fast", "true")]));
-        // Learned per model, and sent on start by its own id.
+        // Learned per model, and sent on start by its own id and value.
         let db = crate::db::test_helpers::fresh_in_memory_db().await;
         remember_agent_report(&db.conn, "codex", &options).await;
         assert_eq!(fast_by_model(&db.conn, "codex").await.get("gpt-5.5"), Some(&true));
@@ -2322,8 +2369,14 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let values = preferred_for_start(&db.conn, AgentType::Codex, &start).await.unwrap().unwrap();
-        assert_eq!(values.get("fast-mode").map(String::as_str), Some("true"));
-        assert!(!values.contains_key("fast"));
+        assert_eq!(values.get("fast-mode").map(String::as_str), Some("on"));
+        let off = OptionsRequest {
+            model: Some("gpt-5.5".into()),
+            fast: Some(false),
+            ..Default::default()
+        };
+        let values = preferred_for_start(&db.conn, AgentType::Codex, &off).await.unwrap().unwrap();
+        assert_eq!(values.get("fast-mode").map(String::as_str), Some("off"));
     }
 
     #[test]
