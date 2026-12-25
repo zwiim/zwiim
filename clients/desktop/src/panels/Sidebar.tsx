@@ -119,6 +119,17 @@ export const HOVER_ACTION =
   "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
 
 /**
+ * A tree row's action button: no width until the row is hovered or holds keyboard focus, so the name keeps the
+ * row's room. It stays in the tab order, and taking focus shows it. Its border goes too, or 2px would stay.
+ */
+const ROW_ACTION =
+  "max-w-0 overflow-hidden border-0 opacity-0 transition-opacity group-hover:max-w-none group-hover:overflow-visible group-hover:border group-hover:opacity-100 group-has-focus-visible:max-w-none group-has-focus-visible:overflow-visible group-has-focus-visible:border group-has-focus-visible:opacity-100";
+/** A row action shown whatever the pointer does (the selected worktree's +, an open menu's ⋯). */
+const ROW_ACTION_SHOWN = "max-w-none overflow-visible border opacity-100";
+/** A row's trailing detail (a branch, a session count) gives way to the actions while they show; screen readers keep it. */
+const GIVES_WAY = "group-hover:sr-only group-has-focus-visible:sr-only";
+
+/**
  * Before a chosen item runs, focus goes back to the menu's button: a dialog the item opens returns focus there
  * on close, where the item itself, gone with the menu, would leave it nowhere.
  */
@@ -1280,7 +1291,12 @@ function WorkspaceRow(props: RowProps) {
             {preparing ? (
               <span className="text-muted-foreground min-w-0 truncate">Preparing workspace…</span>
             ) : (
-              isRoot && w.branch && <span className="text-muted-foreground min-w-0 truncate font-mono">{w.branch}</span>
+              isRoot &&
+              w.branch && (
+                <span className={cn("text-muted-foreground min-w-0 truncate font-mono", GIVES_WAY, menu && "sr-only")}>
+                  {w.branch}
+                </span>
+              )
             )}
             {conflicts && (
               <GitMerge className="text-brand size-3 shrink-0" role="img" aria-label={conflicts}>
@@ -1292,7 +1308,11 @@ function WorkspaceRow(props: RowProps) {
         </button>
         {!isRoot && !w.removed && sessionCount > 0 && (
           <span
-            className="text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums"
+            className={cn(
+              "text-faint flex shrink-0 items-center gap-1 pr-1 text-xs tabular-nums",
+              GIVES_WAY,
+              menu && "sr-only",
+            )}
             role="img"
             aria-label={dotLabel}
             title={dotLabel}
@@ -1303,7 +1323,7 @@ function WorkspaceRow(props: RowProps) {
         )}
         {isRoot && w.is_git_repo && (
           <Button
-            className={HOVER_ACTION}
+            className={ROW_ACTION}
             size="icon-sm"
             variant="ghost"
             title="New worktree"
@@ -1341,7 +1361,7 @@ function WorkspaceRow(props: RowProps) {
         )}
         {props.onNewSession && !w.removed && (!isRoot || !props.publishable) && (
           <Button
-            className={cn(HOVER_ACTION, selected && "opacity-100")}
+            className={cn(ROW_ACTION, selected && ROW_ACTION_SHOWN)}
             size="icon-sm"
             variant="ghost"
             title={`New session in ${label}`}
@@ -1353,7 +1373,7 @@ function WorkspaceRow(props: RowProps) {
         )}
         {!isRoot && !w.removed && (
           <Button
-            className={HOVER_ACTION}
+            className={ROW_ACTION}
             size="icon-sm"
             variant="ghost"
             title="Archive worktree"
@@ -1517,8 +1537,9 @@ function RowMenu(props: {
     : undefined;
 
   return (
-    <div ref={root} className={cn("flex", !open && HOVER_ACTION)}>
+    <div ref={root} className="flex">
       <Button
+        className={open ? ROW_ACTION_SHOWN : ROW_ACTION}
         size="icon-sm"
         variant="ghost"
         title={props.title}
