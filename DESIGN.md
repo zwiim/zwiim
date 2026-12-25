@@ -1203,8 +1203,10 @@ scoped per surface, so one surface's `.row` never styles another's.
    always shows); while they show, the branch or dot gives way to them. The row's tooltip carries the
    whole name, its branch and its count, and the count is in the row's name for screen readers ("pune 2
    sessions, 1 needs you"; a group's "3 workspaces"). While a repository is dragged, it and its worktrees
-   share the selected row's fill (`sidebar-accent`) as one rounded block, which is also the drag's image,
-   so they read as moving together; there is no group fill on hover or for holding the selection.
+   share the selected row's fill (`sidebar-accent`) as one rounded block where they were, and the drag's
+   image is one solid card holding the repository and every worktree row: `sidebar` under the selected
+   row's fill, `rounded-control`, raised (`--pop-shadow`, with its hairline ring), so they read as moving
+   together; there is no group fill on hover or for holding the selection.
    Sessions stay as center tabs.
 4. The sidebar's foot sits under a hairline: the Updates card, Automations,
    Settings (⌘,) and the account, which names the host it shows ("Local · this
