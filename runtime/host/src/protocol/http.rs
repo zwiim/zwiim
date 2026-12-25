@@ -760,7 +760,13 @@ pub async fn agent_list(
         };
         // A supported agent that has not run here yet: learn its options so a
         // first session can choose them too.
-        if reason.is_none() && managed.is_some() && options.is_none() {
+        // Also once where the agent's models' speeds were never kept.
+        let can_learn = reason.is_none() && managed.is_some();
+        let relearn = match (can_learn && options.is_some(), crate::session_options::agent_name(agent)) {
+            (true, Some(name)) => crate::session_options::needs_speed_relearn(&state.db.conn, &name).await,
+            _ => false,
+        };
+        if can_learn && (options.is_none() || relearn) {
             crate::session_options::learn_in_background(state.clone(), agent);
         }
         let (source, definition) = super::agents::custom_fields(agent);

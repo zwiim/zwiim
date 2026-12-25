@@ -756,6 +756,36 @@ fn with_model_speed(
     catalog
 }
 
+/// The speed option `model` offers, once it has run here; `None` while it is
+/// unknown too: the catalog's speed select is the last model's, and offering
+/// it for another model would be a choice that does nothing.
+async fn known_speed(db: &DatabaseConnection, agent: &str, model: &str) -> Option<SessionConfigOptionInfo> {
+    model_speeds(db, agent).await.remove(model).flatten()
+}
+
+fn speed_relearn_key(agent: &str) -> String {
+    format!("zwiim.agent_speed_relearn_asked:{agent}")
+}
+
+/// Whether `agent`'s options should be learned again so its models' speeds
+/// are known: its catalog has a speed select but no model's speeds were kept
+/// (a catalog saved before they were). True once per agent.
+pub async fn needs_speed_relearn(db: &DatabaseConnection, agent: &str) -> bool {
+    let Some(catalog) = agent_catalog(db, agent).await else {
+        return false;
+    };
+    if Native::of(&catalog).speed.is_none() || !model_speeds(db, agent).await.is_empty() {
+        return false;
+    }
+    if app_metadata_service::get_value(db, &speed_relearn_key(agent)).await.ok().flatten().is_some() {
+        return false;
+    }
+    if let Err(e) = app_metadata_service::upsert_value(db, &speed_relearn_key(agent), "true").await {
+        tracing::warn!(agent, error = %e, "[zwiim] could not record the speed relearn");
+    }
+    true
+}
+
 /// Each model's kept option, as the choice a client shows.
 fn choices(kept: ModelEfforts) -> BTreeMap<String, Option<ChoiceOption>> {
     kept.into_iter()
@@ -849,7 +879,10 @@ pub(crate) async fn remember_agent_report(db: &DatabaseConnection, agent: &str, 
 pub async fn for_new_session(db: &DatabaseConnection, agent: &str) -> Option<SessionOptions> {
     let catalog = agent_catalog(db, agent).await?;
     let catalog = match Native::of(&catalog).current_model().map(str::to_string) {
-        Some(model) => with_model_fast(db, agent, catalog, &model).await,
+        Some(model) => {
+            let catalog = with_model_fast(db, agent, catalog, &model).await;
+            with_model_speed(catalog, known_speed(db, agent, &model).await)
+        }
         None => catalog,
     };
     let mut options = project(&idle_options(catalog, &Stored::default()));
@@ -1114,10 +1147,7 @@ async fn idle_view(
         Some(effort) => with_model_effort(options, effort),
         None => options,
     };
-    let options = match model_speeds(db, agent).await.remove(&model) {
-        Some(speed) => at_default_speed(with_model_speed(options, speed)),
-        None => options,
-    };
+    let options = at_default_speed(with_model_speed(options, known_speed(db, agent, &model).await));
     Some(overlay(options, &stored.values))
 }
 
@@ -1353,10 +1383,11 @@ pub async fn preferred_for_start(
         if let Some(effort) = model_efforts(db, &name).await.remove(model) {
             catalog = with_model_effort(catalog, effort);
         }
-        if let Some(speed) = model_speeds(db, &name).await.remove(model) {
-            catalog = with_model_speed(catalog, speed);
-        }
         catalog = with_model_fast(db, &name, catalog, model).await;
+    }
+    // Speed only where the model it starts on is known to offer it.
+    if let Some(model) = request.model.clone().or_else(|| Native::of(&catalog).current_model().map(str::to_string)) {
+        catalog = with_model_speed(catalog, known_speed(db, &name, &model).await);
     }
     // A new session starts from the agent's defaults, not from what the last
     // one held: clear every current value so each requested one is applied.
@@ -1936,6 +1967,29 @@ pub(crate) mod tests {
         assert_eq!(values.get("fast-mode").map(String::as_str), Some("fast"));
         let none = preferred_for_start(&db.conn, AgentType::Codex, &OptionsRequest::default()).await.unwrap().unwrap();
         assert!(!none.contains_key("fast-mode"));
+    }
+
+    /// A catalog saved before per-model speeds were kept has a speed select
+    /// but no model's speeds: no Speed row until they are learned again, and
+    /// the agent is asked once to learn them.
+    #[tokio::test]
+    async fn speeds_of_a_model_not_learned_yet_are_not_offered() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        write_json(&db.conn, &agent_key("codex"), &codex_with_speed("fast")).await;
+        assert!(for_new_session(&db.conn, "codex").await.unwrap().speed.is_none());
+        let asked = OptionsRequest {
+            speed: Some("fast".into()),
+            ..Default::default()
+        };
+        assert_eq!(preferred_for_start(&db.conn, AgentType::Codex, &asked).await.unwrap_err().code, "option_unavailable");
+        assert!(needs_speed_relearn(&db.conn, "codex").await);
+        assert!(!needs_speed_relearn(&db.conn, "codex").await, "asked once");
+        // Once a session reports, its model's speeds show.
+        remember_agent_report(&db.conn, "codex", &codex_with_speed("off")).await;
+        assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().speed.unwrap().current, "off");
+        // Agents without speeds never ask.
+        remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
+        assert!(!needs_speed_relearn(&db.conn, "claude_code").await);
     }
 
     /// Speed belongs to the model, as effort does: a model without speeds
