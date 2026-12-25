@@ -1190,14 +1190,21 @@ scoped per surface, so one surface's `.row` never styles another's.
    worktree, from the + on its row (on hover, on focus and while it is selected),
    from the tab bar's + or with ⌘N in the worktree shown (from the overlay drawer
    the row's + also closes it). Then the Workspaces caption with +, and the tree: a repository row (medium, a 14px FolderGit2, or
-   Folder for a plain folder, its branch in mono 11px) with its worktrees under it, indented one 12px
-   step past the repository's icon so they read as its children, no rail, each in the UI face with a 14px branch icon, a status dot (a ring when idle, a halo
-   when it needs you) and its session count in `muted-foreground` 12px. Within a level, icons share one column and names
-   another; the working mark takes the icon's place, so nothing moves. Fold chevrons are
-   24px wide. A row's actions (⋯, +, archive, New worktree) take no width until the row is hovered or
-   holds keyboard focus (the selected worktree's + always shows); while they show, the branch or count
-   gives way to them. The row's tooltip carries the whole name, its branch and its count, and the count
-   is in the row's name for screen readers ("pune 2 sessions, 1 needs you"; a group's "3 workspaces").
+   Folder for a plain folder, its branch in mono 11px) with its worktrees under it, no rail. Every tree
+   row (group, repository, worktree, archived, earlier sessions) is the 32px sidebar row, so the rhythm is
+   even. A child row spans the tree's width, so its highlight does, and steps in inside: past the
+   chevron's 24px, then one icon and gap, so its icon starts where its repository's name does. A worktree
+   shows its name in the UI face with a 14px branch icon and nothing after it but a status dot while a
+   session is not idle (needs you `brand` with a halo, failed `destructive`, working breathing `mut`); an
+   idle worktree shows no dot. Its session count is only in its tooltip and accessible name (a design
+   call: names first). Within a level, icons share one column and names another; the working mark takes
+   the icon's place, so nothing moves. Fold chevrons are 24px wide. A row's actions (⋯, +, archive, New
+   worktree) take no width until the row is hovered or holds keyboard focus (the selected worktree's +
+   always shows); while they show, the branch or dot gives way to them. The row's tooltip carries the
+   whole name, its branch and its count, and the count is in the row's name for screen readers ("pune 2
+   sessions, 1 needs you"; a group's "3 workspaces"). While a repository is dragged, it and its worktrees
+   share the selected row's fill (`sidebar-accent`) as one rounded block, which is also the drag's image,
+   so they read as moving together; there is no group fill on hover or for holding the selection.
    Sessions stay as center tabs.
 4. The sidebar's foot sits under a hairline: the Updates card, Automations,
    Settings (⌘,) and the account, which names the host it shows ("Local · this
