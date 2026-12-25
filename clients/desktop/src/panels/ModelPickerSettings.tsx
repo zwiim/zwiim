@@ -126,6 +126,7 @@ export function PickerSettings({
           label="Speed"
           value={speed.values.find((v) => v.value === speed.current)?.label ?? speed.current}
           bounds={bounds}
+          menuClass="w-72"
           items={speed.values.map((v) => ({ value: v.value, label: v.label, detail: v.description }))}
           current={speed.current}
           onPick={onSpeed}
@@ -179,7 +180,7 @@ function SubmenuRow({
   icon,
   hint,
   bounds,
-  menuClass = "w-60",
+  menuClass = "w-64",
   items,
   current,
   onPick,
@@ -198,7 +199,8 @@ function SubmenuRow({
   const [open, setOpen] = useState(false);
   /** Opened from the keyboard: focus goes to the value in effect. */
   const [keyed, setKeyed] = useState(false);
-  const [place, setPlace] = useState<{ side: "left" | "right"; top: number } | null>(null);
+  /** Where it opens against the panel; `left` (from the panel's left edge) where neither side has room. */
+  const [place, setPlace] = useState<{ side: "left" | "right"; top: number; left?: number } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
 
@@ -207,9 +209,11 @@ function SubmenuRow({
     setOpen(true);
   }
 
-  // Beside the panel (the row's positioned box), its first item level with the row, flipped and clamped to stay in view.
+  // Beside the panel (the row's positioned box), its first item level with the row, flipped and clamped to stay in
+  // view; with no room on either side (a narrow column) it lies over the panel's own right edge. A closed menu keeps
+  // its place while it fades.
   useLayoutEffect(() => {
-    if (!open) return setPlace(null);
+    if (!open) return;
     const row = anchor.current;
     const menu = document.getElementById(id);
     const box = row?.offsetParent?.getBoundingClientRect();
@@ -220,10 +224,10 @@ function SubmenuRow({
     const right = (bounds?.right ?? window.innerWidth) - SIDE_EDGE;
     const roomRight = right - box.right - SIDE_GAP;
     const roomLeft = box.left - SIDE_GAP - left;
-    const side = roomRight >= m.width || roomRight >= roomLeft ? "right" : "left";
     let top = r.top - box.top - SIDE_INSET;
-    top -= Math.max(0, box.top + top + m.height - (window.innerHeight - SIDE_EDGE));
-    setPlace({ side, top: Math.max(top, SIDE_EDGE - box.top) });
+    top = Math.max(top - Math.max(0, box.top + top + m.height - (window.innerHeight - SIDE_EDGE)), SIDE_EDGE - box.top);
+    if (roomRight >= m.width || roomLeft >= m.width) setPlace({ side: roomRight >= m.width ? "right" : "left", top });
+    else setPlace({ side: "right", top, left: Math.max(left, right - m.width) - box.left });
   }, [open, id, bounds]);
 
   useEffect(() => {
@@ -271,7 +275,7 @@ function SubmenuRow({
         side={place?.side ?? "right"}
         align="start"
         label={label}
-        style={place ? { top: place.top } : undefined}
+        style={place ? { top: place.top, ...(place.left !== undefined && { left: place.left, marginLeft: 0 }) } : undefined}
         className={menuClass}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft") return;

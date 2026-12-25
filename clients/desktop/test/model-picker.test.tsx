@@ -472,6 +472,56 @@ describe("model picker", () => {
     expect(document.activeElement).toBe(row);
   });
 
+  it("opens a side menu beside the panel, level with its row and on screen; left without room on the right, over the panel without room either side", () => {
+    const at = { panel: { left: 100, right: 600 }, width: 1280 };
+    const r = (left: number, top: number, width: number, height: number) =>
+      ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("role") === "menu") return r(0, 0, 256, 200);
+      if (this.getAttribute("aria-haspopup") === "menu") return r(at.panel.left, 700, 500, 32);
+      if (this.querySelector('[role="dialog"]')) return r(at.panel.left, 300, 500, 440);
+      return r(0, 0, 0, 0);
+    });
+    const parent = vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("aria-haspopup") === "menu" ? dialog().parentElement : null;
+    });
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const viewport = (w: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+      act(() => void window.dispatchEvent(new Event("resize")));
+    };
+    const menu = () => within(dialog()).getByRole("menu", { name: "Thinking" });
+    const reopen = () => {
+      fireEvent.keyDown(menu(), { key: "Escape" });
+      fireEvent.click(settingRow("Thinking"));
+    };
+    try {
+      viewport(1280);
+      render(picker());
+      fireEvent.click(settingRow("Thinking"));
+      // Right of the panel; its first item level with the row (700 − 300 − 5), lifted 3px to end 8px above the window's foot.
+      expect(menu().className).toContain("left-full");
+      expect(menu().style.top).toBe("392px");
+      // A panel near the window's right edge: the menu opens on its left.
+      at.panel = { left: 400, right: 900 };
+      viewport(1000);
+      reopen();
+      expect(menu().className).toContain("right-full");
+      // No room either side: over the panel, its right edge 8px in from the window's.
+      at.panel = { left: 100, right: 600 };
+      viewport(700);
+      reopen();
+      expect(menu().style.left).toBe(`${700 - 8 - 256 - 100}px`);
+    } finally {
+      rects.mockRestore();
+      parent.mockRestore();
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+    }
+  });
+
   it("picks an effort and remembers it for the model", () => {
     const onChange = vi.fn();
     render(picker({ onChange }));
