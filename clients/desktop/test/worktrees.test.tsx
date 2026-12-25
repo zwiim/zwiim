@@ -515,9 +515,47 @@ describe("worktree removal", () => {
         force: true,
         discard: ["src/a.rs", "notes.txt", "b.rs"],
         delete_branch: false,
+        keep_checkout: false,
       },
     ]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("keeps the folder when its switch is off: nothing is discarded and the branch stays", async () => {
+    const { t, removes } = archiveHost([{ status: " M", file: "src/a.rs" }], 0);
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    const folder = within(dialog).getByRole("switch", { name: "Delete the folder" });
+    // Unset, the setting deletes.
+    expect(folder.getAttribute("aria-checked")).toBe("true");
+    expect(dialog.textContent).toContain("1 change is not committed and will be lost.");
+
+    fireEvent.click(folder);
+    expect(dialog.textContent).toContain("It's hidden and stays on this Mac. Its sessions stay readable.");
+    expect(dialog.textContent).not.toContain("will be lost");
+    expect(within(dialog).queryByRole("switch", { name: "Also delete the branch" })).toBeNull();
+    expect(dialog.textContent).toContain("stays with the folder.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await tick();
+    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", keep_checkout: true }]);
+  });
+
+  it("starts the folder switch from the setting", async () => {
+    const { t, removes } = archiveHost([], 0);
+    t.handlers["settings.get"] = () => ({ values: { "git.archive_deletes_checkout": false } });
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    const folder = within(dialog).getByRole("switch", { name: "Delete the folder" });
+    expect(folder.getAttribute("aria-checked")).toBe("false");
+    // Turned back on for this one: said so to the Host, over its setting.
+    fireEvent.click(folder);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await tick();
+    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", delete_branch: false, keep_checkout: false }]);
   });
 
   it("archives a clean worktree without forcing, deleting the branch when asked, and lists late changes", async () => {
@@ -542,8 +580,8 @@ describe("worktree removal", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard 1 change and archive" }));
     await tick();
     expect(removes).toEqual([
-      { workspace_id: "a1b2c3d4", delete_branch: true },
-      { workspace_id: "a1b2c3d4", force: true, discard: ["late.rs"], delete_branch: true },
+      { workspace_id: "a1b2c3d4", delete_branch: true, keep_checkout: false },
+      { workspace_id: "a1b2c3d4", force: true, discard: ["late.rs"], delete_branch: true, keep_checkout: false },
     ]);
     expect(screen.getByRole("status").textContent).toBe("Deleted branch zwiim/a1b2c3d4.");
   });
@@ -575,7 +613,7 @@ describe("worktree removal", () => {
     await tick();
     expect(within(dialog).getByRole("alert").textContent).toContain("Couldn’t list the uncommitted changes");
     expect(button().disabled).toBe(true);
-    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", delete_branch: false }]);
+    expect(removes).toEqual([{ workspace_id: "a1b2c3d4", delete_branch: false, keep_checkout: false }]);
   });
 
   it("says 100+ when the unpushed commits fill the log it read", async () => {
@@ -624,7 +662,7 @@ describe("worktree removal", () => {
   it("says the branch goes when an older host's setting deletes it, and what became of it", async () => {
     const { t } = archiveHost([], 0);
     t.handlers["host.hello"] = () =>
-      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.worktree_options") });
+      hostHello({ revision: 71, capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.worktree_options") });
     t.handlers["settings.get"] = () => ({ values: { "git.delete_branch_on_remove": true } });
     t.handlers["workspace.remove_worktree"] = (p) => ({
       workspace_id: p.workspace_id,
@@ -698,8 +736,8 @@ describe("worktree removal", () => {
     fireEvent.click(screen.getByText("Try again"));
     await tick();
     expect(params).toEqual([
-      { workspace_id: "a1b2c3d4", delete_branch: false },
-      { workspace_id: "a1b2c3d4", delete_branch: false },
+      { workspace_id: "a1b2c3d4", delete_branch: false, keep_checkout: false },
+      { workspace_id: "a1b2c3d4", delete_branch: false, keep_checkout: false },
     ]);
   });
 

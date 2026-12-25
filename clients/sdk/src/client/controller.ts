@@ -488,17 +488,19 @@ export class HostController {
    * Remove a worktree. The host refuses with `workspace_busy` while agents run
    * in it, and with `workspace_dirty` for uncommitted changes unless `force`;
    * it kills the worktree's terminals itself. The host feed then updates the tree: a removed worktree
-   * that keeps sessions stays listed as `removed`.
+   * that keeps sessions stays listed as `removed`. `keep_checkout` (revision 72) hides it and keeps
+   * its folder, over the Host's `git.archive_deletes_checkout`.
    */
   async removeWorktree(
     workspace_id: string,
-    opts: { force?: boolean; delete_branch?: boolean; discard?: string[] } = {},
+    opts: { force?: boolean; delete_branch?: boolean; discard?: string[]; keep_checkout?: boolean } = {},
   ): Promise<WorktreeRemoved> {
     const removed = await this.client.request("workspace.remove_worktree", {
       workspace_id,
       ...(opts.force ? { force: true } : {}),
       ...(opts.delete_branch !== undefined ? { delete_branch: opts.delete_branch } : {}),
       ...(opts.force && opts.discard ? { discard: opts.discard } : {}),
+      ...(opts.keep_checkout !== undefined ? { keep_checkout: opts.keep_checkout } : {}),
     });
     return removed;
   }

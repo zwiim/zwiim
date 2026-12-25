@@ -23,6 +23,9 @@ const SHOWN_FILES = 8;
 /** How many commits the unpushed count reads; past it the dialog says "100+". */
 const LOG_LIMIT = 100;
 
+/** The Host revision that can archive a worktree and keep its folder (`keep_checkout`). */
+const KEEP_FOLDER_REVISION = 72;
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The red button: plain Archive, or the uncommitted changes it throws away (v29). */
@@ -57,6 +60,7 @@ export function ArchiveWorktree({
   const id = workspace.workspace_id;
   const options = useHost((s) => hasCapability(s.connection.compat, "workspace.worktree_options"));
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
+  const keepable = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
   const pr = useHost((s) => s.prs[id]?.pr ?? null);
   const branch = worktreeLabel(workspace);
   // Null until known; a failed read leaves the Host's own refusal to say.
@@ -75,6 +79,9 @@ export function ArchiveWorktree({
     if (merged && !chose) setDeleteBranch(true);
   }, [merged, chose]);
   const [settingDeletes, setSettingDeletes] = useState(false);
+  // On, as the Host's setting is when unset, until the setting says otherwise; then the person's choice.
+  const [deleteFolder, setDeleteFolder] = useState(true);
+  const [choseFolder, setChoseFolder] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [pushing, setPushing] = useState(false);
@@ -112,8 +119,25 @@ export function ArchiveWorktree({
     };
   }, [controller, options, gitSettings]);
 
+  useEffect(() => {
+    if (!keepable || !gitSettings) return;
+    let live = true;
+    controller.client.request("settings.get", {}).then(
+      (s) => live && !choseFolder && setDeleteFolder(s.values["git.archive_deletes_checkout"] !== false),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // Read once per dialog; a later choice only stops the answer from overriding it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller, keepable, gitSettings]);
+
+  // Keeping the folder loses nothing: no changes to discard, and the branch stays checked out there.
+  const keeping = keepable && !deleteFolder;
+
   // The list read is what can be discarded; the Host's own count shows only while no list could be read.
-  const changes = files !== null ? files.length : (refused ?? 0);
+  const changes = keeping ? 0 : files !== null ? files.length : (refused ?? 0);
 
   async function push() {
     setPushing(true);
@@ -134,12 +158,18 @@ export function ArchiveWorktree({
     setBusy(null);
     try {
       // Only the changes listed above are discarded, and the Host refuses any others; never forced unlisted.
-      const discard = files !== null && files.length > 0;
-      const removed = await controller.removeWorktree(id, {
-        force: discard,
-        ...(discard && options ? { discard: files.map((f) => f.file) } : {}),
-        ...(options ? { delete_branch: deleteBranch } : {}),
-      });
+      const discard = !keeping && files !== null && files.length > 0;
+      const removed = await controller.removeWorktree(
+        id,
+        keeping
+          ? { keep_checkout: true }
+          : {
+              force: discard,
+              ...(discard && options ? { discard: files.map((f) => f.file) } : {}),
+              ...(options ? { delete_branch: deleteBranch } : {}),
+              ...(keepable ? { keep_checkout: false } : {}),
+            },
+      );
       onRemoved(removed);
       onClose();
     } catch (e) {
@@ -155,23 +185,30 @@ export function ArchiveWorktree({
     }
   }
 
-  const loading = files === null && !statusFailed;
+  const loading = !keeping && files === null && !statusFailed;
   // The Host found changes no list could show: they can't be discarded unseen.
-  const unlisted = files === null && refused !== null;
+  const unlisted = !keeping && files === null && refused !== null;
 
   return (
     <Dialog className="max-w-md" role="alertdialog" dismissible={!pending} onClose={onClose}>
-      <DialogHeader title={`Archive ${branch}?`} description="Its folder is removed from this Mac. Its sessions stay readable." />
+      <DialogHeader
+        title={`Archive ${branch}?`}
+        description={
+          keeping
+            ? "It's hidden and stays on this Mac. Its sessions stay readable."
+            : "Its folder is removed from this Mac. Its sessions stay readable."
+        }
+      />
       <div className="flex flex-col gap-2 p-4 text-ui" aria-live="polite">
         {loading && (
           <p className="text-muted-foreground flex items-center gap-2 text-xs">
             <Loader2 className="size-3.5 animate-spin" /> Checking what would be lost…
           </p>
         )}
-        {statusFailed && refused === null && (
+        {!keeping && statusFailed && refused === null && (
           <p className="text-muted-foreground text-xs">Couldn’t check for uncommitted changes; the Host still will.</p>
         )}
-        {statusFailed && refused !== null && (
+        {!keeping && statusFailed && refused !== null && (
           <p className="text-destructive text-xs" role="alert">
             Couldn’t list the uncommitted changes, so they can’t be discarded here. Commit or discard them first.
           </p>
@@ -233,7 +270,30 @@ export function ArchiveWorktree({
             {prLine(pr)}
           </Item>
         )}
-        {options ? (
+        {keepable && (
+          <div className="flex items-center gap-3 pt-1">
+            <div className="min-w-0 flex-1">
+              <div>Delete the folder</div>
+              <div className="text-muted-foreground text-xs">
+                Off keeps it on this Mac, hidden, with every file in it, until you delete it.
+              </div>
+            </div>
+            <Switch
+              checked={deleteFolder}
+              onChange={(on) => {
+                setChoseFolder(true);
+                setDeleteFolder(on);
+              }}
+              label="Delete the folder"
+              disabled={pending}
+            />
+          </div>
+        )}
+        {keeping ? (
+          <p className="text-muted-foreground text-xs">
+            Branch <span className="font-mono">{branch}</span> stays with the folder.
+          </p>
+        ) : options ? (
           <div className="flex items-center gap-3 pt-1">
             <div className="min-w-0 flex-1">
               <div>Also delete the branch</div>
