@@ -725,7 +725,29 @@ async fn model_speeds(db: &DatabaseConnection, agent: &str) -> ModelEfforts {
 /// The speeds a new session of `agent` can choose on each model that has run
 /// here (`None`: that model offers no speed).
 pub async fn speed_by_model(db: &DatabaseConnection, agent: &str) -> BTreeMap<String, Option<ChoiceOption>> {
-    choices(model_speeds(db, agent).await)
+    let mut speeds = choices(model_speeds(db, agent).await);
+    for speed in speeds.values_mut().flatten() {
+        at_start_speed(agent, speed);
+    }
+    speeds
+}
+
+/// `speed` at the one a new session of `agent` starts at: its own config's
+/// where the model offers it, else the first (the agent's default).
+fn at_start_speed(agent: &str, speed: &mut ChoiceOption) {
+    let configured = configured_speed(agent).filter(|c| speed.values.iter().any(|v| &v.value == c));
+    if let Some(start) = configured.or_else(|| speed.values.first().map(|v| v.value.clone())) {
+        speed.current = start;
+    }
+}
+
+/// The speed a new session of `agent` on `model` starts at by the agent's own
+/// config, where Zwiim knows it and the model offers it; applied on start like
+/// a default, so the speed shown is the speed run.
+pub async fn predicted_speed(db: &DatabaseConnection, agent: &str, model: &str) -> Option<String> {
+    let start = configured_speed(agent)?;
+    let speed = known_speed(db, agent, model).await?;
+    select_where(std::slice::from_ref(&speed), |_| true)?.find(&start).map(|_| start)
 }
 
 /// `kept` once a session reports `reported`: the speed it reports now is
@@ -887,6 +909,9 @@ pub async fn for_new_session(db: &DatabaseConnection, agent: &str) -> Option<Ses
     };
     let mut options = project(&idle_options(catalog, &Stored::default()));
     options.fast = options.fast.map(|_| false);
+    if let Some(speed) = options.speed.as_mut() {
+        at_start_speed(agent, speed);
+    }
     if let (Some(modes), Some(start)) = (options.modes.as_mut(), configured_start(agent)) {
         if modes.values.iter().any(|v| v.value == start) {
             modes.current = start;
@@ -916,9 +941,38 @@ fn configured_start(agent: &str) -> Option<String> {
     }
 }
 
+/// The speed `agent`'s own config starts it at before launch: codex-acp's
+/// `service_tier` in `~/.codex/config.toml`, mapped as codex-acp maps it.
+#[cfg(not(test))]
+fn configured_speed(agent: &str) -> Option<String> {
+    match agent {
+        "codex" => crate::commands::acp::codex_launch_speed(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static CONFIGURED_START: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+    static CONFIGURED_SPEED: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn configured_speed(agent: &str) -> Option<String> {
+    CONFIGURED_SPEED.with(|c| c.borrow().as_ref().filter(|(a, _)| a == agent).map(|(_, s)| s.clone()))
+}
+
+/// Until dropped, `agent`'s config starts it at `speed` on this thread.
+#[cfg(test)]
+pub(crate) fn configured_speed_for_test(agent: &str, speed: &str) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CONFIGURED_SPEED.with(|c| *c.borrow_mut() = None);
+        }
+    }
+    CONFIGURED_SPEED.with(|c| *c.borrow_mut() = Some((agent.to_string(), speed.to_string())));
+    Reset
 }
 
 /// Tests never read the developer's own agent configs.
@@ -1884,6 +1938,32 @@ pub(crate) mod tests {
         // Other agents start as the catalog shows.
         remember_agent_report(&db.conn, "claude_code", &claude("default")).await;
         assert_eq!(predicted_start(&db.conn, "claude_code").await, None);
+    }
+
+    /// codex-acp starts at the speed `service_tier` in `~/.codex/config.toml`
+    /// gives where the model offers it: a new chat shows that speed.
+    #[tokio::test]
+    async fn a_new_codex_chat_shows_the_speed_its_config_starts_it_at() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        remember_agent_report(&db.conn, "codex", &codex_with_speed("off")).await;
+        let _config = configured_speed_for_test("codex", "fast");
+        assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().speed.unwrap().current, "fast");
+        assert_eq!(speed_by_model(&db.conn, "codex").await["gpt-5.5"].as_ref().unwrap().current, "fast");
+        assert_eq!(predicted_speed(&db.conn, "codex", "gpt-5.5").await.as_deref(), Some("fast"));
+        assert_eq!(predicted_speed(&db.conn, "codex", "unknown").await, None);
+        assert_eq!(predicted_speed(&db.conn, "claude_code", "opus[1m]").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_config_speed_the_model_lacks_starts_at_its_default() {
+        let db = crate::db::test_helpers::fresh_in_memory_db().await;
+        let mut options = codex("agent", "default");
+        options.push(select("fast-mode", "speed", "fast", vec![value("off", "Standard", None), value("fast", "Fast", None)]));
+        remember_agent_report(&db.conn, "codex", &options).await;
+        let _config = configured_speed_for_test("codex", "ultrafast");
+        assert_eq!(for_new_session(&db.conn, "codex").await.unwrap().speed.unwrap().current, "off");
+        assert_eq!(speed_by_model(&db.conn, "codex").await["gpt-5.5"].as_ref().unwrap().current, "off");
+        assert_eq!(predicted_speed(&db.conn, "codex", "gpt-5.5").await, None);
     }
 
     #[tokio::test]

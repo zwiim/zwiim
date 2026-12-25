@@ -3053,6 +3053,11 @@ pub(crate) async fn with_start_defaults(
     if request.mode_id.is_none() {
         request.mode_id = crate::session_options::predicted_start(db, &name).await;
     }
+    // Likewise the speed its config starts it at, on the model it starts on.
+    let start_model = request.model.clone().or_else(|| options.model.as_ref().map(|m| m.current.clone()));
+    if let (None, Some(model)) = (&request.speed, start_model) {
+        request.speed = crate::session_options::predicted_speed(db, &name, &model).await;
+    }
     request
 }
 

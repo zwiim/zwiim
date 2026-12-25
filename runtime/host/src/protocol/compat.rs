@@ -1124,7 +1124,8 @@ use serde::{Deserialize, Serialize};
 /// `defaults.mode`. Capability `session.native_modes`. `SessionOptions.speed`
 /// is the agent's own speed choice for the current model (a choice like
 /// `effort`, under the agent's names; `null` when the model offers none), set
-/// with `OptionsRequest.speed`; `agent.list` entries carry `speed_by_model`. A
+/// with `OptionsRequest.speed`; `agent.list` entries carry `speed_by_model`,
+/// whose `current` (and a new session's) is the speed it starts at. A
 /// Host before this sends no `speed`, so clients show it only when present.
 pub const PROTOCOL_REVISION: u32 = 71;
 

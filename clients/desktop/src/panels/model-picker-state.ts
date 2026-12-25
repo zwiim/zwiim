@@ -169,13 +169,14 @@ export function thinkingFor(
 }
 
 /**
- * A new chat's speed: the one picked while the model offers it, else the agent's default (its first),
- * never the last chat's. `send` is the pick, the only speed a new chat asks for.
+ * A new chat's speed: the one picked while the model offers it, else the one the Host says a new chat
+ * starts at (`current`: the agent's own config's, else its default). `send` is the pick, the only speed
+ * a new chat asks for; the Host applies its own start speed.
  */
 export function startSpeed(offered: ChoiceOption | null, pick: string | undefined): { shown: ChoiceOption | null; send?: string } {
   if (!offered?.values.length) return { shown: null };
   const send = offered.values.some((v) => v.value === pick) ? pick : undefined;
-  return { shown: { ...offered, current: send ?? offered.values[0]!.value }, send };
+  return { shown: { ...offered, current: send ?? offered.current }, send };
 }
 
 /** What was picked for a new chat while viewing its agent; the rest comes from the agent and this client. */

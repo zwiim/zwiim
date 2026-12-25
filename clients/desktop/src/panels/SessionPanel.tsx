@@ -146,8 +146,8 @@ export function offeredAgents(agents: readonly AgentSummary[]): AgentSummary[] {
  * mode, or the default chosen in Settings), unless one it offers was picked;
  * only a pick is sent. Codex's plan switch is sent only when flipped. Fast mode, where the chosen model offers it (`fastOn`: as
  * last chosen there, else null), starts as picked, else as remembered. The
- * agent's own speed (`speedOn`: the chosen model's) starts at its default, the
- * first, and is sent only when picked.
+ * agent's own speed (`speedOn`: the chosen model's) starts where the Host says,
+ * and is sent only when picked.
  */
 export function newSessionOptions(
   advertised: SessionOptions,

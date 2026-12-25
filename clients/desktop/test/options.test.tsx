@@ -180,11 +180,12 @@ describe("new session options", () => {
     const speed = { current: "fast", values: [{ value: "off", label: "Standard", description: null }, { value: "fast", label: "Fast", description: null }] };
     const withSpeed = { ...codexOptions(), speed };
     const rem = { model: null, effort: null };
+    // The Host's start speed (here its prediction, Fast) is what shows.
     const plain = newSessionOptions(withSpeed, rem, {});
-    expect(plain.shown.speed?.current).toBe("off");
+    expect(plain.shown.speed?.current).toBe("fast");
     expect(plain.request.speed).toBeUndefined();
     expect(newSessionOptions(withSpeed, rem, { speed: "fast" }).request.speed).toBe("fast");
-    expect(newSessionOptions(withSpeed, rem, { speed: "fast" }).shown.speed?.current).toBe("fast");
+    expect(newSessionOptions(withSpeed, rem, { speed: "off" }).shown.speed?.current).toBe("off");
     expect(newSessionOptions(withSpeed, rem, { speed: "gone" }).request.speed).toBeUndefined();
     // The chosen model's own speeds; none on a model without them.
     const none = newSessionOptions(withSpeed, rem, { speed: "fast" }, undefined, undefined, undefined, () => null);
