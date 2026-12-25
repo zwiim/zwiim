@@ -875,7 +875,7 @@ describe("model picker", () => {
   it("searches every agent's models, groups them by agent and marks other agents as a new chat", () => {
     render(picker({ onAgent: vi.fn() }));
     open();
-    expect(search().getAttribute("placeholder")).toBe("Search");
+    expect(search().getAttribute("placeholder")).toBe("Search models, agents and settings");
     fireEvent.change(search(), { target: { value: "gpt" } });
     const results = screen.getByRole("listbox", { name: "Results" });
     expect(within(dialog()).queryByRole("group", { name: "Agents" })).toBeNull();

@@ -550,7 +550,7 @@ export function ModelPicker({
                 aria-activedescendant={activeId ?? undefined}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Search"
+                placeholder="Search models, agents and settings"
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
