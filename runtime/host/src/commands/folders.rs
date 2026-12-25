@@ -3603,6 +3603,24 @@ pub(crate) async fn unlock_worktree_checkout(
     Ok(())
 }
 
+/// `git worktree repair <worktree_path>`, run from `repo_path`, for a
+/// checkout git records at another path.
+pub(crate) async fn repair_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let repaired = crate::process::tokio_command("git")
+        .args(["worktree", "repair", worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    if !repaired.status.success() {
+        return Err(git_command_error("worktree repair", &repaired.stderr));
+    }
+    Ok(())
+}
+
 /// Where a removed worktree folder's conversations belong: the root repo folder
 /// it was created from, falling back to the caller's own root when the row has
 /// no recorded parent. `None` means there is nowhere safe to move them, and the
