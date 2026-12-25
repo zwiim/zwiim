@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent, type RefObject } from "react";
 import {
   buildSidebarTree,
   groupOf,
@@ -112,6 +112,8 @@ export function useLayoutMoves(args: {
   const sending = useRef(false);
   const [over, setOver] = useState<LayoutTarget | null>(null);
   const dragging = useRef<{ source: LayoutRef; label: string } | null>(null);
+  // The row being dragged, as state, so what it carries can look picked up with it.
+  const [lifted, setLifted] = useState<LayoutRef | null>(null);
   const refocus = useRef<string | null>(null);
 
   const pending = write?.layout ?? null;
@@ -146,6 +148,7 @@ export function useLayoutMoves(args: {
 
   function endDrag() {
     dragging.current = null;
+    setLifted(null);
     setOver(null);
   }
 
@@ -217,6 +220,8 @@ export function useLayoutMoves(args: {
     canDrag,
     /** Where the drag in progress would land. */
     over,
+    /** The row the drag in progress carries. */
+    lifted,
     move,
     /**
      * Make a group and move into it, two writes. It makes nothing mid-write,
@@ -237,14 +242,21 @@ export function useLayoutMoves(args: {
       const target = latest && stepTarget(latest, source, by);
       if (target) void move(source, label, target, { focus: true });
     },
-    dragProps(source: LayoutRef, label: string) {
+    /** `block`: what moves with the row (a repository and its worktrees), drawn as the drag's image. */
+    dragProps(source: LayoutRef, label: string, block?: RefObject<HTMLElement | null>) {
       return {
         draggable: canDrag,
         onDragStart(e: DragEvent<HTMLElement>) {
           dragging.current = { source, label };
+          setLifted(source);
           // WebKit starts no drag without data. Over a row only `dragging` is read.
           e.dataTransfer.setData("text/plain", label);
           e.dataTransfer.effectAllowed = "move";
+          const image = block?.current;
+          if (image && image !== e.currentTarget && e.dataTransfer.setDragImage) {
+            const at = image.getBoundingClientRect();
+            e.dataTransfer.setDragImage(image, e.clientX - at.left, e.clientY - at.top);
+          }
         },
         onDragEnd: endDrag,
       };

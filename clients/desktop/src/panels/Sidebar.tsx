@@ -1234,10 +1234,16 @@ function WorkspaceRow(props: RowProps) {
   const label = isRoot ? (w.alias ?? w.name) : worktreeLabel(w);
   const movable = moves.canMove && !w.removed;
   const line = lineAt(moves.over, source);
+  // A repository being dragged takes its worktrees with it, so they look picked up together: one block in
+  // the selected row's fill, which is also the drag's image. A state change, not motion.
+  const block = useRef<HTMLDivElement>(null);
+  const lifted = isRoot && moves.lifted?.kind === "workspace" && moves.lifted.id === w.workspace_id;
 
   return (
     <div
-      className="relative"
+      ref={block}
+      className={cn("relative rounded-md transition-colors", lifted && "bg-sidebar-accent")}
+      data-lifted={lifted || undefined}
       data-testid={`workspace-${w.workspace_id}`}
       {...(!w.removed &&
         moves.dropProps(isRoot ? repositoryZone(source, props.grouped ?? false) : worktreeZone(source)))}
@@ -1250,7 +1256,7 @@ function WorkspaceRow(props: RowProps) {
           props.fresh === w.workspace_id && "motion-safe:animate-line-flash motion-reduce:animate-fade-in",
           movable && moves.canDrag && "cursor-grab",
         )}
-        {...(!w.removed && moves.dragProps(source, label))}
+        {...(!w.removed && moves.dragProps(source, label, isRoot ? block : undefined))}
       >
         {movable && moves.canDrag && <DragGrip />}
         {isRoot &&

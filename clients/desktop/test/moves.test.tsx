@@ -132,6 +132,36 @@ describe("dragging in the sidebar", () => {
     expect(data.effectAllowed).toBe("move");
   });
 
+  it("lifts a repository with its worktrees as one block while it is dragged", async () => {
+    await mount(
+      host({ entries: [flat("api", ["wt"]), flat("web")] }, [repo("api"), worktree("wt", "api"), repo("web")]),
+    );
+    const block = screen.getByTestId("workspace-api");
+    expect(block.hasAttribute("data-lifted")).toBe(false);
+    const data = { ...dataTransfer(), setDragImage: vi.fn() };
+    fireEvent.dragStart(repoRow("api"), { dataTransfer: data });
+    await tick();
+    // The repository's row and its worktrees share one fill, and the drag's image is the whole block.
+    expect(block.getAttribute("data-lifted")).toBe("true");
+    expect(block.className).toContain("bg-sidebar-accent");
+    expect(block.contains(screen.getByTestId("workspace-wt"))).toBe(true);
+    expect(data.setDragImage).toHaveBeenCalledWith(block, expect.any(Number), expect.any(Number));
+    expect(screen.getByTestId("workspace-web").hasAttribute("data-lifted")).toBe(false);
+    fireEvent.dragEnd(repoRow("api"));
+    await tick();
+    expect(block.hasAttribute("data-lifted")).toBe(false);
+    expect(block.className).not.toContain("bg-sidebar-accent");
+  });
+
+  it("lifts a worktree alone", async () => {
+    await mount(
+      host({ entries: [flat("api", ["wt", "wt2"])] }, [repo("api"), worktree("wt", "api"), worktree("wt2", "api")]),
+    );
+    fireEvent.dragStart(repoRow("wt"), { dataTransfer: dataTransfer() });
+    await tick();
+    expect(document.querySelector("[data-lifted]")).toBeNull();
+  });
+
   it("drops into the middle of a group, outlined, with no brand fill", async () => {
     const t = host({ entries: [group("g1", "backend", "api"), flat("web"), flat("cli")] });
     await mount(t);
