@@ -1491,6 +1491,12 @@ export function liftCard(block: HTMLElement, e: DragEvent<HTMLElement>) {
     el.removeAttribute("data-testid");
     el.removeAttribute("id");
   }
+  // A copied entrance animation restarts from transparent, and the snapshot is
+  // taken on its first frame: the worktree rows would come out blank.
+  for (const el of [copy, ...copy.querySelectorAll<HTMLElement>("*")]) {
+    el.style.animation = "none";
+    el.style.transition = "none";
+  }
   copy.className = "";
   const card = document.createElement("div");
   card.className =

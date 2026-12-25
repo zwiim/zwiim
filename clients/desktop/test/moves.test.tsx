@@ -161,6 +161,8 @@ describe("dragging in the sidebar", () => {
     // A copy: no test ids, hidden from assistive technology, and gone with the drag.
     expect(image.querySelector("[data-testid]")).toBeNull();
     expect(image.getAttribute("aria-hidden")).toBe("true");
+    // An entrance animation copied into the image would start it transparent.
+    for (const el of image.querySelectorAll<HTMLElement>("[class*='animate-']")) expect(el.style.animation).toBe("none");
     expect(image.isConnected).toBe(true);
     expect(screen.getByTestId("workspace-web").hasAttribute("data-lifted")).toBe(false);
     fireEvent.dragEnd(repoRow("api"));
