@@ -1450,7 +1450,8 @@ function WorkspaceRow(props: RowProps) {
       {removing && isRoot && (
         <RemoveRepository
           workspace={w}
-          folders={worktrees.filter((n) => !n.workspace.removed || n.workspace.checkout_kept === true).length}
+          live={worktrees.filter((n) => !n.workspace.removed).length}
+          hidden={worktrees.filter((n) => n.workspace.removed && n.workspace.checkout_kept === true).length}
           onClose={() => setRemoving(false)}
         />
       )}

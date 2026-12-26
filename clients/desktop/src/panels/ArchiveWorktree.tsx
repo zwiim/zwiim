@@ -36,21 +36,30 @@ export function useKeepFolder(): boolean {
 }
 
 /**
- * A "Delete the folder" switch, asked only when `asked`: on, as the Host's `git.archive_deletes_checkout` is when
- * unset, until the setting (read once per dialog) says otherwise; then the person's choice.
+ * A "Delete the folder" switch, asked only when `asked`: as the Host's `git.archive_deletes_checkout` says (on when
+ * unset), read once per dialog, then the person's choice. Not `ready` until either: nothing is deleted on a guess. A
+ * setting that can't be read starts it off, which loses nothing.
  */
-export function useDeleteFolders(asked: boolean): [boolean, (on: boolean) => void] {
+export function useDeleteFolders(asked: boolean): { on: boolean; ready: boolean; choose(on: boolean): void } {
   const controller = useController();
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
   const [on, setOn] = useState(true);
+  const [settled, setSettled] = useState(false);
   const chose = useRef(false);
   useEffect(() => {
-    if (!asked || !gitSettings) return;
+    if (!asked) return;
     let live = true;
-    controller.client.request("settings.get", {}).then(
-      (s) => live && !chose.current && setOn(s.values["git.archive_deletes_checkout"] !== false),
-      () => {},
-    );
+    const settle = (value: boolean) => {
+      if (!live) return;
+      if (!chose.current) setOn(value);
+      setSettled(true);
+    };
+    if (!gitSettings) settle(false);
+    else
+      controller.client.request("settings.get", {}).then(
+        (s) => settle(s.values["git.archive_deletes_checkout"] !== false),
+        () => settle(false),
+      );
     return () => {
       live = false;
     };
@@ -58,8 +67,9 @@ export function useDeleteFolders(asked: boolean): [boolean, (on: boolean) => voi
   function choose(value: boolean) {
     chose.current = true;
     setOn(value);
+    setSettled(true);
   }
-  return [on, choose];
+  return { on, ready: !asked || settled, choose };
 }
 
 /** What becomes of the worktree's pull request: archiving never touches it. */
@@ -108,7 +118,8 @@ export function ArchiveWorktree({
     if (merged && !chose) setDeleteBranch(true);
   }, [merged, chose]);
   const [settingDeletes, setSettingDeletes] = useState(false);
-  const [deleteFolder, setDeleteFolder] = useDeleteFolders(keepable);
+  const folderSwitch = useDeleteFolders(keepable);
+  const deleteFolder = folderSwitch.on;
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [pushing, setPushing] = useState(false);
@@ -293,7 +304,7 @@ export function ArchiveWorktree({
             </div>
             <Switch
               checked={deleteFolder}
-              onChange={setDeleteFolder}
+              onChange={folderSwitch.choose}
               label="Delete the folder"
               disabled={pending}
             />
@@ -354,7 +365,7 @@ export function ArchiveWorktree({
         <Button
           size="sm"
           variant="destructive"
-          disabled={pending || loading || unlisted || !online}
+          disabled={pending || loading || unlisted || !folderSwitch.ready || !online}
           onClick={() => void archive()}
         >
           {pending && <Loader2 className="animate-spin" />}

@@ -112,6 +112,8 @@ function treeHost() {
     worktree("gone0000", { removed: true, branch: null }),
   ];
   t.handlers["session.list"] = (p) => sessions[p.workspace_id] ?? [];
+  // The archive setting unset: it deletes.
+  t.handlers["settings.get"] = () => ({ values: {} });
   return { t, sessions };
 }
 
@@ -699,6 +701,36 @@ describe("worktree removal", () => {
     expect(removes).toEqual([{ workspace_id: "a1b2c3d4", keep_checkout: true }]);
   });
 
+  it("waits for the setting before archiving, and keeps the folder when it can't be read", async () => {
+    const { t, removes } = archiveHost([], 0);
+    let answer: (v: unknown) => void = () => {};
+    t.handlers["settings.get"] = () => new Promise((resolve) => (answer = resolve));
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    const button = () => within(dialog).getByRole("button", { name: "Archive" }) as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+    answer({ values: {} });
+    await tick();
+    expect(button().disabled).toBe(false);
+    cleanup();
+
+    const failing = archiveHost([], 0);
+    failing.t.handlers["settings.get"] = () => {
+      throw new ZwiimClientError("internal", "boom", 500);
+    };
+    await mount(failing.t, () => <Sidebar {...sidebarProps()} />);
+    fireEvent.click(screen.getByTitle("Archive worktree"));
+    await tick();
+    const again = screen.getByRole("alertdialog");
+    expect(within(again).getByRole("switch", { name: "Delete the folder" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(again).getByRole("button", { name: "Archive" }));
+    await tick();
+    expect(failing.removes).toEqual([{ workspace_id: "a1b2c3d4", keep_checkout: true }]);
+    expect(removes).toEqual([]);
+  });
+
   it("starts the folder switch from the setting", async () => {
     const { t, removes } = archiveHost([], 0);
     t.handlers["settings.get"] = () => ({ values: { "git.archive_deletes_checkout": false } });
@@ -1005,7 +1037,7 @@ describe("repository menu", () => {
     // The live and the hidden worktree; the deleted one is not counted.
     const folders = within(dialog).getByRole("switch", { name: "Delete the folders" });
     expect(folders.getAttribute("aria-checked")).toBe("true");
-    expect(dialog.textContent).toContain("Deletes its 2 worktree folders, archived ones too, from this Mac.");
+    expect(dialog.textContent).toContain("Deletes its 2 worktree folders, the archived one too, from this Mac.");
     expect(document.activeElement?.textContent).toBe("Cancel");
     expect(params).toEqual([]);
 
@@ -1039,7 +1071,8 @@ describe("repository menu", () => {
     expect(dialog.textContent).toContain("Hides its worktree, with every file kept, so you can restore it.");
     // On for this one: said so to the Host, over its setting.
     fireEvent.click(folders);
-    expect(dialog.textContent).toContain("Deletes its worktree folder, archived ones too, from this Mac.");
+    // None archived here: none is named.
+    expect(dialog.textContent).toContain("Deletes its worktree folder from this Mac.");
     fireEvent.click(folders);
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await tick();
@@ -1060,9 +1093,105 @@ describe("repository menu", () => {
     await tick();
     const dialog = screen.getByRole("alertdialog", { name: "Remove repo?" });
     expect(within(dialog).queryByRole("switch")).toBeNull();
+    expect(dialog.textContent).toContain("Its worktree is archived.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await tick();
     expect(params).toEqual([{ workspace_id: "root" }]);
+  });
+
+  it("says when only archived worktrees go, and never forces past running work with the switch on", async () => {
+    const { t } = treeHost();
+    t.handlers["workspace.list"] = () => [root, worktree("kept0000", { removed: true, checkout_kept: true })];
+    const params: unknown[] = [];
+    t.handlers["workspace.remove"] = (p) => {
+      params.push(p);
+      throw new ZwiimClientError("workspace_busy", "busy", 409, { live_sessions: 1, terminals: 0 });
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await tick();
+    const dialog = screen.getByRole("alertdialog", { name: "Remove repo?" });
+    expect(dialog.textContent).toContain("Deletes its archived worktree folder from this Mac.");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Delete the folders" }));
+    expect(dialog.textContent).toContain("Its archived worktree stays hidden, with every file kept.");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Delete the folders" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await tick();
+    expect(dialog.textContent).toContain("1 agent running — stop it to remove.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await tick();
+    expect(params).toEqual([
+      { workspace_id: "root", keep_checkout: false },
+      { workspace_id: "root", keep_checkout: false },
+    ]);
+  });
+
+  it("drops the discard once the folders are kept after a dirty refusal", async () => {
+    const { t } = treeHost();
+    const params: unknown[] = [];
+    t.handlers["workspace.remove"] = (p) => {
+      params.push(p);
+      if (!p.force && !p.keep_checkout) throw new ZwiimClientError("workspace_dirty", "dirty", 409, { changes: 2 });
+      return { workspace_id: "root", archived_worktrees: ["a1b2c3d4"] };
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await tick();
+    const dialog = screen.getByRole("alertdialog", { name: "Remove repo?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await tick();
+    expect(within(dialog).getByRole("button", { name: "Discard 2 changes and remove" })).toBeTruthy();
+    // Kept instead: nothing is lost, so nothing is forced.
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Delete the folders" }));
+    expect(dialog.textContent).not.toContain("will be lost");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await tick();
+    expect(params).toEqual([
+      { workspace_id: "root", keep_checkout: false },
+      { workspace_id: "root", keep_checkout: true },
+    ]);
+  });
+
+  it("waits for the setting before removing, and keeps the folders when it can't be read", async () => {
+    const { t } = treeHost();
+    let answer: (v: unknown) => void = () => {};
+    t.handlers["settings.get"] = () => new Promise((resolve) => (answer = resolve));
+    const params: unknown[] = [];
+    t.handlers["workspace.remove"] = (p) => {
+      params.push(p);
+      return { workspace_id: "root", archived_worktrees: ["a1b2c3d4"] };
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await tick();
+    const dialog = screen.getByRole("alertdialog", { name: "Remove repo?" });
+    const button = () => within(dialog).getByRole("button", { name: "Remove" }) as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+    answer({ values: { "git.archive_deletes_checkout": true } });
+    await tick();
+    expect(button().disabled).toBe(false);
+    cleanup();
+
+    const failing = treeHost().t;
+    failing.handlers["settings.get"] = () => {
+      throw new ZwiimClientError("internal", "boom", 500);
+    };
+    failing.handlers["workspace.remove"] = (p) => {
+      params.push(p);
+      return { workspace_id: "root", archived_worktrees: ["a1b2c3d4"] };
+    };
+    await mount(failing, () => <Sidebar {...sidebarProps()} />);
+    openActions();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await tick();
+    const again = screen.getByRole("alertdialog", { name: "Remove repo?" });
+    expect(within(again).getByRole("switch", { name: "Delete the folders" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(within(again).getByRole("button", { name: "Remove" }));
+    await tick();
+    expect(params).toEqual([{ workspace_id: "root", keep_checkout: true }]);
   });
 
   it("says a repository without worktrees keeps its folder, and never forces past running work", async () => {
@@ -1088,7 +1217,11 @@ describe("repository menu", () => {
     expect(dialog.textContent).toContain("2 agents running, 1 terminal open — stop them to remove.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
     await tick();
-    expect(params).toEqual([{ workspace_id: "root" }, { workspace_id: "root" }]);
+    // Said anyway, in case the Host knows of one: kept, never deleted unasked.
+    expect(params).toEqual([
+      { workspace_id: "root", keep_checkout: true },
+      { workspace_id: "root", keep_checkout: true },
+    ]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
