@@ -452,3 +452,37 @@ export function DeleteHiddenWorktree({
     </Dialog>
   );
 }
+
+/** Over an archived worktree's sessions: they're read-only, and a hidden one has Restore. */
+export function ArchivedBanner({ workspace }: { workspace: WorkspaceInfo }) {
+  const online = useOnline();
+  const [error, setError] = useState<string | null>(null);
+  const restoring = useRestoreWorktree(setError);
+  const restorable = workspace.checkout_kept === true && restoring.offered;
+  return (
+    <div className="text-muted-foreground flex items-center gap-2 border-b px-5 py-1.5 text-xs">
+      <p className="min-w-0 flex-1" role="status" data-testid="removed-banner">
+        {restorable
+          ? "This worktree is archived and hidden — its sessions are read-only."
+          : "This worktree was archived — its sessions are read-only."}
+      </p>
+      {error && (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      {restorable && (
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="restore-worktree"
+          disabled={restoring.pending || !online}
+          onClick={() => void restoring.restore(workspace.workspace_id)}
+        >
+          {restoring.pending && <Loader2 className="animate-spin" />}
+          Restore
+        </Button>
+      )}
+    </div>
+  );
+}

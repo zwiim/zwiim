@@ -2272,6 +2272,70 @@ describe("start on a current Host", () => {
     c.dispose();
   });
 
+  describe("an archived worktree's banner", () => {
+    /** `currentHost` with t3 archived (hidden when `kept`), holding session s3. */
+    function archivedHost(kept: boolean) {
+      const t3 = { ...worktree("t3", "r2"), removed: true, checkout_kept: kept };
+      let list = [ws("r1"), ws("r2"), worktree("t1", "r2"), t3];
+      const t = currentHost(list);
+      t.handlers["workspace.list"] = () => list;
+      const sessions = t.handlers["session.list"]!;
+      t.handlers["session.list"] = (p) => (p.workspace_id === "t3" ? [session("s3", "2026-10-04T00:00:00Z")] : sessions(p));
+      t.handlers["workspace.restore_worktree"] = () => {
+        const live = { ...t3, removed: false, checkout_kept: false };
+        list = list.map((w) => (w.workspace_id === "t3" ? live : w));
+        return live;
+      };
+      return t;
+    }
+    async function openArchived() {
+      // Remembered from an earlier mount, t3 is open already.
+      const fold = screen.getByRole("button", { name: "1 archived" });
+      if (fold.getAttribute("aria-expanded") !== "true") fireEvent.click(fold);
+      fireEvent.click(screen.getByText("zwiim/t3"));
+      await tick();
+    }
+
+    it("restores a hidden worktree from its banner", async () => {
+      const t = archivedHost(true);
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await openArchived();
+      expect(screen.getByTestId("removed-banner").textContent).toContain(
+        "This worktree is archived and hidden — its sessions are read-only.",
+      );
+      fireEvent.click(screen.getByTestId("restore-worktree"));
+      await tick();
+      expect(t.calls.filter((x) => x.op === "workspace.restore_worktree").map((x) => x.params)).toEqual([
+        { workspace_id: "t3" },
+      ]);
+      expect(screen.queryByTestId("removed-banner")).toBeNull();
+      c.dispose();
+    });
+
+    it("offers no Restore for a deleted worktree, nor on a Host that can't restore", async () => {
+      const t = archivedHost(false);
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await openArchived();
+      expect(screen.getByTestId("removed-banner").textContent).toBe(
+        "This worktree was archived — its sessions are read-only.",
+      );
+      expect(screen.queryByTestId("restore-worktree")).toBeNull();
+      c.dispose();
+      cleanup();
+
+      const old = archivedHost(true);
+      old.handlers["host.hello"] = () =>
+        hostHello({ capabilities: CLIENT_CAPABILITIES.filter((x) => x !== "workspace.restore_worktree") });
+      const c2 = await mount(old, <Workbench bridge={bridge()} />);
+      await openArchived();
+      expect(screen.getByTestId("removed-banner").textContent).toBe(
+        "This worktree was archived — its sessions are read-only.",
+      );
+      expect(screen.queryByTestId("restore-worktree")).toBeNull();
+      c2.dispose();
+    });
+  });
+
   describe("sessions that ran in the repository folder", () => {
     const tabs = () => screen.getByRole("navigation", { name: "Open tabs" });
     const continueButton = () => screen.getByRole("button", { name: "Continue in a new worktree" });
