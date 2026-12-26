@@ -10,6 +10,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { KEEP_FOLDER_REVISION } from "@/constants";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
@@ -22,9 +23,6 @@ const SHOWN_FILES = 8;
 
 /** How many commits the unpushed count reads; past it the dialog says "100+". */
 const LOG_LIMIT = 100;
-
-/** The Host revision that can archive a worktree and keep its folder (`keep_checkout`). */
-const KEEP_FOLDER_REVISION = 72;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

@@ -1,12 +1,14 @@
 // The Git & GitHub page: the host's GitHub sign-in, how the host names the
-// branches it makes and whether removing a worktree takes its branch with it,
+// branches it makes, whether removing a worktree takes its branch with it and
+// whether archiving one deletes its folder,
 // whether a plain `git push` sets its upstream, and whether a pull request
 // offers Auto-merge. The host keeps all but the last, so a worktree made from
 // a phone is named the same way as one made here; Auto-merge is this
 // computer's own.
 
 import { GithubSettings } from "@/panels/Github";
-import { useOnline } from "@/lib/host-context";
+import { KEEP_FOLDER_REVISION } from "@/constants";
+import { useHost, useOnline } from "@/lib/host-context";
 import { autoMergeButton, rememberAutoMergeButton } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { Input } from "@/components/ui/input";
@@ -55,6 +57,7 @@ function GitRows({
   autoMerge: boolean;
 }) {
   const online = useOnline();
+  const keepable = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
   const { values, error, update } = useHostSettings();
   const hostRows = gitSettings || pushSettings;
   if (hostRows && !values) return <LoadError error={error} />;
@@ -75,6 +78,19 @@ function GitRows({
             disabled={!online}
             onChange={(on) => update({ "git.delete_branch_on_remove": on })}
           />
+          {keepable && (
+            <SwitchRow
+              setting={{
+                id: "archive-deletes-checkout",
+                title: "Delete the folder when archiving a worktree",
+                description: "Off hides it instead, with every file kept on this Mac, so you can restore it.",
+              }}
+              testId="archive-deletes-checkout"
+              checked={values["git.archive_deletes_checkout"] !== false}
+              disabled={!online}
+              onChange={(on) => update({ "git.archive_deletes_checkout": on ? null : false })}
+            />
+          )}
         </>
       )}
       {((pushSettings && values) || autoMerge) && <SettingGroup title="Pushing and merging" />}

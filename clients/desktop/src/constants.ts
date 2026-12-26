@@ -6,6 +6,8 @@ export const PAIR_ASKS = "wants to connect to this Mac";
 
 /** The Host revision that clears a browser profile and opens the sign-in window. */
 export const BROWSER_PROFILE_REVISION = 68;
+/** The Host revision that can archive a worktree and keep its folder (`keep_checkout`). */
+export const KEEP_FOLDER_REVISION = 72;
 /** The chat column beside an expanded browser, in a worktree or a chat. */
 export const WIDE_CHAT = 400;
 
