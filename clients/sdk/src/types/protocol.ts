@@ -3613,8 +3613,8 @@ export interface Operations {
    * Remove a repository and archive its worktrees. Its terminals and idle agents are stopped; an agent
    * at work in it or a worktree refuses it with `workspace_busy`, naming its sessions.
    * `keep_checkout` (revision 74) overrides `git.archive_deletes_checkout`: true hides the worktrees
-   * and keeps their checkouts, false deletes them, the hidden ones too. The repository's own folder
-   * is never touched.
+   * and keeps their checkouts, false deletes them, the hidden ones too. Absent, the setting decides
+   * for the live ones and hidden ones stay. The repository's own folder is never touched.
    */
   "workspace.remove": [{ workspace_id: string; force?: boolean; keep_checkout?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];

@@ -522,7 +522,8 @@ export class HostController {
    * adding the folder again brings back the same workspace with its sessions.
    * Refused like `removeWorktree`, before anything is archived; the host feed
    * then drops the root and its worktrees. `keep_checkout` (revision 74):
-   * false deletes the worktrees' folders, hidden ones too.
+   * false deletes the worktrees' folders, hidden ones too; only `false`
+   * deletes hidden ones.
    */
   async removeWorkspace(
     workspace_id: string,
