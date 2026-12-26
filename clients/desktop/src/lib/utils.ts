@@ -17,3 +17,8 @@ const twMerge = extendTailwindMerge({ extend: { theme: mergeTheme } });
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
+
+/** "1 change", "3 changes": `n` and the word for it. */
+export function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

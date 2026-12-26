@@ -50,7 +50,6 @@ import {
   type LayoutRef,
   type SidebarEntry,
   type WorkspaceGroup,
-  type WorkspaceBusyDetails,
   type WorkspaceInfo,
   type WorkspaceInspection,
   type WorkspaceNode,
@@ -75,7 +74,7 @@ import { rememberSidebarFolds, sidebarFolds, type SidebarFolds } from "@/lib/pre
 import { usePresence } from "@/lib/presence";
 import { useShortcut } from "@/lib/shortcuts";
 import { WorkingMark } from "@/components/WorkingMark";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { focusMenu, moveMenuFocus } from "./ControlCenter";
 import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./GithubCloneDialog";
@@ -151,18 +150,6 @@ export function backToTrigger(e: React.MouseEvent, root: HTMLElement | null) {
 /** The `+` menu's items, as the account menu's. */
 const MENU_ITEM =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** "2 agents running, 1 terminal open — stop them to archive." */
-export function busyMessage(d: WorkspaceBusyDetails, verb = "archive"): string {
-  const parts = [
-    d.live_sessions > 0 && `${plural(d.live_sessions, "agent", "agents")} running`,
-    d.terminals > 0 && `${plural(d.terminals, "terminal", "terminals")} open`,
-  ].filter(Boolean);
-  const one = d.live_sessions + d.terminals === 1;
-  return `${parts.join(", ") || "Work is still running"} — stop ${one ? "it" : "them"} to ${verb}.`;
-}
 
 /**
  * The workspaces a click on their row selects, top to bottom as the sidebar

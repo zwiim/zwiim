@@ -4,7 +4,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { foldFinishedTurns } from "@/lib/prefs";
 import type { ActivityKind } from "@/lib/tools";
 import { usePref } from "@/lib/use-pref";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { KIND_ICONS } from "./ActivityRow";
 import { Collapse } from "./Collapse";
 import { useKeptState } from "./kept";
@@ -17,8 +17,6 @@ export interface FoldCounts {
   /** Tool calls and sub-agents by kind, in the order the line shows them. */
   kinds: Partial<Record<ActivityKind, number>>;
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** "10 tool calls · 2 messages", "12 tool calls · 3 agents · 3 messages": the parts there are; a sub-agent counts as an agent, never as a tool call. */
 export function foldText({ tools, agents, messages }: Pick<FoldCounts, "tools" | "agents" | "messages">): string {

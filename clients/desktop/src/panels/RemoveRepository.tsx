@@ -7,9 +7,8 @@ import { Switch } from "@/components/ui/switch";
 import { DELETE_FOLDERS, REMOVE_FOLDERS_REVISION } from "@/constants";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { Item, useDeleteFolders } from "./ArchiveWorktree";
-import { busyMessage } from "./Sidebar";
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+import { plural } from "@/lib/utils";
+import { busyMessage } from "./removal-copy";
 
 /**
  * Removing a repository from Zwiim, asked as a worktree's archive is: a plain request first, then the Host's

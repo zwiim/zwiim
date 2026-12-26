@@ -14,17 +14,16 @@ import { KEEP_FOLDER_REVISION, RESTORE_LABEL } from "@/constants";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { statusLabel } from "./git/status";
-import { busyMessage, worktreeLabel } from "./Sidebar";
+import { busyMessage } from "./removal-copy";
+import { worktreeLabel } from "./Sidebar";
 
 /** How many uncommitted files the dialog names before "and N more". */
 const SHOWN_FILES = 8;
 
 /** How many commits the unpushed count reads; past it the dialog says "100+". */
 const LOG_LIMIT = 100;
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The red button: plain Archive, or the uncommitted changes it throws away (v29). */
 export function archiveLabel(changes: number): string {

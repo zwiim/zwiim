@@ -12,7 +12,8 @@ import {
 import { HostProvider } from "@/lib/host-context";
 import { DiffPanel, uncommittedPaths } from "@/panels/DiffPanel";
 import { SessionPanel } from "@/panels/SessionPanel";
-import { busyMessage, removalNote, Sidebar, type SidebarProps } from "@/panels/Sidebar";
+import { removalNote, Sidebar, type SidebarProps } from "@/panels/Sidebar";
+import { busyMessage } from "@/panels/removal-copy";
 import { orderedBranches } from "@/panels/BasePicker";
 import { fetchLine } from "@/panels/NewWorktree";
 import { OpenSettingsContext } from "@/settings/open";
