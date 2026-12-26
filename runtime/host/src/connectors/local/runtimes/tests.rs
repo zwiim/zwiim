@@ -791,8 +791,8 @@ async fn three_drops_then_paused() {
     let archive = node_archive(100_000);
     let total = archive.len();
     let fixture = Fixture::start(archive.clone()).await;
-    // The first try and the three retries all drop.
-    fixture.drop_after(&[total / 4; 4]);
+    // The first try and the three retries all drop, short of the end.
+    fixture.drop_after(&[total / 5; 4]);
     let root = tempfile::tempdir().unwrap();
     let runtimes = fixture.runtimes(root.path(), &sha256_hex(&archive));
 
