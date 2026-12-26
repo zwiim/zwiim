@@ -1551,8 +1551,8 @@ pub struct WorkspaceRemoveParams {
     #[serde(default)]
     pub force: bool,
     /// Hide the worktrees and keep their checkouts on disk; `false` deletes
-    /// them, the hidden ones too. The `git.archive_deletes_checkout` setting
-    /// decides when absent.
+    /// them, the hidden ones too. When absent the `git.archive_deletes_checkout`
+    /// setting decides for the live ones, and hidden ones stay as they are.
     #[serde(default)]
     pub keep_checkout: Option<bool>,
 }
@@ -1583,6 +1583,8 @@ pub async fn workspace_remove(
             p.force,
             delete_branch,
             keep_checkout,
+            // Only when asked: an older client never meant to.
+            p.keep_checkout == Some(false),
         )
         .await?,
     ))

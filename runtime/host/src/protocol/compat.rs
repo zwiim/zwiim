@@ -1152,13 +1152,15 @@ use serde::{Deserialize, Serialize};
 /// port may change. Capability `workspace.restore_worktree`.
 ///
 /// 74 (remove a repository, deleting its folders): `workspace.remove` takes
-/// `keep_checkout`, over the `git.archive_deletes_checkout` setting. False,
-/// its hidden worktrees are deleted for good too, after the live ones, their
-/// uncommitted changes added to `workspace_dirty` without `force` and their
-/// agents to `workspace_busy`, all checked before anything changes; the reply
-/// gains `deleted_worktrees`, their ids. The repository's own folder, and any
-/// worktree row at or inside it, is never deleted. Older clients ignore the
-/// field.
+/// `keep_checkout`, over the `git.archive_deletes_checkout` setting. Only
+/// `false` deletes its hidden worktrees for good too, after the live ones,
+/// their uncommitted changes added to `workspace_dirty` without `force` and
+/// their agents to `workspace_busy`, all checked before anything changes;
+/// absent, the setting decides for the live ones and hidden ones stay. The
+/// reply gains `deleted_worktrees`, their ids. A hidden worktree git doesn't
+/// register for the repository (after `git worktree repair`) is left, and so
+/// is the repository's own folder and any worktree row at or inside it.
+/// Older clients ignore the field.
 pub const PROTOCOL_REVISION: u32 = 74;
 
 /// Oldest client revision this Host serves. Raise only after a release that

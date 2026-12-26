@@ -1414,14 +1414,46 @@ pub async fn remove_worktree_discarding(
     keep_checkout: bool,
 ) -> Result<WorktreeRemoved, ZwiimError> {
     let (wt, _) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
+    if wt.parent_id.is_none() {
+        return Err(ZwiimError::invalid_input(
+            "Only worktree workspaces can be removed",
+        ));
+    }
+    let _exclusive = gate(wt.id).write_owned().await;
+    remove_worktree_held(
+        db,
+        emitter,
+        connections,
+        terminals,
+        workspace_id,
+        force,
+        discard,
+        delete_branch,
+        keep_checkout,
+    )
+    .await
+}
+
+/// [`remove_worktree_discarding`], its caller holding the worktree's gate.
+#[allow(clippy::too_many_arguments)]
+async fn remove_worktree_held(
+    db: &AppDatabase,
+    emitter: &EventEmitter,
+    connections: &ConnectionManager,
+    terminals: &TerminalManager,
+    workspace_id: &str,
+    force: bool,
+    discard: Option<&[String]>,
+    delete_branch: Option<&GitHost<'_>>,
+    keep_checkout: bool,
+) -> Result<WorktreeRemoved, ZwiimError> {
+    // Re-read under the gate: a concurrent removal may have finished first.
+    let (wt, registered_branch) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let Some(root_id) = wt.parent_id else {
         return Err(ZwiimError::invalid_input(
             "Only worktree workspaces can be removed",
         ));
     };
-    let _exclusive = gate(wt.id).write_owned().await;
-    // Re-read under the gate: a concurrent removal may have finished first.
-    let (wt, registered_branch) = resolve_removable(&db.conn, workspace_id, keep_checkout).await?;
     let hidden = wt.deleted_at.is_some();
     // A checkout already gone has nothing to keep: it is deleted instead.
     let keep_checkout = keep_checkout && has_checkout(&wt.path);
@@ -1727,14 +1759,16 @@ pub struct WorkspaceRemoved {
 /// Refuses before archiving anything: `workspace_busy` while an agent works
 /// (mid-turn or waiting on the person) in the root or any of its worktrees,
 /// `invalid_input` while a to-do task works in one, and, without `force`,
-/// `workspace_dirty` with the worktrees' uncommitted changes added up. Holds the root's gate throughout, so nothing
-/// starts there meanwhile; its terminals are killed and idle agents stopped.
+/// `workspace_dirty` with the worktrees' uncommitted changes added up. Holds
+/// the root's gate and each worktree's throughout, so nothing starts in any of
+/// them meanwhile; their terminals are killed and idle agents stopped.
 ///
 /// With `keep_checkout` the worktrees are hidden, so their changes never
-/// refuse it, and worktrees already archived are left as they are. Without it
-/// the hidden ones are deleted for good too, after the live ones, their
-/// changes and agents checked with theirs before anything changes. Never one
-/// at the repository's own folder or inside it.
+/// refuse it. Worktrees already archived are left as they are unless
+/// `delete_hidden` (with `keep_checkout` false): then the hidden ones are
+/// deleted for good too, after the live ones, their changes and agents
+/// checked with theirs before anything changes. Never one git doesn't
+/// register for the repository, nor one at its own folder or inside it.
 #[allow(clippy::too_many_arguments)]
 pub async fn remove(
     db: &AppDatabase,
@@ -1745,6 +1779,7 @@ pub async fn remove(
     force: bool,
     delete_branch: Option<&GitHost<'_>>,
     keep_checkout: bool,
+    delete_hidden: bool,
 ) -> Result<WorkspaceRemoved, ZwiimError> {
     let root = resolve(&db.conn, workspace_id).await?;
     if root.parent_id.is_some() {
@@ -1755,18 +1790,25 @@ pub async fn remove(
     let _exclusive = gate(root.id).write_owned().await;
     // Re-read under the gate: a concurrent removal may have finished first.
     let root = resolve(&db.conn, workspace_id).await?;
-    let worktrees = folder::Entity::find()
-        .filter(folder::Column::ParentId.eq(root.id))
-        .filter(folder::Column::Kind.eq(FolderKind::Regular))
-        .filter(folder::Column::DeletedAt.is_null())
-        .filter(folder::Column::WorkspaceId.is_not_null())
-        .order_by_asc(folder::Column::Id)
-        .all(&db.conn)
-        .await
-        .map_err(db_err)?;
-    let hidden = match keep_checkout {
-        true => Vec::new(),
-        false => hidden_worktrees(&db.conn, &root).await?,
+    let delete_hidden = delete_hidden && !keep_checkout;
+    // Each worktree's gate too, in id order, so no turn starts in one after
+    // the checks below; re-read under them until no worktree came or went.
+    let (worktrees, hidden, _gates) = loop {
+        let (worktrees, hidden) = removal_rows(&db.conn, &root, delete_hidden).await?;
+        let ids = |w: &[folder::Model], h: &[folder::Model]| {
+            let mut ids: Vec<i32> = w.iter().chain(h).map(|r| r.id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        let wanted = ids(&worktrees, &hidden);
+        let mut gates = Vec::with_capacity(wanted.len());
+        for id in &wanted {
+            gates.push(gate(*id).write_owned().await);
+        }
+        let (worktrees, hidden) = removal_rows(&db.conn, &root, delete_hidden).await?;
+        if ids(&worktrees, &hidden) == wanted {
+            break (worktrees, hidden, gates);
+        }
     };
 
     // Only a working agent refuses it; idle ones are stopped as each folder
@@ -1804,13 +1846,14 @@ pub async fn remove(
     let mut archived_worktrees = Vec::new();
     for wt in &worktrees {
         let Some(id) = wt.workspace_id.as_deref() else { continue };
-        remove_worktree(
+        remove_worktree_held(
             db,
             emitter,
             connections,
             terminals,
             id,
             force,
+            None,
             delete_branch,
             keep_checkout,
         )
@@ -1820,13 +1863,14 @@ pub async fn remove(
     let mut deleted_worktrees = Vec::new();
     for wt in &hidden {
         let Some(id) = wt.workspace_id.as_deref() else { continue };
-        remove_worktree(
+        remove_worktree_held(
             db,
             emitter,
             connections,
             terminals,
             id,
             force,
+            None,
             delete_branch,
             false,
         )
@@ -1855,8 +1899,33 @@ pub async fn remove(
     })
 }
 
-/// Repository `root`'s hidden worktrees, to delete with it. Never one at the
-/// repository's own folder or inside it: that folder is never deleted.
+/// Repository `root`'s live worktrees, and its hidden ones when
+/// `delete_hidden`, to remove with it.
+async fn removal_rows(
+    conn: &DatabaseConnection,
+    root: &folder::Model,
+    delete_hidden: bool,
+) -> Result<(Vec<folder::Model>, Vec<folder::Model>), ZwiimError> {
+    let worktrees = folder::Entity::find()
+        .filter(folder::Column::ParentId.eq(root.id))
+        .filter(folder::Column::Kind.eq(FolderKind::Regular))
+        .filter(folder::Column::DeletedAt.is_null())
+        .filter(folder::Column::WorkspaceId.is_not_null())
+        .order_by_asc(folder::Column::Id)
+        .all(conn)
+        .await
+        .map_err(db_err)?;
+    let hidden = match delete_hidden {
+        true => hidden_worktrees(conn, root).await?,
+        false => Vec::new(),
+    };
+    Ok((worktrees, hidden))
+}
+
+/// Repository `root`'s hidden worktrees, to delete with it. Only those git
+/// registers for it (after a repair, as restoring does), which git can then
+/// remove; never one at the repository's own folder or inside it, which is
+/// never deleted.
 async fn hidden_worktrees(
     conn: &DatabaseConnection,
     root: &folder::Model,
@@ -1871,7 +1940,7 @@ async fn hidden_worktrees(
         .await
         .map_err(db_err)?;
     let base = spelled_canonically(&root.path);
-    Ok(rows
+    let rows: Vec<folder::Model> = rows
         .into_iter()
         .filter(is_hidden_worktree)
         .filter(|row| {
@@ -1883,6 +1952,33 @@ async fn hidden_worktrees(
                 );
             }
             !inside
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    for row in &rows {
+        // Git may record it at another path (the repository moved and back).
+        if let Err(e) = folders::repair_worktree_checkout(&root.path, &row.path).await {
+            tracing::warn!(error = %e, "[workspace] git could not repair a hidden worktree");
+        }
+    }
+    let registered: HashSet<PathBuf> = folders::list_worktrees(&root.path)
+        .await?
+        .into_iter()
+        .map(|(path, _)| spelled_canonically(&path))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let listed = registered.contains(&spelled_canonically(&row.path));
+            if !listed {
+                tracing::warn!(
+                    folder_id = row.id,
+                    "[workspace] remove: git doesn't register a hidden worktree; its folder is kept"
+                );
+            }
+            listed
         })
         .collect())
 }
@@ -4571,6 +4667,7 @@ mod tests {
             false,
             None,
             false,
+            false,
         )
         .await
         .expect("repository removed");
@@ -4621,6 +4718,7 @@ mod tests {
             false,
             None,
             true,
+            false,
         )
         .await
         .expect("repository removed");
@@ -4650,6 +4748,7 @@ mod tests {
             force,
             None,
             false,
+            true,
         )
         .await
     }
@@ -4730,6 +4829,73 @@ mod tests {
         let removed = remove_deleting(&db, &root_wid, true).await.expect("forced");
         assert_eq!(removed.deleted_worktrees, [hidden.workspace_id.as_str()]);
         assert!(!Path::new(&hidden.path).exists());
+    }
+
+    #[tokio::test]
+    async fn deleting_a_repositorys_folders_keeps_one_git_does_not_register() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let live = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let stray = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        hide(&db, &ConnectionManager::new(), &stray.workspace_id)
+            .await
+            .expect("hidden");
+        // Git forgets it: git could not remove it, so it is left alone.
+        let name = Path::new(&stray.path).file_name().unwrap();
+        std::fs::remove_dir_all(Path::new(&repo).join(".git").join("worktrees").join(name))
+            .unwrap();
+
+        let removed = remove_deleting(&db, &root_wid, true).await.expect("removed");
+        assert_eq!(removed.archived_worktrees, [live.workspace_id.as_str()]);
+        assert!(removed.deleted_worktrees.is_empty());
+        assert!(!Path::new(&live.path).exists());
+        assert!(Path::new(&stray.path).join(".git").exists());
+    }
+
+    #[tokio::test]
+    async fn removing_a_repository_waits_for_a_launch_before_changing_anything() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let first = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let agents = ConnectionManager::new();
+        let terminals = TerminalManager::new();
+
+        // An agent launch is under way in the second worktree.
+        let (_, launching) = resolve_for_launch(&db.conn, &wt.workspace_id)
+            .await
+            .unwrap();
+        let removal = remove(&db, &emitter, &agents, &terminals, &root_wid, true, None, false, true);
+        let launcher = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            agents
+                .insert_test_connection(
+                    "conn-launched",
+                    AgentType::ClaudeCode,
+                    Some(PathBuf::from(&wt.path)),
+                    EventEmitter::Noop,
+                )
+                .await;
+            mark_working(&agents, "conn-launched").await;
+            drop(launching);
+        };
+        let (removal, ()) = tokio::join!(removal, launcher);
+        let err = removal.expect_err("sees the new agent");
+        assert_eq!(err.code, "workspace_busy");
+        // Refused before anything changed: the first worktree is still there.
+        assert!(resolve(&db.conn, &first.workspace_id).await.is_ok());
+        assert!(Path::new(&first.path).exists());
+        assert!(resolve(&db.conn, &root_wid).await.is_ok());
     }
 
     #[tokio::test]

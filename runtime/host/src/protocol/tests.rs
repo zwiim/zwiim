@@ -4171,6 +4171,37 @@ async fn removing_a_repository_hides_its_worktrees_when_set() {
 }
 
 #[tokio::test]
+async fn removing_a_repository_deletes_hidden_worktrees_only_when_asked() {
+    // An older client sends no `keep_checkout`: the setting (unset deletes)
+    // decides for the live worktrees, and a hidden one stays as it is.
+    let h = host(false).await;
+    let wid = h.workspace_id.clone();
+    let made = h
+        .ok("workspace.create_worktree", json!({"workspace_id": wid}))
+        .await;
+    let made_id = made["workspace_id"].as_str().unwrap().to_string();
+    h.ok(
+        "workspace.remove_worktree",
+        json!({"workspace_id": made_id, "keep_checkout": true}),
+    )
+    .await;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let made_path = crate::db::entities::folder::Entity::find()
+        .filter(crate::db::entities::folder::Column::WorkspaceId.eq(made_id.as_str()))
+        .one(&h.state.db.conn)
+        .await
+        .unwrap()
+        .unwrap()
+        .path;
+    let removed = h
+        .ok("workspace.remove", json!({"workspace_id": wid, "force": true}))
+        .await;
+    assert_eq!(removed["deleted_worktrees"], json!([]));
+    assert!(!std::path::Path::new(&h.wt).exists());
+    assert!(std::path::Path::new(&made_path).join(".git").exists());
+}
+
+#[tokio::test]
 async fn removing_a_repository_keep_checkout_overrides_the_setting() {
     async fn path_of(h: &Host, id: &str) -> String {
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
