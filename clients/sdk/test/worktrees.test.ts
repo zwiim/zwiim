@@ -360,6 +360,21 @@ describe("worktree operations", () => {
     expect(selectWorkspaceTree(t.store.getState())).toEqual([]);
   });
 
+  it("removes a repository keeping or deleting its folders only when asked", async () => {
+    const t = setup();
+    t.transport.handlers["workspace.remove"] = () => ({
+      workspace_id: "root",
+      archived_worktrees: ["a"],
+      deleted_worktrees: ["b"],
+    });
+    expect((await t.controller.removeWorkspace("root", { keep_checkout: false })).deleted_worktrees).toEqual(["b"]);
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root", keep_checkout: false });
+    await t.controller.removeWorkspace("root", { force: true, keep_checkout: true });
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root", force: true, keep_checkout: true });
+    await t.controller.removeWorkspace("root");
+    expect(t.transport.requests.at(-1)!.params).toEqual({ workspace_id: "root" });
+  });
+
   it("deletes a session once, following the feed", async () => {
     const t = setup();
     t.transport.handlers["workspace.list"] = () => [root, wt("a")];

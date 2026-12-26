@@ -521,12 +521,17 @@ export class HostController {
    * `removeWorktree` does, then hide the root. Its folder is untouched, and
    * adding the folder again brings back the same workspace with its sessions.
    * Refused like `removeWorktree`, before anything is archived; the host feed
-   * then drops the root and its worktrees.
+   * then drops the root and its worktrees. `keep_checkout` (revision 74):
+   * false deletes the worktrees' folders, hidden ones too.
    */
-  async removeWorkspace(workspace_id: string, opts: { force?: boolean } = {}): Promise<WorkspaceRemoved> {
+  async removeWorkspace(
+    workspace_id: string,
+    opts: { force?: boolean; keep_checkout?: boolean } = {},
+  ): Promise<WorkspaceRemoved> {
     return this.client.request("workspace.remove", {
       workspace_id,
       ...(opts.force ? { force: true } : {}),
+      ...(opts.keep_checkout !== undefined ? { keep_checkout: opts.keep_checkout } : {}),
     });
   }
 

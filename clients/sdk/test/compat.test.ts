@@ -107,8 +107,12 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 74 and removes a repository deleting its folders", () => {
+    expect(CLIENT_REVISION).toBe(74);
+  });
+
   it("speaks revision 73 and restores a hidden worktree", () => {
-    expect(CLIENT_REVISION).toBe(73);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(73);
     expect(CLIENT_CAPABILITIES).toContain("workspace.restore_worktree");
   });
 
