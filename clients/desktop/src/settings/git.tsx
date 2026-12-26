@@ -7,8 +7,7 @@
 // computer's own.
 
 import { GithubSettings } from "@/panels/Github";
-import { KEEP_FOLDER_REVISION } from "@/constants";
-import { useHost, useOnline } from "@/lib/host-context";
+import { useOnline } from "@/lib/host-context";
 import { autoMergeButton, rememberAutoMergeButton } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 import { Input } from "@/components/ui/input";
@@ -40,7 +39,12 @@ export function GitPage({ ctx }: { ctx: SettingsContext }) {
         </>
       )}
       {(ctx.gitSettings || ctx.advancedSettings || ctx.autoMerge) && (
-        <GitRows gitSettings={ctx.gitSettings} pushSettings={ctx.advancedSettings} autoMerge={ctx.autoMerge} />
+        <GitRows
+          gitSettings={ctx.gitSettings}
+          keepFolder={ctx.keepFolder}
+          pushSettings={ctx.advancedSettings}
+          autoMerge={ctx.autoMerge}
+        />
       )}
     </>
   );
@@ -48,16 +52,18 @@ export function GitPage({ ctx }: { ctx: SettingsContext }) {
 
 function GitRows({
   gitSettings,
+  keepFolder,
   pushSettings,
   autoMerge,
 }: {
   gitSettings: boolean;
+  /** The host can archive a worktree and keep its folder. */
+  keepFolder: boolean;
   /** The host keeps whether a plain push sets its upstream (capability `settings.advanced`). */
   pushSettings: boolean;
   autoMerge: boolean;
 }) {
   const online = useOnline();
-  const keepable = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
   const { values, error, update } = useHostSettings();
   const hostRows = gitSettings || pushSettings;
   if (hostRows && !values) return <LoadError error={error} />;
@@ -78,7 +84,7 @@ function GitRows({
             disabled={!online}
             onChange={(on) => update({ "git.delete_branch_on_remove": on })}
           />
-          {keepable && (
+          {keepFolder && (
             <SwitchRow
               setting={{
                 id: "archive-deletes-checkout",

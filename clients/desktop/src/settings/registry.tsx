@@ -117,6 +117,8 @@ export interface SettingsContext {
   instructions: boolean;
   /** The host keeps how it names and deletes branches (capability `settings.git`). */
   gitSettings: boolean;
+  /** The host can archive a worktree and keep its folder (revision `KEEP_FOLDER_REVISION`). */
+  keepFolder: boolean;
   /** The host keeps how agents write pull requests and name branches (capability `settings.prompts`). */
   promptSettings: boolean;
   /** The host keeps each repository's scripts (capability `repository.settings`). */
@@ -681,6 +683,13 @@ export const SETTINGS: readonly SettingDef[] = [
       title: "Delete the branch when removing a worktree",
       keywords: ["branch", "delete", "worktree", "archive", "remove"],
       available: (ctx) => ctx.gitSettings,
+    },
+    {
+      id: "archive-deletes-checkout",
+      group: "Branches",
+      title: "Delete the folder when archiving a worktree",
+      keywords: ["folder", "delete", "worktree", "archive", "hide", "restore", "keep"],
+      available: (ctx) => ctx.gitSettings && ctx.keepFolder,
     },
     {
       id: "push-sets-upstream",

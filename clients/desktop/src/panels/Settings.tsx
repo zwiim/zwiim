@@ -3,6 +3,7 @@ import { Check, Search, TriangleAlert, X } from "lucide-react";
 import { hasCapability } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { KEEP_FOLDER_REVISION } from "@/constants";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
 import { useHost, useOnline } from "@/lib/host-context";
@@ -45,6 +46,7 @@ export function useSettingsContext(
   const instructions = useInstructionsOffered();
   const hostSettings = useHost((s) => hasCapability(s.connection.compat, "settings"));
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
+  const keepFolder = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
   const promptSettings = useHost((s) => hasCapability(s.connection.compat, "settings.prompts"));
   const repositorySettings = useHost((s) => hasCapability(s.connection.compat, "repository.settings"));
   const advancedSettings = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
@@ -59,6 +61,7 @@ export function useSettingsContext(
     hostSettings,
     instructions,
     gitSettings,
+    keepFolder,
     promptSettings,
     repositorySettings,
     advancedSettings,
