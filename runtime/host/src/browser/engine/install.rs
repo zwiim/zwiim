@@ -293,7 +293,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), SetupError> {
         let Some(path) = entry.enclosed_name() else {
             return Err(SetupError::Io(format!(
                 "unsafe path in the engine archive: {}",
-                entry.name()
+                String::from_utf8_lossy(entry.name_raw())
             )));
         };
         let rel: PathBuf = path.components().skip(1).collect();
