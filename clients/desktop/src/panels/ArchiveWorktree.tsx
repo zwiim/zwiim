@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ArrowUp, GitPullRequest, Loader2 } from "lucide-react";
 import {
   busyDetails,
@@ -34,6 +34,33 @@ export function archiveLabel(changes: number): string {
 /** Whether the Host can archive a worktree and keep its folder (`keep_checkout`). */
 export function useKeepFolder(): boolean {
   return useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
+}
+
+/**
+ * A "Delete the folder" switch, asked only when `asked`: on, as the Host's `git.archive_deletes_checkout` is when
+ * unset, until the setting (read once per dialog) says otherwise; then the person's choice.
+ */
+export function useDeleteFolders(asked: boolean): [boolean, (on: boolean) => void] {
+  const controller = useController();
+  const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
+  const [on, setOn] = useState(true);
+  const chose = useRef(false);
+  useEffect(() => {
+    if (!asked || !gitSettings) return;
+    let live = true;
+    controller.client.request("settings.get", {}).then(
+      (s) => live && !chose.current && setOn(s.values["git.archive_deletes_checkout"] !== false),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [controller, asked, gitSettings]);
+  function choose(value: boolean) {
+    chose.current = true;
+    setOn(value);
+  }
+  return [on, choose];
 }
 
 /** What becomes of the worktree's pull request: archiving never touches it. */
@@ -82,9 +109,7 @@ export function ArchiveWorktree({
     if (merged && !chose) setDeleteBranch(true);
   }, [merged, chose]);
   const [settingDeletes, setSettingDeletes] = useState(false);
-  // On, as the Host's setting is when unset, until the setting says otherwise; then the person's choice.
-  const [deleteFolder, setDeleteFolder] = useState(true);
-  const [choseFolder, setChoseFolder] = useState(false);
+  const [deleteFolder, setDeleteFolder] = useDeleteFolders(keepable);
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [pushing, setPushing] = useState(false);
@@ -121,20 +146,6 @@ export function ArchiveWorktree({
       live = false;
     };
   }, [controller, options, gitSettings]);
-
-  useEffect(() => {
-    if (!keepable || !gitSettings) return;
-    let live = true;
-    controller.client.request("settings.get", {}).then(
-      (s) => live && !choseFolder && setDeleteFolder(s.values["git.archive_deletes_checkout"] !== false),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-    // Read once per dialog; a later choice only stops the answer from overriding it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, keepable, gitSettings]);
 
   // Keeping the folder loses nothing: no changes to discard, and the branch stays checked out there.
   const keeping = keepable && !deleteFolder;
@@ -283,10 +294,7 @@ export function ArchiveWorktree({
             </div>
             <Switch
               checked={deleteFolder}
-              onChange={(on) => {
-                setChoseFolder(true);
-                setDeleteFolder(on);
-              }}
+              onChange={setDeleteFolder}
               label="Delete the folder"
               disabled={pending}
             />
@@ -358,7 +366,7 @@ export function ArchiveWorktree({
   );
 }
 
-function Item({
+export function Item({
   tone,
   icon,
   action,
