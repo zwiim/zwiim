@@ -1426,16 +1426,12 @@ pub async fn remove_worktree_discarding(
     let path = PathBuf::from(&wt.path);
     let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
     let spellings = [path.as_path(), canonical.as_path()];
-    let live_agents = connections.live_in_folder(wt.id, &spellings).await;
-    if !live_agents.is_empty() {
-        // Name the sessions whose agents run there, so a client can offer to
-        // stop them; an agent not bound to a session yet is only counted.
-        let session_ids = session_ids_of(&db.conn, &live_agents).await?;
-        return Err(ZwiimError::workspace_busy(
-            live_agents.len(),
-            0,
-            session_ids,
-        ));
+    // Only a working agent refuses it, naming its sessions so a client can
+    // offer to stop them; an idle one is stopped below, like a terminal.
+    // Holding the gate, no turn can start meanwhile.
+    let (busy_count, session_ids) = busy_agents(&db.conn, connections, &wt, None).await?;
+    if busy_count > 0 {
+        return Err(ZwiimError::workspace_busy(busy_count, 0, session_ids));
     }
 
     let busy =
@@ -1499,6 +1495,11 @@ pub async fn remove_worktree_discarding(
         false => registered_branch,
     };
     terminals.kill_under_dir(&spellings);
+    for id in connections.idle_in_folder(wt.id, &spellings).await {
+        if let Err(e) = connections.disconnect(&id).await {
+            tracing::warn!(error = %e, "[workspace] could not stop an idle agent");
+        }
+    }
     if keep_checkout {
         // Hiding must not lose anything, so an unlocked checkout still hides.
         if let Err(e) = folders::lock_worktree_checkout(&root.path, &wt.path).await {
@@ -3033,6 +3034,11 @@ mod tests {
         e.details.clone().unwrap_or_default()
     }
 
+    /// Connection `id` mid-turn: an agent at work, which refuses archiving.
+    async fn mark_working(agents: &ConnectionManager, id: &str) {
+        agents.get_state(id).await.unwrap().write().await.turn_in_flight = true;
+    }
+
     #[tokio::test]
     async fn running_agent_blocks_removal_even_with_force_terminals_are_killed() {
         let db = fresh_in_memory_db().await;
@@ -3055,6 +3061,7 @@ mod tests {
                     EventEmitter::Noop,
                 )
                 .await;
+            mark_working(&agents, id).await;
         }
         let err = remove_worktree(
             &db,
@@ -3130,6 +3137,7 @@ mod tests {
                 .write()
                 .await
                 .conversation_id = Some(conv);
+            mark_working(&agents, id).await;
             let row = conversation::Entity::find_by_id(conv)
                 .one(&db.conn)
                 .await
@@ -3291,6 +3299,7 @@ mod tests {
                     EventEmitter::Noop,
                 )
                 .await;
+            mark_working(&agents, "conn-launched").await;
             drop(launching);
         };
         let (removal, ()) = tokio::join!(removal, launcher);
@@ -3402,6 +3411,49 @@ mod tests {
             Path::new(&repo),
             &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
         );
+    }
+
+    #[tokio::test]
+    async fn archiving_stops_an_idle_agent_but_a_refusal_leaves_it() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        let agents = ConnectionManager::new();
+        agents
+            .insert_test_connection(
+                "conn-idle",
+                AgentType::ClaudeCode,
+                Some(PathBuf::from(&wt.path)),
+                EventEmitter::Noop,
+            )
+            .await;
+        std::fs::write(Path::new(&wt.path).join("a.txt"), "a").unwrap();
+        let terminals = TerminalManager::new();
+        let remove = |force| {
+            remove_worktree(
+                &db,
+                &emitter,
+                &agents,
+                &terminals,
+                &wt.workspace_id,
+                force,
+                None,
+                false,
+            )
+        };
+
+        // An idle agent never refuses it; a refusal for another reason
+        // stops nothing.
+        let err = remove(false).await.expect_err("dirty");
+        assert_eq!(err.code, "workspace_dirty");
+        assert!(agents.get_state("conn-idle").await.is_some());
+
+        remove(true).await.expect("an idle agent is stopped");
+        assert!(!Path::new(&wt.path).exists());
+        assert!(agents.get_state("conn-idle").await.is_none());
     }
 
     #[tokio::test]
@@ -4080,6 +4132,7 @@ mod tests {
                 EventEmitter::Noop,
             )
             .await;
+        mark_working(&agents, "conn-wt").await;
         let err = hide(&db, &agents, &wt.workspace_id).await.unwrap_err();
         assert_eq!(err.code, "workspace_busy");
 

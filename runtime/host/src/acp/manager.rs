@@ -4259,6 +4259,26 @@ impl ConnectionManager {
         }
         busy
     }
+
+    /// The ids of the connections in the folder (as [`Self::live_in_folder`])
+    /// whose agent is idle: archiving a worktree stops them, as it does its
+    /// terminals, where a working one refuses it.
+    pub async fn idle_in_folder(&self, folder_id: i32, dirs: &[&std::path::Path]) -> Vec<String> {
+        let connections = self.connections.lock().await;
+        let mut idle = Vec::new();
+        for (id, conn) in connections.iter() {
+            let state = conn.state.read().await;
+            let in_folder = state.folder_id == Some(folder_id)
+                || state
+                    .working_dir
+                    .as_deref()
+                    .is_some_and(|wd| dirs.iter().any(|dir| wd.starts_with(dir)));
+            if in_folder && !crate::session::is_busy(&state) {
+                idle.push(id.clone());
+            }
+        }
+        idle
+    }
 }
 
 /// Production impl of `ConnectionSpawner` used by `DelegationBroker`.

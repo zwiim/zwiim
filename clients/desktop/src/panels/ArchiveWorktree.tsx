@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ArrowUp, GitPullRequest, Loader2 } from "lucide-react";
 import {
   busyDetails,
@@ -10,6 +10,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { KEEP_FOLDER_REVISION, RESTORE_LABEL } from "@/constants";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
@@ -23,14 +24,16 @@ const SHOWN_FILES = 8;
 /** How many commits the unpushed count reads; past it the dialog says "100+". */
 const LOG_LIMIT = 100;
 
-/** The Host revision that can archive a worktree and keep its folder (`keep_checkout`). */
-const KEEP_FOLDER_REVISION = 72;
-
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The red button: plain Archive, or the uncommitted changes it throws away (v29). */
 export function archiveLabel(changes: number): string {
   return changes > 0 ? `Discard ${plural(changes, "change", "changes")} and archive` : "Archive";
+}
+
+/** Whether the Host can archive a worktree and keep its folder (`keep_checkout`). */
+export function useKeepFolder(): boolean {
+  return useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
 }
 
 /** What becomes of the worktree's pull request: archiving never touches it. */
@@ -60,7 +63,7 @@ export function ArchiveWorktree({
   const id = workspace.workspace_id;
   const options = useHost((s) => hasCapability(s.connection.compat, "workspace.worktree_options"));
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
-  const keepable = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
+  const keepable = useKeepFolder();
   const pr = useHost((s) => s.prs[id]?.pr ?? null);
   const branch = worktreeLabel(workspace);
   // Null until known; a failed read leaves the Host's own refusal to say.
@@ -376,6 +379,152 @@ function Item({
       {icon}
       <div className="min-w-0 flex-1">{children}</div>
       {action}
+    </div>
+  );
+}
+
+/** Worktrees being restored, shared so the row's menu and the banner both wait on one request. */
+const inFlight = new Set<string>();
+const restoreListeners = new Set<() => void>();
+function setRestoring(id: string, on: boolean) {
+  if (on) inFlight.add(id);
+  else inFlight.delete(id);
+  restoreListeners.forEach((l) => l());
+}
+function onRestoring(listener: () => void) {
+  restoreListeners.add(listener);
+  return () => void restoreListeners.delete(listener);
+}
+
+/**
+ * Bringing back hidden worktree `id` (`checkout_kept`): the same folder and sessions, live again. Offered by a Host
+ * with `workspace.restore_worktree`; a refusal goes to `onError`, as the row's other actions' do. While one restore
+ * of it runs, every caller's `pending` is on.
+ */
+export function useRestoreWorktree(id: string, onError: (message: string | null) => void) {
+  const controller = useController();
+  const offered = useHost((s) => hasCapability(s.connection.compat, "workspace.restore_worktree"));
+  const pending = useSyncExternalStore(onRestoring, () => inFlight.has(id));
+  async function restore() {
+    if (inFlight.has(id)) return;
+    setRestoring(id, true);
+    onError(null);
+    try {
+      await controller.restoreWorktree(id);
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      setRestoring(id, false);
+    }
+  }
+  return { offered, pending, restore };
+}
+
+/**
+ * Deleting a hidden worktree's kept folder for good, asked first. Its sessions stay, read-only. The Host refuses
+ * uncommitted changes in the folder (`workspace_dirty`); this names how many, and only then discards them. A hidden
+ * worktree's files can't be listed (`git.status` refuses it), so the count is what is shown.
+ */
+export function DeleteHiddenWorktree({
+  workspace,
+  onClose,
+  onRemoved,
+}: {
+  workspace: WorkspaceInfo;
+  onClose(): void;
+  onRemoved(removed: WorktreeRemoved): void;
+}) {
+  const controller = useController();
+  const online = useOnline();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // The Host's count of uncommitted changes, once it refused them.
+  const [changes, setChanges] = useState<number | null>(null);
+
+  async function remove() {
+    setPending(true);
+    setError(null);
+    try {
+      const force = changes !== null && changes > 0;
+      onRemoved(
+        await controller.removeWorktree(workspace.workspace_id, { ...(force ? { force: true } : {}), keep_checkout: false }),
+      );
+      onClose();
+    } catch (e) {
+      const dirty = dirtyDetails(e);
+      if (dirty) setChanges(dirty.changes);
+      else setError(errorMessage(e));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog className="max-w-md" role="alertdialog" dismissible={!pending} onClose={onClose}>
+      <DialogHeader
+        title={`Delete ${worktreeLabel(workspace)} for good?`}
+        description="Its folder and every file in it are deleted from this Mac. Its sessions stay readable."
+      />
+      {(error || (changes !== null && changes > 0)) && (
+        <div className="flex flex-col gap-2 px-4 pt-4 text-xs" aria-live="polite">
+          {changes !== null && changes > 0 && (
+            <Item tone="bad" icon={<AlertTriangle />}>
+              <b className="font-medium">
+                {plural(changes, "change is", "changes are")} not committed and will be lost.
+              </b>
+            </Item>
+          )}
+          {error && (
+            <p className="text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+      <div className="flex justify-end gap-2 p-4">
+        {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
+        <Button size="sm" variant="ghost" autoFocus onClick={onClose}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="destructive" disabled={pending || !online} onClick={() => void remove()}>
+          {pending && <Loader2 className="animate-spin" />}
+          {changes !== null && changes > 0 ? `Discard ${plural(changes, "change", "changes")} and delete` : "Delete"}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Over an archived worktree's sessions: they're read-only, and a hidden one has Restore. */
+export function ArchivedBanner({ workspace }: { workspace: WorkspaceInfo }) {
+  const online = useOnline();
+  const [error, setError] = useState<string | null>(null);
+  const restoring = useRestoreWorktree(workspace.workspace_id, setError);
+  const restorable = workspace.checkout_kept === true && restoring.offered;
+  return (
+    <div className="text-muted-foreground flex items-center gap-2 border-b px-5 py-1.5 text-xs">
+      <p className="min-w-0 flex-1" role="status" data-testid="removed-banner">
+        {restorable
+          ? "This worktree is archived and hidden — its sessions are read-only."
+          : "This worktree was archived — its sessions are read-only."}
+      </p>
+      {error && (
+        <p className="text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      {restorable && (
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="restore-worktree"
+          disabled={restoring.pending || !online}
+          onClick={() => void restoring.restore()}
+        >
+          {restoring.pending && <Loader2 className="animate-spin" />}
+          {RESTORE_LABEL}
+        </Button>
+      )}
     </div>
   );
 }

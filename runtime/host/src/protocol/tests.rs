@@ -3850,7 +3850,7 @@ async fn worktree_create_diff_and_guarded_removal() {
     );
     assert!(!std::path::Path::new(&h.root).join("new.txt").exists());
 
-    // Busy: a live agent blocks removal, even forced; an open terminal never does.
+    // Busy: an agent at work blocks removal, even forced; an open terminal never does.
     let row = crate::workspace::resolve(&h.state.db.conn, &wt_id)
         .await
         .unwrap();
@@ -3874,6 +3874,14 @@ async fn worktree_create_diff_and_guarded_removal() {
         .write()
         .await
         .conversation_id = Some(conv);
+    h.state
+        .connection_manager
+        .get_state(CONN)
+        .await
+        .unwrap()
+        .write()
+        .await
+        .turn_in_flight = true;
     let tid = h
         .ok(
             "terminal.spawn",

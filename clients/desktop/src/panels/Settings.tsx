@@ -10,6 +10,7 @@ import { prefersReducedMotion } from "@/lib/motion";
 import { formatShortcut, isModKey } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { RemoteLink } from "@/panels/ConnectionStatus";
+import { useKeepFolder } from "@/panels/ArchiveWorktree";
 import { useGithubSignInOffered } from "@/panels/Github";
 import { useInstructionsOffered } from "@/panels/Instructions";
 import type { SettingsTarget } from "@/settings/open";
@@ -45,6 +46,7 @@ export function useSettingsContext(
   const instructions = useInstructionsOffered();
   const hostSettings = useHost((s) => hasCapability(s.connection.compat, "settings"));
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
+  const keepFolder = useKeepFolder();
   const promptSettings = useHost((s) => hasCapability(s.connection.compat, "settings.prompts"));
   const repositorySettings = useHost((s) => hasCapability(s.connection.compat, "repository.settings"));
   const advancedSettings = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
@@ -59,6 +61,7 @@ export function useSettingsContext(
     hostSettings,
     instructions,
     gitSettings,
+    keepFolder,
     promptSettings,
     repositorySettings,
     advancedSettings,

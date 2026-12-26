@@ -98,6 +98,7 @@ import { ConnectionStrip, useConnectionStrip } from "@/panels/launch/ConnectionS
 import { BootFailure, RemoteOffline } from "@/panels/launch/Failures";
 import { Home } from "@/panels/launch/Home";
 import { OpenAgentsContext } from "@/panels/agents/open";
+import { ArchivedBanner } from "@/panels/ArchiveWorktree";
 import { Sidebar, type AddKind, type AddRequest, type ContinueRequest } from "@/panels/Sidebar";
 import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/TerminalPanel";
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
@@ -1178,15 +1179,7 @@ export function Workbench({
             />
           ) : workspaceId ? (
             <>
-              {removed && (
-                <p
-                  className="text-muted-foreground border-b px-5 py-1.5 text-xs"
-                  role="status"
-                  data-testid="removed-banner"
-                >
-                  This worktree was archived — its sessions are read-only.
-                </p>
-              )}
+              {removed && workspace && <ArchivedBanner key={workspace.workspace_id} workspace={workspace} />}
               {readOnlyRoot && (
                 <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
                   These sessions ran in the repository folder — they're read-only.

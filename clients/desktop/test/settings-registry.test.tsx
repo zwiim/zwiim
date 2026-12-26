@@ -41,6 +41,7 @@ function ctx(over: Partial<SettingsContext> = {}): SettingsContext {
     hostSettings: false,
     instructions: false,
     gitSettings: false,
+    keepFolder: false,
     promptSettings: false,
     repositorySettings: false,
     advancedSettings: false,
@@ -236,6 +237,11 @@ describe("settings registry", () => {
     expect(landingTab("about", "diagnostics")).toBe("advanced");
     expect(landingTab("repository", "preview-urls")).toBe("repository");
     expect(landingTab("general")).toBe("general");
+  });
+
+  it("offers the archive folder switch in Git where the host can keep a folder", () => {
+    expect(ids(visibleSettings("git", ctx({ gitSettings: true })))).not.toContain("archive-deletes-checkout");
+    expect(ids(visibleSettings("git", ctx({ gitSettings: true, keepFolder: true })))).toContain("archive-deletes-checkout");
   });
 
   it("offers the Auto-merge toggle in Git where the host can turn auto-merge on", () => {

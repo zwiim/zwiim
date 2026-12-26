@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError } from "@zwiim/sdk";
 import { Workbench } from "@/App";
+import { KEEP_FOLDER_REVISION } from "@/constants";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { rememberWelcomed } from "@/lib/prefs";
@@ -156,6 +157,34 @@ describe("git settings", () => {
     await tick();
     expect(updates(t)).toEqual([{ "git.delete_branch_on_remove": true }]);
     expect(on(dialog.getByTestId("delete-branch-on-remove"))).toBe(true);
+    c.dispose();
+  });
+
+  it("turns deleting the folder on archive off and back on", async () => {
+    const t = host();
+    const c = await mount(t);
+    const dialog = openSettings("Git & GitHub");
+    await tick();
+    const toggle = dialog.getByTestId("archive-deletes-checkout") as HTMLInputElement;
+    expect(on(toggle)).toBe(true);
+    fireEvent.click(toggle);
+    await tick();
+    expect(updates(t)).toEqual([{ "git.archive_deletes_checkout": false }]);
+    expect(on(dialog.getByTestId("archive-deletes-checkout"))).toBe(false);
+    fireEvent.click(dialog.getByTestId("archive-deletes-checkout"));
+    await tick();
+    expect(updates(t).at(-1)).toEqual({ "git.archive_deletes_checkout": null });
+    c.dispose();
+  });
+
+  it("offers no folder switch on a host that can't keep an archived folder", async () => {
+    const t = host();
+    t.handlers["host.hello"] = () => hostHello({ revision: KEEP_FOLDER_REVISION - 1 });
+    const c = await mount(t);
+    const dialog = openSettings("Git & GitHub");
+    await tick();
+    expect(dialog.getByTestId("delete-branch-on-remove")).toBeTruthy();
+    expect(dialog.queryByTestId("archive-deletes-checkout")).toBeNull();
     c.dispose();
   });
 

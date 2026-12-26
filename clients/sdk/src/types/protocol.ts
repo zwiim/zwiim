@@ -3588,6 +3588,8 @@ export interface Operations {
     WorktreeCreated,
   ];
   /**
+   * Its terminals and idle agents are stopped; an agent at work (mid-turn or waiting on the person)
+   * refuses it with `workspace_busy`, naming its sessions.
    * `delete_branch` overrides `git.delete_branch_on_remove` for this call. `discard` (with `force`): the
    * uncommitted files the person saw; any other change is refused with `workspace_dirty`. Both
    * `workspace.worktree_options`. `keep_checkout` (revision 72) overrides

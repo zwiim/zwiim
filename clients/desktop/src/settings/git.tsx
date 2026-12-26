@@ -1,10 +1,11 @@
 // The Git & GitHub page: the host's GitHub sign-in, how the host names the
-// branches it makes and whether removing a worktree takes its branch with it,
-// whether a plain `git push` sets its upstream, and whether a pull request
-// offers Auto-merge. The host keeps all but the last, so a worktree made from
-// a phone is named the same way as one made here; Auto-merge is this
-// computer's own.
+// branches it makes, whether removing a worktree takes its branch with it,
+// whether archiving one deletes its folder, whether a plain `git push` sets its
+// upstream, and whether a pull request offers Auto-merge. The host keeps all
+// but the last, so a worktree made from a phone is named the same way as one
+// made here; Auto-merge is this computer's own.
 
+import { ARCHIVE_DELETES_FOLDER } from "@/constants";
 import { GithubSettings } from "@/panels/Github";
 import { useOnline } from "@/lib/host-context";
 import { autoMergeButton, rememberAutoMergeButton } from "@/lib/prefs";
@@ -38,7 +39,12 @@ export function GitPage({ ctx }: { ctx: SettingsContext }) {
         </>
       )}
       {(ctx.gitSettings || ctx.advancedSettings || ctx.autoMerge) && (
-        <GitRows gitSettings={ctx.gitSettings} pushSettings={ctx.advancedSettings} autoMerge={ctx.autoMerge} />
+        <GitRows
+          gitSettings={ctx.gitSettings}
+          keepFolder={ctx.keepFolder}
+          pushSettings={ctx.advancedSettings}
+          autoMerge={ctx.autoMerge}
+        />
       )}
     </>
   );
@@ -46,10 +52,13 @@ export function GitPage({ ctx }: { ctx: SettingsContext }) {
 
 function GitRows({
   gitSettings,
+  keepFolder,
   pushSettings,
   autoMerge,
 }: {
   gitSettings: boolean;
+  /** The host can archive a worktree and keep its folder. */
+  keepFolder: boolean;
   /** The host keeps whether a plain push sets its upstream (capability `settings.advanced`). */
   pushSettings: boolean;
   autoMerge: boolean;
@@ -75,6 +84,19 @@ function GitRows({
             disabled={!online}
             onChange={(on) => update({ "git.delete_branch_on_remove": on })}
           />
+          {keepFolder && (
+            <SwitchRow
+              setting={{
+                id: "archive-deletes-checkout",
+                title: ARCHIVE_DELETES_FOLDER,
+                description: "Off hides it instead, with every file kept on this Mac, so you can restore it.",
+              }}
+              testId="archive-deletes-checkout"
+              checked={values["git.archive_deletes_checkout"] !== false}
+              disabled={!online}
+              onChange={(on) => update({ "git.archive_deletes_checkout": on ? null : false })}
+            />
+          )}
         </>
       )}
       {((pushSettings && values) || autoMerge) && <SettingGroup title="Pushing and merging" />}
