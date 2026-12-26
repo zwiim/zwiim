@@ -4,7 +4,7 @@
     "slug": "zwiim",
     "description": "Run coding agents on your Mac. Steer them from anywhere.",
     "scheme": "zwiim",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
