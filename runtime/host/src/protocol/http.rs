@@ -1550,11 +1550,16 @@ pub struct WorkspaceRemoveParams {
     /// running-work guard.
     #[serde(default)]
     pub force: bool,
+    /// Hide the worktrees and keep their checkouts on disk; `false` deletes
+    /// them, the hidden ones too. The `git.archive_deletes_checkout` setting
+    /// decides when absent.
+    #[serde(default)]
+    pub keep_checkout: Option<bool>,
 }
 
-/// Take a repository off the Host, archiving its worktrees as the
-/// `git.archive_deletes_checkout` setting says. Its own folder is left as it
-/// is.
+/// Take a repository off the Host, archiving its worktrees as `keep_checkout`
+/// or else the `git.archive_deletes_checkout` setting says. Its own folder is
+/// left as it is.
 pub async fn workspace_remove(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<WorkspaceRemoveParams>,
@@ -1564,7 +1569,10 @@ pub async fn workspace_remove(
     let delete_branch = crate::settings::delete_branch_on_remove(&state.db.conn)
         .await
         .then_some(&host);
-    let keep_checkout = !crate::settings::archive_deletes_checkout(&state.db.conn).await;
+    let keep_checkout = match p.keep_checkout {
+        Some(keep) => keep,
+        None => !crate::settings::archive_deletes_checkout(&state.db.conn).await,
+    };
     Ok(Json(
         workspace::remove(
             &state.db,

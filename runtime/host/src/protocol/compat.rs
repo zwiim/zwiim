@@ -1150,7 +1150,16 @@ use serde::{Deserialize, Serialize};
 /// longer registers it after `git worktree repair` (delete it instead). Tabs
 /// and to-do task links stay gone, the setup script doesn't run again, and its
 /// port may change. Capability `workspace.restore_worktree`.
-pub const PROTOCOL_REVISION: u32 = 73;
+///
+/// 74 (remove a repository, deleting its folders): `workspace.remove` takes
+/// `keep_checkout`, over the `git.archive_deletes_checkout` setting. False,
+/// its hidden worktrees are deleted for good too, after the live ones, their
+/// uncommitted changes added to `workspace_dirty` without `force` and their
+/// agents to `workspace_busy`, all checked before anything changes; the reply
+/// gains `deleted_worktrees`, their ids. The repository's own folder, and any
+/// worktree row at or inside it, is never deleted. Older clients ignore the
+/// field.
+pub const PROTOCOL_REVISION: u32 = 74;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1623,6 +1632,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn deleting_a_repositorys_folders_is_revision_74() {
+        // `workspace.remove`'s `keep_checkout` and `deleted_worktrees`.
+        const _: () = assert!(PROTOCOL_REVISION >= 74);
     }
 
     #[test]
