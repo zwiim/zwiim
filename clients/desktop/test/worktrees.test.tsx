@@ -452,6 +452,31 @@ describe("hidden worktrees", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
+  it("names the uncommitted changes the Host found, then discards them to delete", async () => {
+    const { t } = hiddenHost();
+    const removes: unknown[] = [];
+    t.handlers["workspace.remove_worktree"] = (p) => {
+      removes.push(p);
+      if (!p.force) throw new ZwiimClientError("workspace_dirty", "dirty", 409, { changes: 2 });
+      return { workspace_id: p.workspace_id, parent_workspace_id: "root", kept_sessions: 1 };
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete for good" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await tick();
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("2 changes are not committed and will be lost.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard 2 changes and delete" }));
+    await tick();
+    expect(removes).toEqual([
+      { workspace_id: "kept0000", keep_checkout: false },
+      { workspace_id: "kept0000", force: true, keep_checkout: false },
+    ]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
   it("keeps the dialog open with the Host's refusal to delete", async () => {
     const { t } = hiddenHost();
     t.handlers["workspace.remove_worktree"] = () => {

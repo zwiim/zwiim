@@ -400,7 +400,11 @@ export function useRestoreWorktree(onError: (message: string | null) => void) {
   return { offered, pending, restore };
 }
 
-/** Deleting a hidden worktree's kept folder for good, asked first. Its sessions stay, read-only. */
+/**
+ * Deleting a hidden worktree's kept folder for good, asked first. Its sessions stay, read-only. The Host refuses
+ * uncommitted changes in the folder (`workspace_dirty`); this names how many, and only then discards them. A hidden
+ * worktree's files can't be listed (`git.status` refuses it), so the count is what is shown.
+ */
 export function DeleteHiddenWorktree({
   workspace,
   onClose,
@@ -414,15 +418,22 @@ export function DeleteHiddenWorktree({
   const online = useOnline();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The Host's count of uncommitted changes, once it refused them.
+  const [changes, setChanges] = useState<number | null>(null);
 
   async function remove() {
     setPending(true);
     setError(null);
     try {
-      onRemoved(await controller.removeWorktree(workspace.workspace_id, { keep_checkout: false }));
+      const force = changes !== null && changes > 0;
+      onRemoved(
+        await controller.removeWorktree(workspace.workspace_id, { ...(force ? { force: true } : {}), keep_checkout: false }),
+      );
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      const dirty = dirtyDetails(e);
+      if (dirty) setChanges(dirty.changes);
+      else setError(errorMessage(e));
     } finally {
       setPending(false);
     }
@@ -434,10 +445,21 @@ export function DeleteHiddenWorktree({
         title={`Delete ${worktreeLabel(workspace)} for good?`}
         description="Its folder and every file in it are deleted from this Mac. Its sessions stay readable."
       />
-      {error && (
-        <p className="text-destructive px-4 pt-4 text-xs" role="alert">
-          {error}
-        </p>
+      {(error || (changes !== null && changes > 0)) && (
+        <div className="flex flex-col gap-2 px-4 pt-4 text-xs" aria-live="polite">
+          {changes !== null && changes > 0 && (
+            <Item tone="bad" icon={<AlertTriangle />}>
+              <b className="font-medium">
+                {plural(changes, "change is", "changes are")} not committed and will be lost.
+              </b>
+            </Item>
+          )}
+          {error && (
+            <p className="text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
       )}
       <div className="flex justify-end gap-2 p-4">
         {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
@@ -446,7 +468,7 @@ export function DeleteHiddenWorktree({
         </Button>
         <Button size="sm" variant="destructive" disabled={pending || !online} onClick={() => void remove()}>
           {pending && <Loader2 className="animate-spin" />}
-          Delete
+          {changes !== null && changes > 0 ? `Discard ${plural(changes, "change", "changes")} and delete` : "Delete"}
         </Button>
       </div>
     </Dialog>
