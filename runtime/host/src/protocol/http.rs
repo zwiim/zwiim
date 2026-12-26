@@ -1468,6 +1468,21 @@ pub async fn workspace_remove_worktree(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct WorktreeRestoreParams {
+    pub workspace_id: String,
+}
+
+pub async fn workspace_restore_worktree(
+    Extension(state): Extension<Arc<AppState>>,
+    ZJson(p): ZJson<WorktreeRestoreParams>,
+) -> ZResult<WorkspaceInfo> {
+    Ok(Json(
+        workspace::restore_worktree(&state.db, &state.emitter, &p.workspace_id).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkspaceGroupCreateParams {
     pub name: String,
 }

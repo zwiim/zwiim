@@ -3603,6 +3603,48 @@ pub(crate) async fn unlock_worktree_checkout(
     Ok(())
 }
 
+/// [`unlock_worktree_checkout`] only when hiding locked it (its reason is
+/// [`ARCHIVE_LOCK_REASON`]): a lock the person set stays.
+pub(crate) async fn unlock_archived_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    match lock_reason(worktree_path).await {
+        Some(reason) if reason.trim() == ARCHIVE_LOCK_REASON => {
+            unlock_worktree_checkout(repo_path, worktree_path).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Why checkout `worktree_path` is locked, read from the `locked` file in
+/// the admin folder its `.git` file names; `None` when it isn't.
+async fn lock_reason(worktree_path: &str) -> Option<String> {
+    let dot_git = tokio::fs::read_to_string(Path::new(worktree_path).join(".git"))
+        .await
+        .ok()?;
+    let admin = Path::new(worktree_path).join(dot_git.strip_prefix("gitdir:")?.trim());
+    tokio::fs::read_to_string(admin.join("locked")).await.ok()
+}
+
+/// `git worktree repair <worktree_path>`, run from `repo_path`, for a
+/// checkout git records at another path.
+pub(crate) async fn repair_worktree_checkout(
+    repo_path: &str,
+    worktree_path: &str,
+) -> Result<(), AppCommandError> {
+    let repaired = crate::process::tokio_command("git")
+        .args(["worktree", "repair", worktree_path])
+        .current_dir(repo_path)
+        .output()
+        .await
+        .map_err(AppCommandError::io)?;
+    if !repaired.status.success() {
+        return Err(git_command_error("worktree repair", &repaired.stderr));
+    }
+    Ok(())
+}
+
 /// Where a removed worktree folder's conversations belong: the root repo folder
 /// it was created from, falling back to the caller's own root when the row has
 /// no recorded parent. `None` means there is nowhere safe to move them, and the

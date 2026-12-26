@@ -1141,7 +1141,16 @@ use serde::{Deserialize, Serialize};
 /// host feed keep listing (`removed: true`) even without sessions.
 /// `workspace.remove` archives its worktrees as the setting says; hiding
 /// them, their changes never refuse it. Older clients ignore the fields.
-pub const PROTOCOL_REVISION: u32 = 72;
+///
+/// 73 (restore a worktree): `workspace.restore_worktree {workspace_id}`
+/// brings a hidden worktree back as a live one: the same folder and
+/// `workspace_id`, its sessions resumable, unlocked in git; it replies with
+/// the workspace. `invalid_input` when it isn't archived, when its repository
+/// was removed (add it again first), or when its folder is gone or git no
+/// longer registers it after `git worktree repair` (delete it instead). Tabs
+/// and to-do task links stay gone, the setup script doesn't run again, and its
+/// port may change. Capability `workspace.restore_worktree`.
+pub const PROTOCOL_REVISION: u32 = 73;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1231,6 +1240,7 @@ pub const CAPABILITIES: &[&str] = &[
     "device.pair_approval",
     "session.free",
     "session.native_modes",
+    "workspace.restore_worktree",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1613,6 +1623,12 @@ mod tests {
     fn the_agent_list_feed_is_a_revision() {
         // `agent.list_changed`.
         const _: () = assert!(PROTOCOL_REVISION >= 52);
+    }
+
+    #[test]
+    fn restoring_a_worktree_is_revision_73() {
+        assert!(CAPABILITIES.contains(&"workspace.restore_worktree"));
+        const _: () = assert!(PROTOCOL_REVISION >= 73);
     }
 
     #[test]

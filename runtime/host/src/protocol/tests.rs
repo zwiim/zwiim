@@ -65,6 +65,7 @@ const OPS: &[&str] = &[
     "workspace.tree",
     "workspace.create_worktree",
     "workspace.remove_worktree",
+    "workspace.restore_worktree",
     "workspace.remove",
     "workspace.group_create",
     "workspace.group_rename",
@@ -4085,6 +4086,41 @@ async fn keep_checkout_overrides_the_setting() {
         .await;
     assert_eq!(removed["checkout_kept"], false);
     assert!(listed(&h, made["workspace_id"].as_str().unwrap()).await.is_none());
+}
+
+#[tokio::test]
+async fn restore_worktree_brings_a_hidden_one_back() {
+    let h = host(false).await;
+    let wt_id = h.wt_workspace_id.clone();
+    h.ok(
+        "workspace.remove_worktree",
+        json!({"workspace_id": wt_id, "keep_checkout": true}),
+    )
+    .await;
+
+    // Same id, live again, listed as such.
+    let restored = h
+        .ok("workspace.restore_worktree", json!({"workspace_id": wt_id}))
+        .await;
+    assert_eq!(restored["workspace_id"], json!(wt_id));
+    assert_eq!((&restored["removed"], &restored["checkout_kept"]), (&json!(false), &json!(false)));
+    let live = listed(&h, &wt_id).await.expect("listed");
+    assert_eq!((&live["removed"], &live["checkout_kept"]), (&json!(false), &json!(false)));
+
+    // Restoring a live one is refused; so is a field the op doesn't take.
+    assert_eq!(
+        h.err("workspace.restore_worktree", json!({"workspace_id": wt_id}))
+            .await,
+        (StatusCode::BAD_REQUEST, "invalid_input".into())
+    );
+    assert_eq!(
+        h.err(
+            "workspace.restore_worktree",
+            json!({"workspace_id": wt_id, "force": true})
+        )
+        .await,
+        (StatusCode::BAD_REQUEST, "invalid_request".into())
+    );
 }
 
 #[tokio::test]

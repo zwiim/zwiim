@@ -504,6 +504,17 @@ export class HostController {
   }
 
   /**
+   * Restore a hidden worktree: the same folder and `workspace_id` come back
+   * live, its sessions resumable. Never retried. The answer shows it live at
+   * once.
+   */
+  async restoreWorktree(workspace_id: string): Promise<WorkspaceInfo> {
+    const workspace = await this.client.request("workspace.restore_worktree", { workspace_id });
+    this.store.dispatch({ type: "workspace_added", workspace });
+    return workspace;
+  }
+
+  /**
    * Remove a repository from the Host: archive each of its worktrees as
    * `removeWorktree` does, then hide the root. Its folder is untouched, and
    * adding the folder again brings back the same workspace with its sessions.

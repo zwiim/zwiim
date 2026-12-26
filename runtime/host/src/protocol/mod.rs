@@ -219,6 +219,10 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             "/workspace.remove_worktree",
             post(http::workspace_remove_worktree),
         )
+        .route(
+            "/workspace.restore_worktree",
+            post(http::workspace_restore_worktree),
+        )
         .route("/workspace.remove", post(http::workspace_remove))
         .route("/workspace.group_create", post(http::workspace_group_create))
         .route("/workspace.group_rename", post(http::workspace_group_rename))

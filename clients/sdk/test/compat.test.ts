@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 73 and restores a hidden worktree", () => {
+    expect(CLIENT_REVISION).toBe(73);
+    expect(CLIENT_CAPABILITIES).toContain("workspace.restore_worktree");
+  });
+
   it("speaks revision 72 and archives a worktree keeping its checkout", () => {
-    expect(CLIENT_REVISION).toBe(72);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(72);
   });
 
   it("speaks revision 71 and shows the agent's own modes", () => {
