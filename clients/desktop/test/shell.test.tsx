@@ -2276,11 +2276,14 @@ describe("start on a current Host", () => {
     /** `currentHost` with t3 archived (hidden when `kept`), holding session s3. */
     function archivedHost(kept: boolean) {
       const t3 = { ...worktree("t3", "r2"), removed: true, checkout_kept: kept };
-      let list = [ws("r1"), ws("r2"), worktree("t1", "r2"), t3];
+      let list = [ws("r1"), ws("r2"), worktree("t1", "r2"), t3, { ...worktree("t4", "r2"), removed: true, checkout_kept: kept }];
       const t = currentHost(list);
       t.handlers["workspace.list"] = () => list;
       const sessions = t.handlers["session.list"]!;
-      t.handlers["session.list"] = (p) => (p.workspace_id === "t3" ? [session("s3", "2026-10-04T00:00:00Z")] : sessions(p));
+      t.handlers["session.list"] = (p) =>
+        p.workspace_id === "t3" || p.workspace_id === "t4"
+          ? [session(p.workspace_id.replace("t", "s"), "2026-10-04T00:00:00Z")]
+          : sessions(p);
       t.handlers["workspace.restore_worktree"] = () => {
         const live = { ...t3, removed: false, checkout_kept: false };
         list = list.map((w) => (w.workspace_id === "t3" ? live : w));
@@ -2288,11 +2291,11 @@ describe("start on a current Host", () => {
       };
       return t;
     }
-    async function openArchived() {
-      // Remembered from an earlier mount, t3 is open already.
-      const fold = screen.getByRole("button", { name: "1 archived" });
+    async function openArchived(id = "t3") {
+      // Remembered from an earlier mount, the archived rows are open already.
+      const fold = screen.getByRole("button", { name: /^\d archived$/ });
       if (fold.getAttribute("aria-expanded") !== "true") fireEvent.click(fold);
-      fireEvent.click(screen.getByText("zwiim/t3"));
+      fireEvent.click(screen.getByText(`zwiim/${id}`));
       await tick();
     }
 
@@ -2309,6 +2312,22 @@ describe("start on a current Host", () => {
         { workspace_id: "t3" },
       ]);
       expect(screen.queryByTestId("removed-banner")).toBeNull();
+      c.dispose();
+    });
+
+    it("says why the Host refused a restore, and leaves it behind on another worktree", async () => {
+      const t = archivedHost(true);
+      t.handlers["workspace.restore_worktree"] = () => {
+        throw new ZwiimClientError("conflict", "The branch is checked out elsewhere", 409);
+      };
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await openArchived();
+      fireEvent.click(screen.getByTestId("restore-worktree"));
+      await tick();
+      expect(screen.getByRole("alert").textContent).toBe("The branch is checked out elsewhere");
+      await openArchived("t4");
+      expect(screen.getByTestId("removed-banner")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
       c.dispose();
     });
 

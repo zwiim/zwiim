@@ -1179,7 +1179,7 @@ export function Workbench({
             />
           ) : workspaceId ? (
             <>
-              {removed && workspace && <ArchivedBanner workspace={workspace} />}
+              {removed && workspace && <ArchivedBanner key={workspace.workspace_id} workspace={workspace} />}
               {readOnlyRoot && (
                 <p className="text-muted-foreground border-b px-5 py-1.5 text-xs" role="status" data-testid="root-banner">
                   These sessions ran in the repository folder — they're read-only.
