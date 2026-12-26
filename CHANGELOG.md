@@ -6,7 +6,7 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. The mobile app shares
 the version; its store build numbers are listed under Compatibility.
 
-## [Unreleased]
+## [0.2.7]
 
 ### Added
 - Desktop: Chats. A new switch under the sidebar's header chooses Workspaces or Chats (⌥⌘1, ⌥⌘2). Chats lists the sessions that have no workspace, as Pinned, Today and Earlier, each with a ⋯ menu (Pin, Delete), and shows them as tabs with the Browser beside them. A new chat (⌥⌘N from anywhere) starts on a page with the composer in the middle and starters under it; "where it runs" is its first control and starts at No workspace, or a recent worktree, which makes it a regular session. The first send fades the page into the chat. A Host without free sessions shows only Workspaces. A chat moves into a worktree once, from "Move to worktree…" in its bar, its ⋯ menu, ⌘K, or by dragging it onto Workspaces: a new session there carries it on with a summary, and the chat stays, dimmed, saying where it went. A chat has the Connectors plug too: it lists the connectors that are on for every workspace, which chats already used, says why each of the others isn't on in chats, and a connector added there is allowed for every workspace.
@@ -32,7 +32,8 @@ the version; its store build numbers are listed under Compatibility.
 - Protocol revision 71: session modes are the agent's own (`modes`, `mode_id`). Apps from before revision 71 lose the mode picker against this Host until updated; a new app on an older Host shows no mode picker.
 
 ### Provider changes
-- None.
+- Claude Code: `@agentclientprotocol/claude-agent-acp` 0.99.0 → 0.119.2, with `@anthropic-ai/claude-agent-sdk` 0.3.312 → 0.3.355.
+- Codex: `@agentclientprotocol/codex-acp` 2.13.0 → 2.16.1, with `@openai/codex` 0.172.0 → 0.178.0, and a refreshed bundled model catalog.
 
 ### Migration notes
 - A Host-wide default mode moves once to Claude Code's and Codex's own default (Auto → their full-access mode, Plan → Claude Code's Plan).
