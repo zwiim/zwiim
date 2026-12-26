@@ -4202,7 +4202,7 @@ async fn workspace_remove_archives_its_worktrees_and_re_add_revives_it() {
         (StatusCode::BAD_REQUEST, "invalid_request".into())
     );
 
-    // Busy: a live agent in the root refuses it, even forced.
+    // Busy: an agent at work in the root refuses it, even forced.
     let conv = seed_conversation(&h.state.db, h.folder_id, AgentType::ClaudeCode).await;
     let sid = session_id_of(&h.state, conv).await;
     let _rx = h
@@ -4223,6 +4223,14 @@ async fn workspace_remove_archives_its_worktrees_and_re_add_revives_it() {
         .write()
         .await
         .conversation_id = Some(conv);
+    h.state
+        .connection_manager
+        .get_state(CONN)
+        .await
+        .unwrap()
+        .write()
+        .await
+        .turn_in_flight = true;
     for force in [false, true] {
         assert_eq!(
             h.err_details(
@@ -4256,7 +4264,22 @@ async fn workspace_remove_archives_its_worktrees_and_re_add_revives_it() {
         assert!(live.contains(id), "{id} still live");
     }
 
-    // Forced: every worktree archived, the root gone, its files untouched.
+    // Forced: every worktree archived, the root gone, its files untouched;
+    // idle agents in the root and a worktree are stopped, a terminal killed.
+    let mut _idle = Vec::new();
+    for (id, dir) in [("conn-idle-root", &h.root), ("conn-idle-wt", &h.wt)] {
+        let rx = h
+            .state
+            .connection_manager
+            .insert_test_connection_live(
+                id,
+                AgentType::ClaudeCode,
+                Some(dir.clone().into()),
+                h.state.emitter.clone(),
+            )
+            .await;
+        _idle.push(rx);
+    }
     let tid = h
         .ok(
             "terminal.spawn",
@@ -4281,6 +4304,9 @@ async fn workspace_remove_archives_its_worktrees_and_re_add_revives_it() {
         .unwrap()
         .iter()
         .any(|t| t["terminal_id"] == tid));
+    for id in ["conn-idle-root", "conn-idle-wt"] {
+        assert!(h.state.connection_manager.get_state(id).await.is_none(), "{id} stopped");
+    }
     assert!(!std::path::Path::new(&h.wt).exists());
     assert!(std::path::Path::new(&h.root).join(".git").exists());
     let after = listed_ids(h.ok("workspace.list", json!({})).await);

@@ -309,6 +309,16 @@ pub(crate) async fn enter_exclusive(folder_id: i32) -> ExclusiveGuard {
 /// The agents working in `row`'s workspace (a turn runs or a request waits on
 /// the user), leaving out connection `except`: how many, and the sessions they
 /// belong to. An agent not bound to a session yet is only counted.
+/// Stop the idle agents in Folder row `folder_id` (path spellings `dirs`),
+/// whose folder is being archived. Call holding its gate, after every refusal.
+async fn stop_idle_agents(connections: &ConnectionManager, folder_id: i32, dirs: &[&Path]) {
+    for id in connections.idle_in_folder(folder_id, dirs).await {
+        if let Err(e) = connections.disconnect(&id).await {
+            tracing::warn!(error = %e, "[workspace] could not stop an idle agent");
+        }
+    }
+}
+
 pub(crate) async fn busy_agents(
     conn: &DatabaseConnection,
     connections: &ConnectionManager,
@@ -1495,11 +1505,7 @@ pub async fn remove_worktree_discarding(
         false => registered_branch,
     };
     terminals.kill_under_dir(&spellings);
-    for id in connections.idle_in_folder(wt.id, &spellings).await {
-        if let Err(e) = connections.disconnect(&id).await {
-            tracing::warn!(error = %e, "[workspace] could not stop an idle agent");
-        }
-    }
+    stop_idle_agents(connections, wt.id, &spellings).await;
     if keep_checkout {
         // Hiding must not lose anything, so an unlocked checkout still hides.
         if let Err(e) = folders::lock_worktree_checkout(&root.path, &wt.path).await {
@@ -1716,11 +1722,11 @@ pub struct WorkspaceRemoved {
 /// the repository's own folder is touched, and adding that folder again
 /// revives the same workspace with its sessions and archived worktrees.
 ///
-/// Refuses before archiving anything: `workspace_busy` while an agent runs in
-/// the root or any of its worktrees, `invalid_input` while a to-do task works
+/// Refuses before archiving anything: `workspace_busy` while an agent works
+/// (mid-turn or waiting on the person) in the root or any of its worktrees, `invalid_input` while a to-do task works
 /// in one, and, without `force`, `workspace_dirty` with the worktrees'
 /// uncommitted changes added up. Holds the root's gate throughout, so nothing
-/// starts there meanwhile; its terminals are killed.
+/// starts there meanwhile; its terminals are killed and idle agents stopped.
 ///
 /// With `keep_checkout` the worktrees are hidden, so their changes never
 /// refuse it. Worktrees already archived, hidden or not, are left as they are.
@@ -1754,19 +1760,17 @@ pub async fn remove(
         .await
         .map_err(db_err)?;
 
-    let mut live = 0;
+    // Only a working agent refuses it; idle ones are stopped as each folder
+    // goes, like its terminals.
+    let mut busy_count = 0;
     let mut session_ids = Vec::new();
     for row in std::iter::once(&root).chain(&worktrees) {
-        let path = PathBuf::from(&row.path);
-        let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let agents = connections
-            .live_in_folder(row.id, &[path.as_path(), canonical.as_path()])
-            .await;
-        live += agents.len();
-        session_ids.extend(session_ids_of(&db.conn, &agents).await?);
+        let (busy, ids) = busy_agents(&db.conn, connections, row, None).await?;
+        busy_count += busy;
+        session_ids.extend(ids);
     }
-    if live > 0 {
-        return Err(ZwiimError::workspace_busy(live, 0, session_ids));
+    if busy_count > 0 {
+        return Err(ZwiimError::workspace_busy(busy_count, 0, session_ids));
     }
 
     let mut changes = 0;
@@ -1807,7 +1811,9 @@ pub async fn remove(
 
     let path = PathBuf::from(&root.path);
     let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    terminals.kill_under_dir(&[path.as_path(), canonical.as_path()]);
+    let spellings = [path.as_path(), canonical.as_path()];
+    terminals.kill_under_dir(&spellings);
+    stop_idle_agents(connections, root.id, &spellings).await;
     folders::converge_removed_worktree_folder(db, emitter, root.id, None, &root.path).await;
     if find(&db.conn, workspace_id)
         .await?

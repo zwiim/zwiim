@@ -3607,6 +3607,10 @@ export interface Operations {
    * (`workspace.restore_worktree`).
    */
   "workspace.restore_worktree": [{ workspace_id: string }, WorkspaceInfo];
+  /**
+   * Remove a repository and archive its worktrees. Its terminals and idle agents are stopped; an agent
+   * at work in it or a worktree refuses it with `workspace_busy`, naming its sessions.
+   */
   "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];
   "workspace.group_rename": [{ group_id: string; name: string }, WorkspaceGroup];
