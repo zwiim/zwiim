@@ -10,7 +10,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { KEEP_FOLDER_REVISION } from "@/constants";
+import { KEEP_FOLDER_REVISION, RESTORE_LABEL } from "@/constants";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
@@ -29,6 +29,11 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** The red button: plain Archive, or the uncommitted changes it throws away (v29). */
 export function archiveLabel(changes: number): string {
   return changes > 0 ? `Discard ${plural(changes, "change", "changes")} and archive` : "Archive";
+}
+
+/** Whether the Host can archive a worktree and keep its folder (`keep_checkout`). */
+export function useKeepFolder(): boolean {
+  return useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
 }
 
 /** What becomes of the worktree's pull request: archiving never touches it. */
@@ -58,7 +63,7 @@ export function ArchiveWorktree({
   const id = workspace.workspace_id;
   const options = useHost((s) => hasCapability(s.connection.compat, "workspace.worktree_options"));
   const gitSettings = useHost((s) => hasCapability(s.connection.compat, "settings.git"));
-  const keepable = useHost((s) => (s.connection.compat?.hostRevision ?? 0) >= KEEP_FOLDER_REVISION);
+  const keepable = useKeepFolder();
   const pr = useHost((s) => s.prs[id]?.pr ?? null);
   const branch = worktreeLabel(workspace);
   // Null until known; a failed read leaves the Host's own refusal to say.
@@ -517,7 +522,7 @@ export function ArchivedBanner({ workspace }: { workspace: WorkspaceInfo }) {
           onClick={() => void restoring.restore()}
         >
           {restoring.pending && <Loader2 className="animate-spin" />}
-          Restore
+          {RESTORE_LABEL}
         </Button>
       )}
     </div>

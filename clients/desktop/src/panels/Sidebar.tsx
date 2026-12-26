@@ -60,6 +60,7 @@ import {
   type WorktreeRemoved,
 } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { RESTORE_LABEL } from "@/constants";
 import { clipBox } from "@/components/ui/popover";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import {
@@ -1405,7 +1406,7 @@ function WorkspaceRow(props: RowProps) {
                 }}
               >
                 <ArchiveRestore className="text-muted-foreground size-4" />
-                Restore
+                {RESTORE_LABEL}
               </button>
             )}
             {restoring.offered && <div className="bg-border my-1 h-px" role="separator" />}

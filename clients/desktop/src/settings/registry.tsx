@@ -20,6 +20,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { LONG_PASTE_CHARS } from "@/attachments/long-paste";
+import { ARCHIVE_DELETES_FOLDER } from "@/constants";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
 import { deviceNoun, formatShortcut } from "@/lib/platform";
@@ -117,7 +118,7 @@ export interface SettingsContext {
   instructions: boolean;
   /** The host keeps how it names and deletes branches (capability `settings.git`). */
   gitSettings: boolean;
-  /** The host can archive a worktree and keep its folder (revision `KEEP_FOLDER_REVISION`). */
+  /** The host can archive a worktree and keep its folder (`useKeepFolder`). */
   keepFolder: boolean;
   /** The host keeps how agents write pull requests and name branches (capability `settings.prompts`). */
   promptSettings: boolean;
@@ -687,7 +688,7 @@ export const SETTINGS: readonly SettingDef[] = [
     {
       id: "archive-deletes-checkout",
       group: "Branches",
-      title: "Delete the folder when archiving a worktree",
+      title: ARCHIVE_DELETES_FOLDER,
       keywords: ["folder", "delete", "worktree", "archive", "hide", "restore", "keep"],
       available: (ctx) => ctx.gitSettings && ctx.keepFolder,
     },

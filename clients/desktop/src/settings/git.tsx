@@ -1,11 +1,11 @@
 // The Git & GitHub page: the host's GitHub sign-in, how the host names the
-// branches it makes, whether removing a worktree takes its branch with it and
-// whether archiving one deletes its folder,
-// whether a plain `git push` sets its upstream, and whether a pull request
-// offers Auto-merge. The host keeps all but the last, so a worktree made from
-// a phone is named the same way as one made here; Auto-merge is this
-// computer's own.
+// branches it makes, whether removing a worktree takes its branch with it,
+// whether archiving one deletes its folder, whether a plain `git push` sets its
+// upstream, and whether a pull request offers Auto-merge. The host keeps all
+// but the last, so a worktree made from a phone is named the same way as one
+// made here; Auto-merge is this computer's own.
 
+import { ARCHIVE_DELETES_FOLDER } from "@/constants";
 import { GithubSettings } from "@/panels/Github";
 import { useOnline } from "@/lib/host-context";
 import { autoMergeButton, rememberAutoMergeButton } from "@/lib/prefs";
@@ -88,7 +88,7 @@ function GitRows({
             <SwitchRow
               setting={{
                 id: "archive-deletes-checkout",
-                title: "Delete the folder when archiving a worktree",
+                title: ARCHIVE_DELETES_FOLDER,
                 description: "Off hides it instead, with every file kept on this Mac, so you can restore it.",
               }}
               testId="archive-deletes-checkout"

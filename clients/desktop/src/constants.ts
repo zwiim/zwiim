@@ -8,6 +8,10 @@ export const PAIR_ASKS = "wants to connect to this Mac";
 export const BROWSER_PROFILE_REVISION = 68;
 /** The Host revision that can archive a worktree and keep its folder (`keep_checkout`). */
 export const KEEP_FOLDER_REVISION = 72;
+/** The Settings → Git switch for what archiving does with a worktree's folder: its row and its search entry. */
+export const ARCHIVE_DELETES_FOLDER = "Delete the folder when archiving a worktree";
+/** Bringing back a hidden worktree, from its row's menu and its banner. */
+export const RESTORE_LABEL = "Restore";
 /** The chat column beside an expanded browser, in a worktree or a chat. */
 export const WIDE_CHAT = 400;
 
