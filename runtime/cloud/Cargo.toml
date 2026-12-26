@@ -62,7 +62,7 @@ futures-util = { version = "0.3", optional = true }
 hyper = { version = "1", features = ["http1", "server"], optional = true }
 hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
 # Supabase access tokens: HS256 (project JWT secret) or ES256/RS256 (JWKS).
-jsonwebtoken = { version = "9", default-features = false, optional = true }
+jsonwebtoken = { version = "10", default-features = false, optional = true }
 rand = { version = "0.8", optional = true }
 reqwest = { version = "0.12", features = ["json"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
