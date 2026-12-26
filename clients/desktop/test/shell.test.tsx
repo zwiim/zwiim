@@ -2351,6 +2351,16 @@ describe("start on a current Host", () => {
       c.dispose();
     });
 
+    it("holds the banner's Restore while offline", async () => {
+      const t = archivedHost(true);
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await openArchived();
+      await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+      await tick();
+      expect((screen.getByTestId("restore-worktree") as HTMLButtonElement).disabled).toBe(true);
+      c.dispose();
+    });
+
     it("offers no Restore for a deleted worktree, nor on a Host that can't restore", async () => {
       const t = archivedHost(false);
       const c = await mount(t, <Workbench bridge={bridge()} />);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
@@ -377,7 +377,10 @@ describe("hidden worktrees", () => {
       removes.push(p);
       return { workspace_id: p.workspace_id, parent_workspace_id: "root", kept_sessions: 1 };
     };
-    return { t, restores, removes };
+    /** What the Host lists once a hidden worktree's folder is deleted. */
+    const deleteFolder = (id: string) =>
+      (list = list.map((w) => (w.workspace_id === id ? { ...w, checkout_kept: false } : w)));
+    return { t, restores, removes, deleteFolder };
   }
 
   const openArchived = () => fireEvent.click(screen.getByRole("button", { name: "2 archived" }));
@@ -430,7 +433,7 @@ describe("hidden worktrees", () => {
   });
 
   it("asks before deleting a hidden worktree for good, focused on Cancel", async () => {
-    const { t, removes } = hiddenHost();
+    const { t, removes, deleteFolder } = hiddenHost();
     await mount(t, () => <Sidebar {...sidebarProps()} />);
     openArchived();
     fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
@@ -450,6 +453,24 @@ describe("hidden worktrees", () => {
     await tick();
     expect(removes).toEqual([{ workspace_id: "kept0000", keep_checkout: false }]);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    // The feed then shows it deleted: an archived row with nothing left to do.
+    deleteFolder("kept0000");
+    await act(async () => t.frame({ type: "host.snapshot", ...t.snapshot() } as never));
+    await tick();
+    expect(screen.getByTestId("workspace-kept0000")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "zwiim/kept0000 actions" })).toBeNull();
+  });
+
+  it("holds Delete while offline", async () => {
+    const { t } = hiddenHost();
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete for good" }));
+    await act(async () => t.handlersForEvents!.onClose({ code: 1006, reason: "" }));
+    await tick();
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect((dialog.getByRole("button", { name: "Delete" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("names the uncommitted changes the Host found, then discards them to delete", async () => {
