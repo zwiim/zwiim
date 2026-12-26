@@ -1415,11 +1415,8 @@ pub async fn remove_worktree_discarding(
     let hidden = wt.deleted_at.is_some();
     // A checkout already gone has nothing to keep: it is deleted instead.
     let keep_checkout = keep_checkout && has_checkout(&wt.path);
-    let root = folder::Entity::find_by_id(root_id)
-        .filter(folder::Column::DeletedAt.is_null())
-        .one(&db.conn)
-        .await
-        .map_err(db_err)?
+    let root = live_root(&db.conn, root_id)
+        .await?
         .ok_or_else(|| ZwiimError::not_found("Root workspace not found"))?;
     let parent_workspace_id = root
         .workspace_id
@@ -1559,57 +1556,53 @@ pub async fn remove_worktree_discarding(
 /// Restore hidden worktree `workspace_id`: the same folder and
 /// `workspace_id` become a live worktree again, its sessions resumable.
 ///
-/// Holds the workspace's gate exclusively, as removal does, and re-reads the
-/// row under it. Refused with `invalid_input` when the worktree isn't
-/// archived, when its repository was removed, or when its checkout is gone or
-/// git no longer registers it (`git worktree repair` is tried first). A
-/// detached HEAD or a vanished branch does not refuse it. Then the checkout
-/// is unlocked in git, the row revived and every client told. Tabs and to-do
-/// task links stay gone; the setup script is not run again.
+/// Holds its repository's gate and then its own, the order removing the
+/// repository takes them, and re-reads both under them. Refused with
+/// `invalid_input` when the worktree isn't archived, when its repository was
+/// removed, or when its checkout is gone or git no longer registers it, after
+/// `git worktree repair` (which is cheap and changes nothing on a sound
+/// checkout); a git failure reading the repository is its own error. A
+/// detached HEAD or a vanished branch does not refuse it. Then the row is
+/// revived, every client told, and the lock hiding set is lifted (a lock the
+/// person set stays). Tabs and to-do task links stay gone; the setup script is
+/// not run again.
 pub async fn restore_worktree(
     db: &AppDatabase,
     emitter: &EventEmitter,
     workspace_id: &str,
 ) -> Result<WorkspaceInfo, ZwiimError> {
     let row = restorable(&db.conn, workspace_id).await?;
+    let no_root = || ZwiimError::invalid_input("Add the repository again to restore its worktrees");
+    let root_id = row.parent_id.ok_or_else(no_root)?;
+    let _repository = gate(root_id).write_owned().await;
     let _exclusive = gate(row.id).write_owned().await;
-    // Re-read under the gate: a concurrent restore or delete may have won.
+    // Re-read under the gates: a concurrent restore, delete or repository
+    // removal may have won.
     let row = restorable(&db.conn, workspace_id).await?;
-    let root = match row.parent_id {
-        Some(root_id) => folder::Entity::find_by_id(root_id)
-            .filter(folder::Column::DeletedAt.is_null())
-            .one(&db.conn)
-            .await
-            .map_err(db_err)?,
-        None => None,
-    }
-    .ok_or_else(|| {
-        ZwiimError::invalid_input("Add the repository again to restore its worktrees")
-    })?;
+    let root = live_root(&db.conn, root_id).await?.ok_or_else(no_root)?;
 
     let gone = || ZwiimError::invalid_input("This worktree's folder is gone; delete it instead");
     if !has_checkout(&row.path) {
         return Err(gone());
     }
-    if !is_registered(&root.path, &row.path).await {
-        // Git may record it at another path (the repository moved and back).
-        if let Err(e) = folders::repair_worktree_checkout(&root.path, &row.path).await {
-            tracing::warn!(error = %e, "[workspace] git could not repair the worktree");
-        }
-        if !is_registered(&root.path, &row.path).await {
-            return Err(gone());
-        }
+    // Git may record it at another path (the repository moved and back).
+    if let Err(e) = folders::repair_worktree_checkout(&root.path, &row.path).await {
+        tracing::warn!(error = %e, "[workspace] git could not repair the worktree");
+    }
+    if registered_branch(&root.path, &row.path).await?.is_none() {
+        return Err(gone());
     }
 
-    // A checkout left locked still works; only git's housekeeping skips it.
-    if let Err(e) = folders::unlock_worktree_checkout(&root.path, &row.path).await {
-        tracing::warn!(error = %e, "[workspace] could not unlock the restored worktree");
-    }
     let mut active = row.into_active_model();
     active.deleted_at = Set(None);
     active.is_open = Set(true);
     active.updated_at = Set(chrono::Utc::now());
     let row = active.update(&db.conn).await.map_err(db_err)?;
+    // Only once it is live: a hidden checkout must stay locked. Left locked,
+    // it still works; only git's housekeeping skips it.
+    if let Err(e) = folders::unlock_archived_checkout(&root.path, &row.path).await {
+        tracing::warn!(error = %e, "[workspace] could not unlock the restored worktree");
+    }
     match crate::db::service::folder_service::get_folder_by_id(&db.conn, row.id).await {
         Ok(Some(detail)) => folders::emit_folder_upsert(emitter, detail),
         Ok(None) => {}
@@ -1618,29 +1611,46 @@ pub async fn restore_worktree(
     Ok(info(&db.conn, row).await?)
 }
 
-/// The Folder row of archived worktree `workspace_id` to restore; any other
-/// workspace is `invalid_input`, an unknown one `not_found`.
+/// The Folder row of archived worktree `workspace_id` to restore; another
+/// live workspace is `invalid_input`, an unknown or removed repository
+/// `not_found`.
 async fn restorable(
     conn: &DatabaseConnection,
     workspace_id: &str,
 ) -> Result<folder::Model, ZwiimError> {
     match find(conn, workspace_id).await? {
         Some(row) if is_removed_worktree(&row) => Ok(row),
-        Some(_) => Err(ZwiimError::invalid_input("This worktree isn't archived")),
-        None => Err(not_found(workspace_id).into()),
+        Some(row) if row.deleted_at.is_none() => {
+            Err(ZwiimError::invalid_input("This worktree isn't archived"))
+        }
+        _ => Err(not_found(workspace_id).into()),
     }
 }
 
-/// Whether git registers checkout `path` in repository `repo_path`.
-async fn is_registered(repo_path: &str, path: &str) -> bool {
-    let wanted = spelled_canonically(path);
-    folders::list_worktrees(repo_path)
+/// Repository row `root_id`, unless it was removed.
+async fn live_root(
+    conn: &DatabaseConnection,
+    root_id: i32,
+) -> Result<Option<folder::Model>, AppCommandError> {
+    folder::Entity::find_by_id(root_id)
+        .filter(folder::Column::DeletedAt.is_null())
+        .one(conn)
         .await
-        .is_ok_and(|worktrees| {
-            worktrees
-                .iter()
-                .any(|(listed, _)| spelled_canonically(listed) == wanted)
-        })
+        .map_err(db_err)
+}
+
+/// Whether git registers checkout `path` in repository `repo_path`, and the
+/// branch it has there.
+async fn registered_branch(
+    repo_path: &str,
+    path: &str,
+) -> Result<Option<Option<String>>, AppCommandError> {
+    let wanted = spelled_canonically(path);
+    Ok(folders::list_worktrees(repo_path)
+        .await?
+        .into_iter()
+        .find(|(listed, _)| spelled_canonically(listed) == wanted)
+        .map(|(_, branch)| branch))
 }
 
 /// The Folder row of worktree `workspace_id` to remove: a live one, or a
@@ -1677,12 +1687,7 @@ async fn registration(conn: &DatabaseConnection, row: &folder::Model) -> Option<
         .one(conn)
         .await
         .ok()??;
-    let worktrees = folders::list_worktrees(&root.path).await.ok()?;
-    let wanted = spelled_canonically(&row.path);
-    worktrees
-        .into_iter()
-        .find(|(path, _)| spelled_canonically(path) == wanted)
-        .map(|(_, branch)| branch)
+    registered_branch(&root.path, &row.path).await.ok()?
 }
 
 /// `path` canonical, by its parent when it is gone itself.
@@ -4411,6 +4416,72 @@ mod tests {
 
         let err = restore(&db, "no-such-workspace").await.unwrap_err();
         assert_eq!(err.code, "not_found");
+    }
+
+    #[tokio::test]
+    async fn restore_keeps_a_lock_the_person_set() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        git(Path::new(&repo), &["worktree", "lock", "--reason", "on a drive", &wt.path]);
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+        restore(&db, &wt.workspace_id).await.expect("restored");
+
+        let listed = git(Path::new(&repo), &["worktree", "list", "--porcelain"]);
+        let entry = listed
+            .split("\n\n")
+            .find(|e| e.contains(Path::new(&wt.path).file_name().unwrap().to_str().unwrap()))
+            .expect("registered");
+        assert!(entry.contains("locked on a drive"), "{entry}");
+    }
+
+    #[tokio::test]
+    async fn restore_of_a_removed_repository_is_not_found() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, _repo, root_wid, _worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        remove(
+            &db,
+            &emitter,
+            &ConnectionManager::new(),
+            &TerminalManager::new(),
+            &root_wid,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("repository removed");
+        let err = restore(&db, &root_wid).await.unwrap_err();
+        assert_eq!(err.code, "not_found");
+    }
+
+    #[tokio::test]
+    async fn restore_says_when_git_cannot_read_the_repository() {
+        let db = fresh_in_memory_db().await;
+        let (_dir, repo, root_wid, worktrees) = root_repo(&db).await;
+        let emitter = EventEmitter::Noop;
+        let wt = create_worktree(&db, &emitter, &worktrees, &root_wid, None, None)
+            .await
+            .unwrap();
+        hide(&db, &ConnectionManager::new(), &wt.workspace_id)
+            .await
+            .expect("hidden");
+        let dot_git = Path::new(&repo).join(".git");
+        let aside = Path::new(&repo).join(".git-aside");
+        std::fs::rename(&dot_git, &aside).unwrap();
+        let err = restore(&db, &wt.workspace_id).await.unwrap_err();
+        std::fs::rename(&aside, &dot_git).unwrap();
+
+        // Not "delete it instead": the checkout may be fine.
+        assert_ne!(err.message, "This worktree's folder is gone; delete it instead");
+        assert!(resolve(&db.conn, &wt.workspace_id).await.is_err(), "still archived");
+        restore(&db, &wt.workspace_id).await.expect("restored once git reads it");
     }
 
     #[tokio::test]
