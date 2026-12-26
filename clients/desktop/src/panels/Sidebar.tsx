@@ -1225,7 +1225,7 @@ function WorkspaceRow(props: RowProps) {
   const [deleting, setDeleting] = useState(false);
   const [menu, setMenu] = useState(false);
   const kept = !isRoot && w.removed && w.checkout_kept === true;
-  const restoring = useRestoreWorktree(props.onError);
+  const restoring = useRestoreWorktree(w.workspace_id, props.onError);
   const folded = props.folded.includes(w.workspace_id);
   // Folded away, worktrees still show their working agents and selection on the repository.
   const hidden = folded ? worktrees : [];
@@ -1401,7 +1401,7 @@ function WorkspaceRow(props: RowProps) {
                 disabled={restoring.pending}
                 onClick={() => {
                   setMenu(false);
-                  void restoring.restore(w.workspace_id);
+                  void restoring.restore();
                 }}
               >
                 <ArchiveRestore className="text-muted-foreground size-4" />

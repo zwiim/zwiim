@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ArrowUp, GitPullRequest, Loader2 } from "lucide-react";
 import {
   busyDetails,
@@ -378,23 +378,38 @@ function Item({
   );
 }
 
+/** Worktrees being restored, shared so the row's menu and the banner both wait on one request. */
+const inFlight = new Set<string>();
+const restoreListeners = new Set<() => void>();
+function setRestoring(id: string, on: boolean) {
+  if (on) inFlight.add(id);
+  else inFlight.delete(id);
+  restoreListeners.forEach((l) => l());
+}
+function onRestoring(listener: () => void) {
+  restoreListeners.add(listener);
+  return () => void restoreListeners.delete(listener);
+}
+
 /**
- * Bringing back a hidden worktree (`checkout_kept`): the same folder and sessions, live again. Offered by a Host
- * with `workspace.restore_worktree`; a refusal goes to `onError`, as the row's other actions' do.
+ * Bringing back hidden worktree `id` (`checkout_kept`): the same folder and sessions, live again. Offered by a Host
+ * with `workspace.restore_worktree`; a refusal goes to `onError`, as the row's other actions' do. While one restore
+ * of it runs, every caller's `pending` is on.
  */
-export function useRestoreWorktree(onError: (message: string | null) => void) {
+export function useRestoreWorktree(id: string, onError: (message: string | null) => void) {
   const controller = useController();
   const offered = useHost((s) => hasCapability(s.connection.compat, "workspace.restore_worktree"));
-  const [pending, setPending] = useState(false);
-  async function restore(id: string) {
-    setPending(true);
+  const pending = useSyncExternalStore(onRestoring, () => inFlight.has(id));
+  async function restore() {
+    if (inFlight.has(id)) return;
+    setRestoring(id, true);
     onError(null);
     try {
       await controller.restoreWorktree(id);
     } catch (e) {
       onError(errorMessage(e));
     } finally {
-      setPending(false);
+      setRestoring(id, false);
     }
   }
   return { offered, pending, restore };
@@ -479,7 +494,7 @@ export function DeleteHiddenWorktree({
 export function ArchivedBanner({ workspace }: { workspace: WorkspaceInfo }) {
   const online = useOnline();
   const [error, setError] = useState<string | null>(null);
-  const restoring = useRestoreWorktree(setError);
+  const restoring = useRestoreWorktree(workspace.workspace_id, setError);
   const restorable = workspace.checkout_kept === true && restoring.offered;
   return (
     <div className="text-muted-foreground flex items-center gap-2 border-b px-5 py-1.5 text-xs">
@@ -499,7 +514,7 @@ export function ArchivedBanner({ workspace }: { workspace: WorkspaceInfo }) {
           variant="outline"
           data-testid="restore-worktree"
           disabled={restoring.pending || !online}
-          onClick={() => void restoring.restore(workspace.workspace_id)}
+          onClick={() => void restoring.restore()}
         >
           {restoring.pending && <Loader2 className="animate-spin" />}
           Restore

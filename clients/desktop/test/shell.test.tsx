@@ -2331,6 +2331,26 @@ describe("start on a current Host", () => {
       c.dispose();
     });
 
+    it("holds the row's Restore while the banner's runs", async () => {
+      const t = archivedHost(true);
+      let fail = () => {};
+      t.handlers["workspace.restore_worktree"] = () =>
+        new Promise((_, reject) => (fail = () => reject(new ZwiimClientError("conflict", "no", 409))));
+      const c = await mount(t, <Workbench bridge={bridge()} />);
+      await openArchived();
+      fireEvent.click(screen.getByTestId("restore-worktree"));
+      await tick();
+      expect((screen.getByTestId("restore-worktree") as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "zwiim/t3 actions" }));
+      expect((screen.getByRole("menuitem", { name: "Restore" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(t.calls.filter((x) => x.op === "workspace.restore_worktree")).toHaveLength(1);
+      // Settled, both are offered again.
+      fail();
+      await tick();
+      expect((screen.getByTestId("restore-worktree") as HTMLButtonElement).disabled).toBe(false);
+      c.dispose();
+    });
+
     it("offers no Restore for a deleted worktree, nor on a Host that can't restore", async () => {
       const t = archivedHost(false);
       const c = await mount(t, <Workbench bridge={bridge()} />);
