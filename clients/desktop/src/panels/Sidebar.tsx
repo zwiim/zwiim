@@ -34,9 +34,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  busyDetails,
   conflictView,
-  dirtyDetails,
   fullName,
   groupOf,
   hasCapability,
@@ -52,7 +50,6 @@ import {
   type LayoutRef,
   type SidebarEntry,
   type WorkspaceGroup,
-  type WorkspaceBusyDetails,
   type WorkspaceInfo,
   type WorkspaceInspection,
   type WorkspaceNode,
@@ -77,12 +74,13 @@ import { rememberSidebarFolds, sidebarFolds, type SidebarFolds } from "@/lib/pre
 import { usePresence } from "@/lib/presence";
 import { useShortcut } from "@/lib/shortcuts";
 import { WorkingMark } from "@/components/WorkingMark";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { useOpenSettings } from "@/settings/open";
 import { focusMenu, moveMenuFocus } from "./ControlCenter";
 import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./GithubCloneDialog";
 import { GithubSignIn, useGithubSignInOffered } from "./Github";
 import { ArchiveWorktree, DeleteHiddenWorktree, useRestoreWorktree } from "./ArchiveWorktree";
+import { RemoveRepository } from "./RemoveRepository";
 import { NewWorktree } from "./NewWorktree";
 import { worktreeStatus, type WorktreeState } from "./worktree-status";
 import { PublishDialog, type PublishSubject } from "./PublishDialog";
@@ -152,18 +150,6 @@ export function backToTrigger(e: React.MouseEvent, root: HTMLElement | null) {
 /** The `+` menu's items, as the account menu's. */
 const MENU_ITEM =
   "hover:bg-muted focus-visible:bg-muted flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-ui transition-colors disabled:opacity-50";
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** "2 agents running, 1 terminal open — stop them to archive." */
-export function busyMessage(d: WorkspaceBusyDetails, verb = "archive"): string {
-  const parts = [
-    d.live_sessions > 0 && `${plural(d.live_sessions, "agent", "agents")} running`,
-    d.terminals > 0 && `${plural(d.terminals, "terminal", "terminals")} open`,
-  ].filter(Boolean);
-  const one = d.live_sessions + d.terminals === 1;
-  return `${parts.join(", ") || "Work is still running"} — stop ${one ? "it" : "them"} to ${verb}.`;
-}
 
 /**
  * The workspaces a click on their row selects, top to bottom as the sidebar
@@ -1462,9 +1448,10 @@ function WorkspaceRow(props: RowProps) {
         />
       )}
       {removing && isRoot && (
-        <RemoveWorkspace
+        <RemoveRepository
           workspace={w}
-          worktrees={worktrees.filter((n) => !n.workspace.removed).length}
+          live={worktrees.filter((n) => !n.workspace.removed).length}
+          hidden={worktrees.filter((n) => n.workspace.removed && n.workspace.checkout_kept === true).length}
           onClose={() => setRemoving(false)}
         />
       )}
@@ -1592,8 +1579,6 @@ function RemovedWorktrees({ nodes, ...row }: RowProps & { nodes: WorkspaceNode[]
     </>
   );
 }
-
-type RemovePhase = { kind: "confirm" } | { kind: "dirty"; changes: number } | { kind: "busy"; message: string };
 
 /** What to say of a worktree just archived: how its archive script failed, and its branch; null when nothing. */
 export function removalNote(r: WorktreeRemoved): string | null {
@@ -1831,90 +1816,5 @@ function RepositoryMenu(props: {
         </>
       )}
     </RowMenu>
-  );
-}
-
-/**
- * Removing a repository from Zwiim, asked as a worktree's archive is: a plain
- * request first, then the Host's `workspace_busy` (stop the work) or
- * `workspace_dirty` (confirm the loss, then force). Its worktrees are archived
- * and the row goes; the folder itself is never touched, and adding it again
- * brings the repository back with its sessions.
- */
-function RemoveWorkspace({
-  workspace,
-  worktrees,
-  onClose,
-}: {
-  workspace: WorkspaceInfo;
-  /** Worktrees not yet archived. */
-  worktrees: number;
-  onClose(): void;
-}) {
-  const controller = useController();
-  const online = useOnline();
-  const [phase, setPhase] = useState<RemovePhase>({ kind: "confirm" });
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const name = workspace.alias ?? workspace.name;
-  const folder = workspace.display_path ? (
-    <span className="font-mono">{workspace.display_path}</span>
-  ) : (
-    "its folder"
-  );
-
-  async function remove(force: boolean) {
-    setPending(true);
-    setError(null);
-    try {
-      await controller.removeWorkspace(workspace.workspace_id, { force });
-      onClose();
-    } catch (e) {
-      const busy = busyDetails(e);
-      const dirty = dirtyDetails(e);
-      if (busy) setPhase({ kind: "busy", message: busyMessage(busy, "remove") });
-      else if (dirty) setPhase({ kind: "dirty", changes: dirty.changes });
-      else setError(errorMessage(e));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div
-      className="bg-card animate-pop-in my-1 ml-2 flex flex-col gap-2 rounded-lg p-2.5 text-xs shadow-sm"
-      role="alertdialog"
-      aria-label={`Remove ${name}`}
-    >
-      {phase.kind === "confirm" && (
-        <p>
-          Remove <span className="font-medium">{name}</span>
-          {worktrees > 0 && <> and archive its {worktrees === 1 ? "worktree" : `${worktrees} worktrees`}</>}? Files in {folder}{" "}
-          are not changed. Add the folder again to bring it back.
-        </p>
-      )}
-      {phase.kind === "dirty" && (
-        <p>
-          {plural(phase.changes, "uncommitted change", "uncommitted changes")} in its worktrees will be lost.
-        </p>
-      )}
-      {phase.kind === "busy" && <p className="text-destructive">{phase.message}</p>}
-      {error && <p className="text-destructive">{error}</p>}
-      <div className="flex justify-end gap-1.5">
-        {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
-        <Button size="xs" variant="ghost" autoFocus onClick={onClose}>
-          Cancel
-        </Button>
-        {phase.kind === "dirty" ? (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(true)}>
-            Discard and remove
-          </Button>
-        ) : (
-          <Button size="xs" variant="destructive" disabled={pending || !online} onClick={() => remove(false)}>
-            {phase.kind === "busy" ? "Try again" : "Remove"}
-          </Button>
-        )}
-      </div>
-    </div>
   );
 }

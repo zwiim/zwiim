@@ -936,6 +936,8 @@ export interface WorkspaceRemoved {
   workspace_id: string;
   /** The worktrees archived with it, as `workspace.remove_worktree` does. */
   archived_worktrees: string[];
+  /** The hidden worktrees deleted for good with it (revision 74). */
+  deleted_worktrees?: string[];
 }
 
 /** How a repository script the Host ran ended. */
@@ -3607,7 +3609,14 @@ export interface Operations {
    * (`workspace.restore_worktree`).
    */
   "workspace.restore_worktree": [{ workspace_id: string }, WorkspaceInfo];
-  "workspace.remove": [{ workspace_id: string; force?: boolean }, WorkspaceRemoved];
+  /**
+   * Remove a repository and archive its worktrees. Its terminals and idle agents are stopped; an agent
+   * at work in it or a worktree refuses it with `workspace_busy`, naming its sessions.
+   * `keep_checkout` (revision 74) overrides `git.archive_deletes_checkout`: true hides the worktrees
+   * and keeps their checkouts, false deletes them, the hidden ones too. Absent, the setting decides
+   * for the live ones and hidden ones stay. The repository's own folder is never touched.
+   */
+  "workspace.remove": [{ workspace_id: string; force?: boolean; keep_checkout?: boolean }, WorkspaceRemoved];
   "workspace.group_create": [{ name: string }, WorkspaceGroup];
   "workspace.group_rename": [{ group_id: string; name: string }, WorkspaceGroup];
   "workspace.group_delete": [{ group_id: string }, Record<string, never>];

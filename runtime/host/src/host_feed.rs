@@ -2190,6 +2190,7 @@ mod tests {
             true,
             None,
             false,
+            false,
         )
         .await
         .unwrap();

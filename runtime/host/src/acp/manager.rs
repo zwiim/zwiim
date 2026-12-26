@@ -4210,31 +4210,12 @@ impl ConnectionManager {
         None
     }
 
-    /// The live connections that belong to the folder `folder_id` — either
-    /// bound to it or running with a working directory inside any of `dirs`
-    /// (the folder's path spellings) — as the conversation each is bound to
-    /// (`None` while not bound yet). Each connection is listed once. Feeds the
-    /// workspace removal guard: a worktree with a running agent is never
-    /// removed out from under it.
-    pub async fn live_in_folder(&self, folder_id: i32, dirs: &[&std::path::Path]) -> Vec<Option<i32>> {
-        let connections = self.connections.lock().await;
-        let mut live = Vec::new();
-        for conn in connections.values() {
-            let state = conn.state.read().await;
-            let in_folder = state.folder_id == Some(folder_id)
-                || state
-                    .working_dir
-                    .as_deref()
-                    .is_some_and(|wd| dirs.iter().any(|dir| wd.starts_with(dir)));
-            if in_folder {
-                live.push(state.conversation_id);
-            }
-        }
-        live
-    }
-
-    /// As [`Self::live_in_folder`], but only the connections whose agent is
-    /// working (see `session::is_busy`), leaving out connection `except`.
+    /// The connections that belong to the folder `folder_id` (bound to it, or
+    /// with a working directory inside any of `dirs`, the folder's path
+    /// spellings) whose agent is working (see `session::is_busy`), as the
+    /// conversation each is bound to (`None` while not bound yet), leaving out
+    /// connection `except`. Feeds the guards that never change a folder out
+    /// from under a working agent.
     pub async fn busy_in_folder(
         &self,
         folder_id: i32,
@@ -4260,7 +4241,7 @@ impl ConnectionManager {
         busy
     }
 
-    /// The ids of the connections in the folder (as [`Self::live_in_folder`])
+    /// The ids of the connections in the folder (as [`Self::busy_in_folder`])
     /// whose agent is idle: archiving a worktree stops them, as it does its
     /// terminals, where a working one refuses it.
     pub async fn idle_in_folder(&self, folder_id: i32, dirs: &[&std::path::Path]) -> Vec<String> {
