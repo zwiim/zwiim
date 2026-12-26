@@ -357,6 +357,116 @@ describe("folding", () => {
   });
 });
 
+describe("hidden worktrees", () => {
+  /** A host with a live worktree, a hidden one (folder kept) and a deleted one. */
+  function hiddenHost() {
+    const t = new FakeTransport();
+    const hidden = worktree("kept0000", { removed: true, checkout_kept: true });
+    let list: WorkspaceInfo[] = [root, worktree("a1b2c3d4"), hidden, worktree("gone0000", { removed: true, branch: null })];
+    t.handlers["workspace.list"] = () => list;
+    t.handlers["session.list"] = (p) => (p.workspace_id === "kept0000" ? [session("s4", "claude_code")] : []);
+    const restores: unknown[] = [];
+    t.handlers["workspace.restore_worktree"] = (p) => {
+      restores.push(p);
+      const live = { ...hidden, removed: false, checkout_kept: false };
+      list = list.map((w) => (w.workspace_id === live.workspace_id ? live : w));
+      return live;
+    };
+    const removes: unknown[] = [];
+    t.handlers["workspace.remove_worktree"] = (p) => {
+      removes.push(p);
+      return { workspace_id: p.workspace_id, parent_workspace_id: "root", kept_sessions: 1 };
+    };
+    return { t, restores, removes };
+  }
+
+  const openArchived = () => fireEvent.click(screen.getByRole("button", { name: "2 archived" }));
+
+  it("offers Restore and Delete for good only on a hidden worktree's row", async () => {
+    const { t } = hiddenHost();
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    expect(screen.queryByRole("button", { name: "zwiim/gone0000 actions" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    const menu = within(screen.getByRole("menu", { name: "zwiim/kept0000 actions" }));
+    expect(menu.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Restore", "Delete for good"]);
+  });
+
+  it("restores a hidden worktree, which comes back live", async () => {
+    const { t, restores } = hiddenHost();
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
+    await tick();
+    expect(restores).toEqual([{ workspace_id: "kept0000" }]);
+    expect(screen.getByRole("button", { name: "1 archived" })).toBeTruthy();
+    // Live again: archivable, beside the other live worktree.
+    expect(screen.getAllByTitle("Archive worktree")).toHaveLength(2);
+  });
+
+  it("shows a refused restore as the list's alert", async () => {
+    const { t } = hiddenHost();
+    t.handlers["workspace.restore_worktree"] = () => {
+      throw new ZwiimClientError("conflict", "The branch is checked out elsewhere", 409);
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore" }));
+    await tick();
+    expect(screen.getByRole("alert").textContent).toBe("The branch is checked out elsewhere");
+  });
+
+  it("offers only Delete for good on a host that can't restore", async () => {
+    const { t } = hiddenHost();
+    t.handlers["host.hello"] = () =>
+      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.restore_worktree") });
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    const menu = within(screen.getByRole("menu", { name: "zwiim/kept0000 actions" }));
+    expect(menu.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Delete for good"]);
+  });
+
+  it("asks before deleting a hidden worktree for good, focused on Cancel", async () => {
+    const { t, removes } = hiddenHost();
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete for good" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Delete zwiim/kept0000 for good?" });
+    expect(dialog.textContent).toContain(
+      "Its folder and every file in it are deleted from this Mac. Its sessions stay readable.",
+    );
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await tick();
+    expect(removes).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete for good" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await tick();
+    expect(removes).toEqual([{ workspace_id: "kept0000", keep_checkout: false }]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("keeps the dialog open with the Host's refusal to delete", async () => {
+    const { t } = hiddenHost();
+    t.handlers["workspace.remove_worktree"] = () => {
+      throw new ZwiimClientError("internal", "Couldn't delete the folder", 500);
+    };
+    await mount(t, () => <Sidebar {...sidebarProps()} />);
+    openArchived();
+    fireEvent.click(screen.getByRole("button", { name: "zwiim/kept0000 actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete for good" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await tick();
+    expect(within(screen.getByRole("alertdialog")).getByRole("alert").textContent).toContain("Couldn't delete the folder");
+  });
+});
+
 describe("earlier sessions in the repository folder", () => {
   const earlier = (n: string) => screen.queryByRole("button", { name: n });
 

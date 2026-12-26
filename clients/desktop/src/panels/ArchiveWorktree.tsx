@@ -377,3 +377,78 @@ function Item({
     </div>
   );
 }
+
+/**
+ * Bringing back a hidden worktree (`checkout_kept`): the same folder and sessions, live again. Offered by a Host
+ * with `workspace.restore_worktree`; a refusal goes to `onError`, as the row's other actions' do.
+ */
+export function useRestoreWorktree(onError: (message: string | null) => void) {
+  const controller = useController();
+  const offered = useHost((s) => hasCapability(s.connection.compat, "workspace.restore_worktree"));
+  const [pending, setPending] = useState(false);
+  async function restore(id: string) {
+    setPending(true);
+    onError(null);
+    try {
+      await controller.restoreWorktree(id);
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  return { offered, pending, restore };
+}
+
+/** Deleting a hidden worktree's kept folder for good, asked first. Its sessions stay, read-only. */
+export function DeleteHiddenWorktree({
+  workspace,
+  onClose,
+  onRemoved,
+}: {
+  workspace: WorkspaceInfo;
+  onClose(): void;
+  onRemoved(removed: WorktreeRemoved): void;
+}) {
+  const controller = useController();
+  const online = useOnline();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove() {
+    setPending(true);
+    setError(null);
+    try {
+      onRemoved(await controller.removeWorktree(workspace.workspace_id, { keep_checkout: false }));
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog className="max-w-md" role="alertdialog" dismissible={!pending} onClose={onClose}>
+      <DialogHeader
+        title={`Delete ${worktreeLabel(workspace)} for good?`}
+        description="Its folder and every file in it are deleted from this Mac. Its sessions stay readable."
+      />
+      {error && (
+        <p className="text-destructive px-4 pt-4 text-xs" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 p-4">
+        {/* Focus lands on the safe choice (DESIGN.md: never on the destructive one). */}
+        <Button size="sm" variant="ghost" autoFocus onClick={onClose}>
+          Cancel
+        </Button>
+        <Button size="sm" variant="destructive" disabled={pending || !online} onClick={() => void remove()}>
+          {pending && <Loader2 className="animate-spin" />}
+          Delete
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

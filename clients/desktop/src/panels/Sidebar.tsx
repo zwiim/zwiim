@@ -11,6 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   Archive,
+  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   ChevronDown,
@@ -80,7 +81,7 @@ import { useOpenSettings } from "@/settings/open";
 import { focusMenu, moveMenuFocus } from "./ControlCenter";
 import { GithubCloneDialog, GithubMark, ProgressBar, cloneErrorLine } from "./GithubCloneDialog";
 import { GithubSignIn, useGithubSignInOffered } from "./Github";
-import { ArchiveWorktree } from "./ArchiveWorktree";
+import { ArchiveWorktree, DeleteHiddenWorktree, useRestoreWorktree } from "./ArchiveWorktree";
 import { NewWorktree } from "./NewWorktree";
 import { worktreeStatus, type WorktreeState } from "./worktree-status";
 import { PublishDialog, type PublishSubject } from "./PublishDialog";
@@ -1221,7 +1222,10 @@ function WorkspaceRow(props: RowProps) {
   const nested = worktrees.length > 0 || earlier > 0;
   const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [menu, setMenu] = useState(false);
+  const kept = !isRoot && w.removed && w.checkout_kept === true;
+  const restoring = useRestoreWorktree(props.onError);
   const folded = props.folded.includes(w.workspace_id);
   // Folded away, worktrees still show their working agents and selection on the repository.
   const hidden = folded ? worktrees : [];
@@ -1388,6 +1392,37 @@ function WorkspaceRow(props: RowProps) {
             <MoveItems moves={moves} source={source} label={label} onPick={() => setMenu(false)} />
           </RowMenu>
         )}
+        {kept && (
+          <RowMenu label={`${label} actions`} title="Archived worktree actions" open={menu} onOpen={setMenu}>
+            {restoring.offered && (
+              <button
+                className={MENU_ITEM}
+                role="menuitem"
+                disabled={restoring.pending}
+                onClick={() => {
+                  setMenu(false);
+                  void restoring.restore(w.workspace_id);
+                }}
+              >
+                <ArchiveRestore className="text-muted-foreground size-4" />
+                Restore
+              </button>
+            )}
+            {restoring.offered && <div className="bg-border my-1 h-px" role="separator" />}
+            <button
+              className={cn(MENU_ITEM, "text-destructive")}
+              role="menuitem"
+              onClick={() => {
+                setMenu(false);
+                props.onError(null);
+                setDeleting(true);
+              }}
+            >
+              <Trash2 className="size-4" />
+              Delete for good
+            </button>
+          </RowMenu>
+        )}
         {props.onNewSession && !w.removed && (!isRoot || !props.publishable) && (
           <Button
             className={cn(ROW_ACTION, selected && ROW_ACTION_SHOWN)}
@@ -1436,6 +1471,13 @@ function WorkspaceRow(props: RowProps) {
         <ArchiveWorktree
           workspace={w}
           onClose={() => setRemoving(false)}
+          onRemoved={(r) => props.onNote(removalNote(r))}
+        />
+      )}
+      {deleting && (
+        <DeleteHiddenWorktree
+          workspace={w}
+          onClose={() => setDeleting(false)}
           onRemoved={(r) => props.onNote(removalNote(r))}
         />
       )}
