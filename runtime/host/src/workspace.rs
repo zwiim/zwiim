@@ -306,9 +306,6 @@ pub(crate) async fn enter_exclusive(folder_id: i32) -> ExclusiveGuard {
     gate(folder_id).write_owned().await
 }
 
-/// The agents working in `row`'s workspace (a turn runs or a request waits on
-/// the user), leaving out connection `except`: how many, and the sessions they
-/// belong to. An agent not bound to a session yet is only counted.
 /// Stop the idle agents in Folder row `folder_id` (path spellings `dirs`),
 /// whose folder is being archived. Call holding its gate, after every refusal.
 async fn stop_idle_agents(connections: &ConnectionManager, folder_id: i32, dirs: &[&Path]) {
@@ -319,6 +316,9 @@ async fn stop_idle_agents(connections: &ConnectionManager, folder_id: i32, dirs:
     }
 }
 
+/// The agents working in `row`'s workspace (a turn runs or a request waits on
+/// the user), leaving out connection `except`: how many, and the sessions they
+/// belong to. An agent not bound to a session yet is only counted.
 pub(crate) async fn busy_agents(
     conn: &DatabaseConnection,
     connections: &ConnectionManager,
@@ -1725,9 +1725,9 @@ pub struct WorkspaceRemoved {
 /// revives the same workspace with its sessions and archived worktrees.
 ///
 /// Refuses before archiving anything: `workspace_busy` while an agent works
-/// (mid-turn or waiting on the person) in the root or any of its worktrees, `invalid_input` while a to-do task works
-/// in one, and, without `force`, `workspace_dirty` with the worktrees'
-/// uncommitted changes added up. Holds the root's gate throughout, so nothing
+/// (mid-turn or waiting on the person) in the root or any of its worktrees,
+/// `invalid_input` while a to-do task works in one, and, without `force`,
+/// `workspace_dirty` with the worktrees' uncommitted changes added up. Holds the root's gate throughout, so nothing
 /// starts there meanwhile; its terminals are killed and idle agents stopped.
 ///
 /// With `keep_checkout` the worktrees are hidden, so their changes never
