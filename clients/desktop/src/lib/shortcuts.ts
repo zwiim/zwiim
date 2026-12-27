@@ -58,6 +58,8 @@ export type ShortcutId =
   | "review-prev"
   | "review-viewed"
   | "review-open"
+  | "next-area"
+  | "prev-area"
   | "go-back"
   | "go-forward"
   | "terminal-find"
@@ -379,6 +381,20 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Open the file",
     group: "Diff",
     scope: "review",
+  },
+  {
+    id: "next-area",
+    combo: "F6",
+    label: "Next area",
+    group: "Editor",
+    scope: "app",
+  },
+  {
+    id: "prev-area",
+    combo: "Shift+F6",
+    label: "Previous area",
+    group: "Editor",
+    scope: "app",
   },
   {
     id: "go-back",

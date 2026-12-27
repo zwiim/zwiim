@@ -18,7 +18,12 @@ const EXIT_MS = 200;
  */
 function keepsEscape(target: Element, drawer: Element): boolean {
   if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm')) return true;
-  return !!drawer.querySelector(
+  return popupOpen(drawer);
+}
+
+/** A menu, list or inline confirm is open in `el`: Escape is that popup's. */
+export function popupOpen(el: Element): boolean {
+  return !!el.querySelector(
     '[role="menu"], [role="listbox"]:not([data-standing]), [role="alertdialog"], [aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]',
   );
 }

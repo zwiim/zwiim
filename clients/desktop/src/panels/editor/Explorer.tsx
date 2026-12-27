@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import type { DiffRequest, WorkspaceInfo } from "@zwiim/sdk";
-import { useDrawer } from "@/components/ui/drawer";
+import { popupOpen, useDrawer } from "@/components/ui/drawer";
 import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
+import { EXPLORER } from "@/lib/shell";
 import { cn } from "@/lib/utils";
 import type { OpenDoc } from "../center/tabs";
 import { DiffPanel } from "../DiffPanel";
 import { FilesPanel } from "../FilesPanel";
+import { focusArea } from "./areas";
+import { ColumnEdge } from "./ColumnEdge";
 import type { Tool } from "./EditorRail";
 import { SearchPane } from "./SearchPane";
 
@@ -26,6 +29,8 @@ export function Explorer({
   mode,
   shown,
   width,
+  maxWidth,
+  onWidth,
   searchAsk,
   showing,
   reveal,
@@ -40,6 +45,9 @@ export function Explorer({
   mode: "docked" | "drawer";
   shown: boolean;
   width: number;
+  /** The widest its edge takes it. */
+  maxWidth: number;
+  onWidth(width: number): void;
   /** Each new number puts focus in the search box. */
   searchAsk: number;
   /** The file in the code area, to mark in the lists. */
@@ -72,12 +80,22 @@ export function Explorer({
         aria-label={EXPLORER_LABEL}
         {...sheet.props}
         id={EXPLORER_PANE}
+        data-editor-area="explorer"
         className={cn(
           "bg-sidebar border-sidebar-border",
           docked ? (shown ? "relative shrink-0 border-r" : "hidden") : sheet.props.className,
         )}
         style={docked ? { width } : sheet.props.style}
         {...(docked && !shown ? { hidden: true } : {})}
+        // Beside the code, Esc is the way back to it; a drawer's Esc closes the drawer.
+        {...(docked && {
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            if (!e.currentTarget.contains(e.target as Node) || popupOpen(e.currentTarget)) return;
+            e.preventDefault();
+            focusArea("code");
+          },
+        })}
       >
         {pane(
           "changes",
@@ -106,6 +124,17 @@ export function Explorer({
         {pane(
           "search",
           <SearchPane workspaceId={workspace.workspace_id} ask={searchAsk} onOpen={(path, line) => onOpen(path, { line })} />,
+        )}
+        {docked && (
+          <ColumnEdge
+            label="Resize Explorer"
+            className="absolute top-0 -right-1 z-20 h-full"
+            grows="right"
+            value={width}
+            min={EXPLORER.min}
+            max={maxWidth}
+            onChange={onWidth}
+          />
         )}
       </aside>
     </>

@@ -108,7 +108,11 @@ export function EditorTabs({
   };
 
   return (
-    <div className="@container/switch flex h-11 min-w-0 items-center gap-1 border-b px-2" style={{ gridArea: "bar" }}>
+    <div
+      className="@container/switch flex h-11 min-w-0 items-center gap-1 border-b px-2"
+      style={{ gridArea: "bar" }}
+      data-editor-area="tabs"
+    >
       <Step label="Go back" keys="go-back" icon={<ChevronLeft />} can={history.canBack} onStep={history.back} />
       <Step label="Go forward" keys="go-forward" icon={<ChevronRight />} can={history.canForward} onStep={history.forward} />
       <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label={OPEN_FILES}>

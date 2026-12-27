@@ -344,6 +344,15 @@ describe("a file opened somewhere in particular", () => {
     }
   });
 
+  it("lets the keyboard reach the text it shows, page or lines", async () => {
+    const { t } = textHost("a.md", "# One\n");
+    const c = await mount(t, <FileView workspaceId="w1" path="a.md" />);
+    expect(screen.getByRole("group", { name: "Page of a.md" }).tabIndex).toBe(0);
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
+    expect(screen.getByRole("group", { name: "Lines of a.md" }).tabIndex).toBe(0);
+    c.dispose();
+  });
+
   it("opens a Markdown file at a line in its source", async () => {
     const { t } = textHost("a.md", "# One\n\ntwo\n");
     const c = await mount(t, <FileView workspaceId="w1" path="a.md" at={{ line: 3, n: 1 }} />);

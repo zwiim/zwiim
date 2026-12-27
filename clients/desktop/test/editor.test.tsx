@@ -457,6 +457,7 @@ describe("the Editor's rail and Explorer", () => {
     await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
     const box = screen.getByRole("textbox", { name: "Search in files" });
     expect(document.activeElement).toBe(box);
+    expect(within(explorer()!).getByText("Type to search the files in this worktree.")).toBeTruthy();
     fireEvent.change(box, { target: { value: "line" } });
     await act(() => new Promise((done) => setTimeout(done, 200)));
     expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
@@ -651,6 +652,137 @@ describe("the Editor's terminal and browser", () => {
     const tabs = within(screen.getByRole("navigation", { name: "Open tabs" }));
     expect(tabs.getByRole("button", { name: "old task" }).getAttribute("aria-current")).toBe("page");
     expect(tabs.queryByRole("button", { name: "Browser" })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("the Editor from the keyboard", () => {
+  const area = () => document.activeElement?.closest<HTMLElement>("[data-editor-area]")?.dataset.editorArea;
+  async function openWithFile(t = workbenchHost()) {
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await toggleEditor();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    await openFile("a.txt");
+    await click(button("Skip to code"));
+    return c;
+  }
+
+  it("visits every area on screen with F6, and none that is not", async () => {
+    const c = await openWithFile();
+    const round = async (n: number, init: KeyboardEventInit = {}) => {
+      const seen: (string | undefined)[] = [];
+      for (let i = 0; i < n; i++) {
+        await press({ key: "F6", ...init });
+        seen.push(area());
+      }
+      return seen;
+    };
+    expect(area()).toBe("code");
+    expect(await round(6)).toEqual(["composer", "terminal", "rail", "explorer", "tabs", "code"]);
+    expect(await round(1, { shiftKey: true })).toEqual(["tabs"]);
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    await click(button("Skip to code"));
+    expect(await round(5)).toEqual(["composer", "terminal", "rail", "tabs", "code"]);
+    c.dispose();
+  });
+
+  it("returns to the code with Esc from the Explorer and an idle composer", async () => {
+    const c = await openWithFile();
+    const filter = screen.getAllByRole("textbox", { name: "Filter files" }).find(inView)! as HTMLInputElement;
+    act(() => filter.focus());
+    await press({ key: "Escape" });
+    expect(area()).toBe("code");
+    act(() => composer().focus());
+    await press({ key: "Escape" });
+    expect(area()).toBe("code");
+    c.dispose();
+  });
+
+  it("clears a filter with Esc before it leaves the Explorer", async () => {
+    const c = await openWithFile();
+    const filter = screen.getAllByRole("textbox", { name: "Filter files" }).find(inView)! as HTMLInputElement;
+    act(() => filter.focus());
+    fireEvent.change(filter, { target: { value: "a" } });
+    await press({ key: "Escape" });
+    expect(filter.value).toBe("");
+    expect(document.activeElement).toBe(filter);
+    c.dispose();
+  });
+
+  it("leaves Esc in the composer to Stop while the agent works", async () => {
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t, { status: "prompting" });
+    await openEditor();
+    act(() => composer().focus());
+    await press({ key: "Escape" });
+    expect(screen.getByTestId("confirm-cancel")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("offers Skip to code and Skip to composer first", async () => {
+    const c = await openWithFile();
+    expect(screen.getAllByRole("button").slice(0, 2).map((b) => b.textContent)).toEqual(["Skip to code", "Skip to composer"]);
+    await click(button("Skip to composer"));
+    expect(document.activeElement).toBe(composer());
+    await click(button("Skip to code"));
+    expect(area()).toBe("code");
+    c.dispose();
+  });
+
+  it("names its parts, and heads the page with the open file", async () => {
+    const c = await openWithFile();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("a.txt");
+    for (const name of ["Code", "Conversation", "Terminal"]) expect(screen.getByRole("region", { name })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("lists the Editor's actions in ⌘K only while the Editor shows", async () => {
+    const t = workbenchHost();
+    t.handlers["workspace.tree"] = () => ["a.txt", "b.txt"].map((name) => ({ name, path: name, kind: "file" }));
+    const c = await openWithFile(t);
+    await openFile("b.txt");
+    const listed = async (name: string) => {
+      await press({ key: "k", ...MOD });
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: name } });
+      await tick();
+      const found = screen.queryAllByRole("option").some((o) => o.textContent?.includes(name));
+      await press({ key: "k", ...MOD });
+      return found;
+    };
+    expect(await listed("Go back")).toBe(true);
+    expect(await listed("Search in files")).toBe(true);
+    await toggleEditor();
+    expect(await listed("Go back")).toBe(false);
+    expect(await listed("Search in files")).toBe(false);
+    c.dispose();
+  });
+
+  it("resizes the Explorer and the conversation with the arrow keys, keeping 480 for the code", async () => {
+    const c = await openWithFile();
+    const separator = (name: string) => screen.getByRole("separator", { name });
+    const now = (name: string) => Number(separator(name).getAttribute("aria-valuenow"));
+    fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
+    expect(now("Resize Explorer")).toBe(280);
+    expect(JSON.parse(localStorage.getItem("zwiim.desktop.editor")!).explorer).toBe(280);
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize conversation"), { key: "ArrowLeft" });
+    expect(now("Resize conversation")).toBe(560);
+    expect(separator("Resize conversation").getAttribute("aria-valuemax")).toBe("560");
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
+    // 1440 − the rail − 420 − 480 leaves the conversation 476.
+    expect(now("Resize Explorer")).toBe(420);
+    expect(now("Resize conversation")).toBe(476);
+    c.dispose();
+  });
+
+  it("never lets the Explorer's edge push the conversation out from beside the code", async () => {
+    await resize(1200);
+    const c = await openWithFile();
+    const edge = screen.getByRole("separator", { name: "Resize Explorer" });
+    for (let i = 0; i < 20; i++) fireEvent.keyDown(edge, { key: "ArrowRight" });
+    // 1200 − 64 − 480 − the conversation's 320.
+    expect(edge.getAttribute("aria-valuenow")).toBe("336");
+    expect(screen.getByRole("separator", { name: "Resize conversation" })).toBeTruthy();
     c.dispose();
   });
 });

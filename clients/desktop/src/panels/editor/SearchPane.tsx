@@ -87,6 +87,7 @@ export function SearchPane({
             ? `Nothing in the files matches “${query.trim()}”.`
             : `${hits.value.truncated ? "First " : ""}${plural(found, "matching line", "matching lines")} in ${plural(files.length, "file", "files")}`)}
       </p>
+      {!query.trim() && <p className="text-muted-foreground px-3 pt-2 text-xs">Type to search the files in this worktree.</p>}
       {hits.state === "error" && (
         <p className="text-destructive px-3 py-2 text-xs" role="alert">
           {hits.error}

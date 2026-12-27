@@ -42,7 +42,7 @@ export function EditorTerminal({
   }, [asked]);
   useShortcut("toggle-terminal", () => (hasTerminal ? fold(!layout.terminalCollapsed) : setAsked((n) => n + 1)));
   return (
-    <div className="flex min-h-0 min-w-0 flex-col" style={{ gridArea: "term" }}>
+    <div className="flex min-h-0 min-w-0 flex-col" style={{ gridArea: "term" }} data-editor-area="terminal">
       {bar ? (
         <div className="border-t" />
       ) : (

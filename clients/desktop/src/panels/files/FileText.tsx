@@ -176,7 +176,17 @@ export function FileText({
   const tint = !bars;
   const flashKey = useFlashKey(flash);
   return (
-    <div ref={box} className="min-h-0 flex-1 overflow-auto" data-testid="file-content" onDoubleClick={onDoubleClick}>
+    <div
+      ref={box}
+      className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      data-testid="file-content"
+      // Read, it scrolls with the arrow keys once focused; typed in, the textarea has the focus.
+      data-code-scroll=""
+      role="group"
+      aria-label={path ? `Lines of ${path.slice(path.lastIndexOf("/") + 1)}` : "Lines"}
+      tabIndex={onChange ? undefined : 0}
+      onDoubleClick={onDoubleClick}
+    >
       <div className="flex min-w-max font-mono text-xs leading-5">
         <div className="text-muted-foreground border-r text-right select-none" aria-hidden>
           {lines.map((_, i) => (

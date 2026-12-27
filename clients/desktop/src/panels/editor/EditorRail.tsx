@@ -66,6 +66,7 @@ export function EditorRail({
       className="bg-sidebar border-sidebar-border flex shrink-0 flex-col items-center gap-1 overflow-y-auto border-r py-1.5 [scrollbar-width:none]"
       style={{ width: EDITOR_RAIL }}
       aria-label="Tools"
+      data-editor-area="rail"
     >
       <button type="button" className={railButton()} title={`Worktrees (${hint("toggle-sidebar")})`} onClick={onWorktrees}>
         <FolderGit2 aria-hidden />

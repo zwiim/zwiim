@@ -24,7 +24,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { NEW_CHAT, WIDE_CHAT } from "@/constants";
+import { EDITOR_LABEL, NEW_CHAT, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -68,7 +68,7 @@ import {
 } from "@/lib/prefs";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
-import { editorMode, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { CENTER_MIN, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
@@ -115,7 +115,9 @@ import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
 import { MoveDialog } from "@/panels/chats/MoveDialog";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
+import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
+import { ColumnEdge } from "@/panels/editor/ColumnEdge";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
@@ -604,6 +606,14 @@ export function Workbench({
     composerNext.current = false;
     center.current?.querySelector<HTMLElement>('[data-active="true"] [data-testid="composer"] textarea')?.focus();
   }, [beside]);
+  // How far each column's edge goes: the code keeps its room, and the Explorer never pushes the conversation out.
+  const editorRoom = windowWidth - EDITOR_RAIL - CENTER_MIN;
+  const explorerMax = Math.max(EXPLORER.min, Math.min(EXPLORER.max, editorRoom - (beside ? EDITOR_CHAT.min : 0)));
+  const chatMax = Math.min(EDITOR_CHAT.max, editorRoom - (explorerDocked && explorerShown ? editorSize.explorer : 0));
+  // An open drawer keeps the keyboard inside it.
+  const roaming = editing && !explorerDrawer && !sideDrawer;
+  useShortcut("next-area", () => nextArea(1), roaming);
+  useShortcut("prev-area", () => nextArea(-1), roaming);
   /** How the view was just switched, until focus has followed. */
   const switched = useRef<"click" | "key" | null>(null);
   function setEditing(on: boolean, how: "click" | "key" = "click") {
@@ -1290,6 +1300,16 @@ export function Workbench({
         </main>
       )}
       {editing && (
+        <div className="bg-popover shadow-pop absolute top-1.5 left-1.5 z-50 flex gap-1 rounded-control border p-1 not-focus-within:sr-only">
+          <Button size="xs" variant="ghost" onClick={() => focusArea("code")}>
+            Skip to code
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => focusArea("composer")}>
+            Skip to composer
+          </Button>
+        </div>
+      )}
+      {editing && (
         <EditorRail
           tool={tool}
           explorerShown={explorerShown}
@@ -1318,6 +1338,8 @@ export function Workbench({
           mode={editor.explorer}
           shown={explorerShown}
           width={editorSize.explorer}
+          maxWidth={explorerMax}
+          onWidth={(explorer) => setEditorSize((l) => ({ ...l, explorer }))}
           searchAsk={searchAsk}
           showing={current}
           reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
@@ -1399,6 +1421,7 @@ export function Workbench({
                 style={editing ? editorGrid(beside ? editor.chatWidth : null) : undefined}
                 data-testid="center-layout"
               >
+              {editing && <h1 className="sr-only">{showingBrowser ? "Browser" : (current?.path.split("/").pop() ?? EDITOR_LABEL)}</h1>}
               {editing ? (
                 <EditorTabs
                   docs={shownDocs}
@@ -1453,6 +1476,18 @@ export function Workbench({
                   onBackToChat={() => setEditing(false)}
                 />
               )}
+              {beside && (
+                <ColumnEdge
+                  label="Resize conversation"
+                  className="relative z-20 -ml-1"
+                  style={{ gridColumn: 2, gridRow: "1 / -1", justifySelf: "start" }}
+                  grows="left"
+                  value={editor.chatWidth}
+                  min={EDITOR_CHAT.min}
+                  max={chatMax}
+                  onChange={(chat) => setEditorSize((l) => ({ ...l, chat }))}
+                />
+              )}
               <div className={editing ? "min-w-0" : "contents"} style={{ gridArea: "strip" }}>
                 {pane === "workspace" && strip}
               </div>
@@ -1467,6 +1502,8 @@ export function Workbench({
                   dim={editing && reconnecting}
                   // Over the files' cells: the conversation opens, and the composer's menus reach, over the code.
                   className={editing ? cn("z-10", beside ? "border-l" : "border-t") : undefined}
+                  // With nothing to stop, Esc in the composer goes back to the code.
+                  onEscape={editing ? (from) => from.closest('[data-testid="composer"]') !== null && focusArea("code") : undefined}
                 >
                   {/* A removed worktree has no files to open, nor does a read-only root. */}
                   <FileLinksContext.Provider
@@ -1592,7 +1629,14 @@ export function Workbench({
                   />
                 )}
                 {editing && !currentKey && (
-                  <div className="grid min-h-0 place-items-center overflow-y-auto" style={{ gridArea: "code" }}>
+                  <div
+                    className={cn(AREA_FOCUS, "grid min-h-0 place-items-center overflow-y-auto")}
+                    style={{ gridArea: "code" }}
+                    role="region"
+                    aria-label="Code"
+                    data-editor-area="code"
+                    tabIndex={-1}
+                  >
                     <EmptyState
                       icon={<Code />}
                       title="No file open"
@@ -2269,6 +2313,9 @@ function UnsavedDialog({ name, onDiscard, onClose }: { name: string; onDiscard()
   );
 }
 
+/** A part of the Editor with nothing in it to focus takes the focus itself, and shows it. */
+const AREA_FOCUS = "focus-visible:ring-ring/50 outline-none focus-visible:ring-2 focus-visible:ring-inset";
+
 /** A mounted panel; hidden ones keep their state. With an `area` it is a cell of the Editor's grid, not a layer. */
 function TabPane({
   active,
@@ -2276,6 +2323,7 @@ function TabPane({
   dim = false,
   className,
   onPress,
+  onEscape,
   children,
 }: {
   active: boolean;
@@ -2285,18 +2333,33 @@ function TabPane({
   className?: string;
   /** Anything in it is pressed. */
   onPress?(): void;
+  /** Esc in it that nothing in it took; true when it was used. */
+  onEscape?(from: Element): boolean;
   children: React.ReactNode;
 }) {
   return (
     <div
       className={cn(
-        area ? "relative min-h-0 min-w-0 transition-opacity duration-200" : "absolute inset-0",
+        area ? cn(AREA_FOCUS, "relative min-h-0 min-w-0 transition-opacity duration-200") : "absolute inset-0",
         dim && "opacity-60",
         active ? "animate-fade-in" : "invisible",
         className,
       )}
       onPointerDown={onPress}
+      onKeyDown={
+        onEscape &&
+        ((e) => {
+          if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && onEscape(e.target as Element))
+            e.preventDefault();
+        })
+      }
       style={area ? { gridArea: area } : undefined}
+      {...(area && {
+        role: "region",
+        "aria-label": area === "code" ? "Code" : "Conversation",
+        "data-editor-area": area === "code" ? "code" : "composer",
+        tabIndex: -1,
+      })}
       aria-hidden={!active}
       data-active={active}
     >
