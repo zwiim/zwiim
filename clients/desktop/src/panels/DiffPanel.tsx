@@ -24,7 +24,7 @@ import { DiffReview } from "./diff/DiffReview";
 import { RowChanges } from "./diff/RowChanges";
 import { ScopePicker } from "./diff/ScopePicker";
 import { againstLabel, defaultScope, scopeChoices, scopeLabel } from "./diff/scope";
-import { useViewed } from "./diff/viewed";
+import { RECHECK_EVERY_MS, useViewed } from "./diff/viewed";
 import type { LineChanges } from "./FilesPanel";
 
 /**
@@ -129,7 +129,11 @@ export function DiffPanel({
         : {},
     [canScope, scope, commit, hideWhitespace],
   );
-  const viewed = useViewed(workspaceId, commit ? `commit:${commit}` : scope);
+  const readPatch = useCallback(
+    async (path: string) => (await controller.loadDiff(workspaceId, path, request)).patch ?? null,
+    [controller, workspaceId, request],
+  );
+  const viewed = useViewed(workspaceId, commit ? `commit:${commit}` : scope, revision, readPatch);
   const [diff, setDiff] = useState<WorkspaceDiff | null>(null);
   const files: readonly DiffFile[] = diff?.files ?? [];
   const count = diff && workspace.is_git_repo ? diff.files.length : null;
@@ -139,6 +143,20 @@ export function DiffPanel({
   }, [onCount, count, truncated]);
   const unviewed = count === null ? null : files.filter((f) => !viewed.has(f)).length;
   useEffect(() => onUnviewed?.(unviewed), [onUnviewed, unviewed]);
+  // A mark stands for the lines that were read: each new list is a reason to look at them again. A commit's never change.
+  const { recheck } = viewed;
+  const checkedAt = useRef(0);
+  useEffect(() => {
+    if (!diff || commit || paused) return;
+    const timer = setTimeout(
+      () => {
+        checkedAt.current = Date.now();
+        void recheck(diff.files);
+      },
+      Math.max(0, checkedAt.current + RECHECK_EVERY_MS - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [diff, commit, paused, recheck]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const canDiscard =
