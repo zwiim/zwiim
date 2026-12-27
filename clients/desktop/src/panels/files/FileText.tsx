@@ -3,7 +3,9 @@ import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
 import { basename } from "@/lib/diff";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
+import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { cn } from "@/lib/utils";
+import { CHANGE_BAR, findMark, LINE_FLASH, REMOVAL_RULE } from "./looks";
 import { START, type Place } from "./place";
 
 /**
@@ -197,7 +199,7 @@ export function FileText({
     replaceOutside(el, typed);
   }, [typed]);
   // A removal draws as a red rule at the top of the line after it, which never moves a line.
-  const removed = (i: number) => changes?.removedBefore.has(i) && "shadow-[inset_0_2px_0_var(--destructive)]";
+  const removed = (i: number) => changes?.removedBefore.has(i) && REMOVAL_RULE;
   const tint = !bars;
   const flashKey = useFlashKey(flash);
   return (
@@ -206,7 +208,7 @@ export function FileText({
       className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       data-testid="file-content"
       // Read, it scrolls with the arrow keys once focused; typed in, the textarea has the focus.
-      data-code-scroll=""
+      {...{ [CODE_SCROLL]: "" }}
       role="group"
       aria-label={path ? `Lines of ${basename(path)}` : "Lines"}
       tabIndex={onChange ? undefined : 0}
@@ -223,7 +225,7 @@ export function FileText({
               className={cn(
                 "px-2",
                 tint && changes?.added.has(i) && "bg-add text-done",
-                bars && changes?.added.has(i) && "shadow-[inset_-3px_0_0_var(--done)]",
+                bars && changes?.added.has(i) && CHANGE_BAR,
                 removed(i),
               )}
               data-changed={bars && changes?.added.has(i) ? "" : undefined}
@@ -248,7 +250,7 @@ export function FileText({
                     "px-3",
                     tint && changes?.added.has(i) && "bg-add",
                     removed(i),
-                    flash?.has(i) && "motion-safe:animate-line-flash",
+                    flash?.has(i) && LINE_FLASH,
                   )}
                 >
                   {marks.has(i) ? <Marked line={line} matches={matches} at={marks.get(i)!} current={current} /> : null}
@@ -261,7 +263,7 @@ export function FileText({
               className="caret-foreground col-start-1 row-start-1 resize-none overflow-hidden bg-transparent px-3 font-mono text-xs leading-5 whitespace-pre text-transparent outline-none"
               ref={area}
               // Focus here is editing: an agent's page does not pull the panel away (spec 7.4.4).
-              data-file-editor=""
+              {...{ [FILE_EDITOR]: "" }}
               aria-label="File text"
               wrap="off"
               spellCheck={false}
@@ -398,7 +400,7 @@ function Marked({ line, matches, at, current }: { line: { start: number; text: s
     const end = Math.min(m.end - line.start, line.text.length);
     parts.push(line.text.slice(from, start));
     parts.push(
-      <mark key={i} className={cn("text-foreground rounded-xs", i === current ? "bg-brand/40" : "bg-brand-halo")} data-current={i === current || undefined}>
+      <mark key={i} className={cn("text-foreground", findMark(i === current))} data-current={i === current || undefined}>
         {line.text.slice(start, end)}
       </mark>,
     );

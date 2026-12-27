@@ -9,9 +9,10 @@ import type { PdfHandle } from "@zwiim/preview/pdf";
 import type { FileLine } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
-import { CODE_LABEL } from "@/constants";
+import { CHANGES_LABEL, CODE_LABEL } from "@/constants";
 import { basename } from "@/lib/diff";
 import type { DiffLayout } from "@/lib/prefs";
+import { CODE_SCROLL } from "@/lib/panel-busy";
 import { cn } from "@/lib/utils";
 import { CodeChanges } from "../editor/code/CodeChanges";
 import { CodeText } from "../editor/code/CodeText";
@@ -92,7 +93,7 @@ export function PreviewBody({
   return null;
 }
 
-const changesTo = (path: string) => `Changes to ${basename(path)}`;
+const changesTo = (path: string) => `${CHANGES_LABEL} to ${basename(path)}`;
 
 /** A line diff with its folds, opened per fold. */
 function Changes({ path, lines, layout, testId, note }: { path: string; lines: FileLine[]; layout: DiffLayout; testId: string; note?: string }) {
@@ -101,7 +102,7 @@ function Changes({ path, lines, layout, testId, note }: { path: string; lines: F
     <div
       className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       data-testid={testId}
-      data-code-scroll=""
+      {...{ [CODE_SCROLL]: "" }}
       role="group"
       aria-label={changesTo(path)}
       tabIndex={0}
@@ -184,7 +185,7 @@ export function TextBody({
     <div
       className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       data-testid="file-markdown"
-      data-code-scroll=""
+      {...{ [CODE_SCROLL]: "" }}
       role="group"
       aria-label={`Page of ${basename(path)}`}
       tabIndex={0}

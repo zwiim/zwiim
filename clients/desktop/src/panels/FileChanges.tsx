@@ -4,10 +4,12 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { fileSegments, revealStep, type FileLine } from "@zwiim/sdk";
+import { unmodifiedLines } from "@/constants";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import type { DiffLayout } from "@/lib/prefs";
 import { splitRows } from "@/lib/split";
 import { cn } from "@/lib/utils";
+import { WORD_ADDED, WORD_REMOVED } from "./files/looks";
 import { wordHighlights, type Range } from "./diff/word-diff";
 
 // Line tints are theme tokens (`--add-bg`/`--del-bg`), tuned for light and dark.
@@ -22,7 +24,7 @@ const SIGN_COLOR: Record<FileLine["kind"], string> = {
   del: "text-destructive",
   ctx: "",
 };
-const WORD: Record<FileLine["kind"], string> = { add: "bg-done/25", del: "bg-destructive/25", ctx: "" };
+const WORD: Record<FileLine["kind"], string> = { add: WORD_ADDED, del: WORD_REMOVED, ctx: "" };
 
 /** What a line shows beyond its text: its colors and changed words. */
 interface LineExtras {
@@ -88,7 +90,7 @@ export function FileChanges({
                 >
                   <ChevronsUpDown className="size-3.5" />
                   <span className="tabular-nums">
-                    {s.count} unmodified {s.count === 1 ? "line" : "lines"}
+                    {unmodifiedLines(s.count)}
                   </span>
                 </button>
               </td>

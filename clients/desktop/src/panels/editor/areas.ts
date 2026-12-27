@@ -1,6 +1,8 @@
 // The Editor's parts as places for the keyboard: F6 goes round the ones on screen, and Esc and the skip links come back to
 // one. Each part carries `data-editor-area`; where focus lands in it is decided here.
 
+import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
+
 /** In the order F6 visits them. */
 const AREAS = ["rail", "explorer", "tabs", "code", "composer", "terminal"] as const;
 export type Area = (typeof AREAS)[number];
@@ -10,7 +12,7 @@ const TARGETS: Record<Area, readonly string[]> = {
   rail: ['[role="tab"][tabindex="0"]'],
   explorer: ['[data-row][tabindex="0"]', "input", "button"],
   tabs: ['[aria-current="page"]', "button"],
-  code: ["[data-file-editor]", "[data-code-scroll]"],
+  code: [`[${FILE_EDITOR}]`, `[${CODE_SCROLL}]`],
   composer: ['[data-testid="composer"] textarea:not(:disabled)'],
   // Its bar, not the shell in it: a terminal keeps F6 and Esc for itself.
   terminal: ['[data-terminal-tab][aria-selected="true"]', "[data-new-terminal]", "button"],

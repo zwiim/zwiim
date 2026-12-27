@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
 import type { FoundFiles, OptionsRequest } from "@zwiim/sdk";
-import { GO_TO_LINE, MOVE_CHAT_LABEL, UNAVAILABLE } from "@/constants";
+import { GO_TO_LINE, MOVE_CHAT_LABEL, TYPE_ITS_NUMBER, UNAVAILABLE } from "@/constants";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { SessionState } from "@/lib/session-state";
 import type { SettingsTarget } from "@/settings/open";
@@ -122,9 +122,9 @@ export function lineRow(query: string): Row | null {
   return {
     key: "line",
     title: line ? `${GO_TO_LINE} ${line}` : GO_TO_LINE,
-    subtitle: line ? undefined : "Type its number",
+    subtitle: line ? undefined : TYPE_ITS_NUMBER,
     icon: "file",
-    blocked: line ? undefined : "Type its number",
+    blocked: line ? undefined : TYPE_ITS_NUMBER,
     run: { kind: "line", line },
   };
 }
