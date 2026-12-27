@@ -263,3 +263,87 @@ describe("asking about lines", () => {
     c.dispose();
   });
 });
+
+describe("the lines selected, in the composer", () => {
+  const chip = () => screen.queryByTestId("selected-lines")?.textContent ?? null;
+  async function send(text: string) {
+    fireEvent.change(composer(), { target: { value: text } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await tick();
+  }
+
+  it("shows them as one chip that follows the selection", async () => {
+    const { c } = await drive();
+    expect(chip()).toBeNull();
+    selectLines(CODE, 2, 3);
+    expect(chip()).toBe("a.txt:2–3");
+    selectLines(CODE, 4, 4);
+    expect(chip()).toBe("a.txt:4");
+    caretTo(CODE, 1);
+    expect(chip()).toBeNull();
+    c.dispose();
+  });
+
+  it("sends them after the text, once", async () => {
+    const { t, c } = await drive();
+    selectLines(CODE, 2, 2);
+    await send("Make it 2");
+    expect(sent(t)[0]).toEqual([
+      { type: "text", text: "Make it 2" },
+      { type: "text", text: "`a.txt`, line 2:\n\n```txt\ntwo\n```" },
+    ]);
+    expect(chip()).toBeNull();
+    await send("And again");
+    expect(sent(t)[1]).toEqual([{ type: "text", text: "And again" }]);
+    selectLines(CODE, 3, 3);
+    expect(chip()).toBe("a.txt:3");
+    c.dispose();
+  });
+
+  it("stays away once removed, until other lines are selected", async () => {
+    const { t, c, write } = await drive();
+    selectLines(CODE, 2, 2);
+    await click(button("Remove a.txt:2"));
+    expect(chip()).toBeNull();
+    // The same lines, moved down by the agent, are not other lines.
+    await write("zero\none\ntwo\nthree\nfour\n");
+    expect(chip()).toBeNull();
+    await send("Hello");
+    expect(sent(t)[0]).toHaveLength(1);
+    selectLines(CODE, 1, 2);
+    expect(chip()).toBe("a.txt:1–2");
+    c.dispose();
+  });
+
+  it("does not make Send work with nothing typed", async () => {
+    const { t, c } = await drive();
+    selectLines(CODE, 2, 2);
+    await send("");
+    expect(sent(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("carries nothing in the Chat view, or from another worktree", async () => {
+    const { t, c } = await drive();
+    selectLines(CODE, 2, 2);
+    await click(button("Back to chat"));
+    expect(chip()).toBeNull();
+    await send("Hello");
+    expect(sent(t)[0]).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("keeps them when sending fails", async () => {
+    const { c } = await drive({
+      prepare: (t) => {
+        t.handlers["session.follow_up"] = () => {
+          throw new Error("no agent");
+        };
+      },
+    });
+    selectLines(CODE, 2, 2);
+    await send("Make it 2");
+    expect(chip()).toBe("a.txt:2");
+    c.dispose();
+  });
+});

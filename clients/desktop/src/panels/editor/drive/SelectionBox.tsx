@@ -10,7 +10,7 @@ import { handToChat } from "@/lib/page-handoff";
 import { shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { Drive, Picked } from "./attach";
 import { linesName, linesText, reference, type Lines } from "./lines";
-import { setSelected } from "./selection";
+import { letLinesGo, setSelected } from "./selection";
 import { sendFromCode } from "./send";
 
 type Ask = "ask" | "note";
@@ -82,7 +82,8 @@ export function useSelectionBox({
   const has = !!to;
 
   const lines: Lines | null = picked && { path, from: picked.from, to: picked.to, rows: picked.rows, saved };
-  const selection = has && on && lines && !picked!.caret ? lines : null;
+  // While the box asks about them, they are the box's, not the composer's.
+  const selection = has && on && !open && lines && !picked!.caret ? lines : null;
   const key = selection && JSON.stringify(selection);
   useEffect(() => {
     if (!on || !has) return;
@@ -125,6 +126,7 @@ export function useSelectionBox({
       }
       to.onAsked();
     }
+    letLinesGo(workspaceId, lines);
     setText("");
     close();
   }

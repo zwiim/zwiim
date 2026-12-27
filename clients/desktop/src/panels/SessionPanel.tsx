@@ -11,6 +11,7 @@ import {
   Square,
   SquareTerminal,
   StickyNote,
+  Code,
   X,
 } from "lucide-react";
 import {
@@ -79,6 +80,8 @@ import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
 import { startSpeed } from "./model-picker-state";
 import { FullAccessBanner, isPlanning, PlanBanner } from "./OptionsBar";
+import { linesText, reference } from "./editor/drive/lines";
+import { letLinesGo, useSelected } from "./editor/drive/selection";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
 import { MovedBanner } from "./chats/MovedBanner";
@@ -1545,13 +1548,13 @@ function OpenSession({
 
 const NO_TURNS: readonly HistoryTurn[] = [];
 
-const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, note: StickyNote, page: SquareDashedMousePointer };
+const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, note: StickyNote, lines: Code, page: SquareDashedMousePointer };
 
 /** An element picked on a page, a file, a terminal's output or a note on lines, going with the next message. */
 function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabled?: boolean; onRemove(): void }) {
   const Icon = BLOCK_ICON[block.kind ?? "page"];
-  const whole = block.kind === "terminal" || block.kind === "note";
-  // A terminal's output, or a note, is read whole before it goes: its name opens it under the chips, scrollable.
+  const whole = block.kind === "terminal" || block.kind === "note" || block.kind === "lines";
+  // A terminal's output, a note or selected lines are read whole before it goes: its name opens it under the chips, scrollable.
   const [open, setOpen] = useState(false);
   const previewId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -1567,7 +1570,7 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
               ? undefined
               : "Picked on a page: goes with this message as page content"
         }
-        data-testid="pending-page-block"
+        data-testid={block.kind === "lines" ? "selected-lines" : "pending-page-block"}
       >
         <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
           <Icon className="text-muted-foreground size-3.5" />
@@ -2014,6 +2017,7 @@ function Composer(props: {
   const fileInput = useRef<HTMLInputElement>(null);
   const attachments = usePendingAttachments(props.initialDraft?.files);
   const handed = useHandedBlocks(props.handoffChat);
+  const selected = useSelected(props.workspaceId);
   const { draftRef } = props;
   useEffect(() => {
     if (draftRef) draftRef.current = { text, files: attachments.files };
@@ -2083,6 +2087,7 @@ function Composer(props: {
     const trimmed = text.trim();
     const attaching = attachments.files.length > 0;
     const picks = handed;
+    const lines = selected;
     if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy || props.offline) return;
     if (props.waitingFor) return setHeld(true);
     setSending(true);
@@ -2101,6 +2106,7 @@ function Composer(props: {
       const message = mentionable ? linkAgentMentions(trimmed, mentionable) : trimmed;
       const blocks: PromptBlock[] = [
         ...(message ? [{ type: "text" as const, text: message }] : []),
+        ...(lines ? [{ type: "text" as const, text: linesText(lines) }] : []),
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),
         ...files,
       ];
@@ -2108,6 +2114,7 @@ function Composer(props: {
       setText("");
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
+      if (lines && props.workspaceId) letLinesGo(props.workspaceId, lines);
     } catch (e) {
       // The Host lost the draft the start named (`not_found`) or a start already took it (`invalid_input`, say
       // one it finished after the client gave up): the files go up again, to a new draft.
@@ -2199,13 +2206,20 @@ function Composer(props: {
           <PendingAttachments
             className="px-4 pt-3"
             leading={
-              (props.transcript || handed.length > 0) && (
+              (props.transcript || handed.length > 0 || selected) && (
                 <>
                   {props.transcript && (
                     <TranscriptChip
                       block={props.transcript}
                       disabled={props.disabled || sending}
                       onRemove={() => void removeTranscript()}
+                    />
+                  )}
+                  {selected && (
+                    <PageBlockChip
+                      block={{ id: "lines", kind: "lines", label: reference(selected), text: linesText(selected) }}
+                      disabled={sending}
+                      onRemove={() => props.workspaceId && letLinesGo(props.workspaceId, selected)}
                     />
                   )}
                   {handed.map((b) => (

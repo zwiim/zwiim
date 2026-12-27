@@ -8,13 +8,13 @@ import { useSyncExternalStore } from "react";
  * One handed-over thing: `label` for its chip, `text` for the agent. `file`:
  * from the workspace, not a page; `terminal`: a terminal's output, shown in
  * full on its chip before it is sent. `note`: what the person wrote about
- * lines of a file in the Editor, with the lines.
+ * lines of a file in the Editor, with the lines; `lines`: the ones selected there now, never held here.
  */
 export interface PageBlock {
   id: string;
   label: string;
   text: string;
-  kind?: "file" | "terminal" | "note";
+  kind?: "file" | "terminal" | "note" | "lines";
 }
 
 const EMPTY: readonly PageBlock[] = [];

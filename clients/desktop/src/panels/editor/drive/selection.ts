@@ -4,13 +4,32 @@ import { useSyncExternalStore } from "react";
 import type { Lines } from "./lines";
 
 const selected = new Map<string, Lines>();
+/** The lines last sent, or taken out of the message, by worktree: they are not offered again while they stay selected. */
+const letGo = new Map<string, string>();
 const listeners = new Set<() => void>();
+const keys = new WeakMap<Lines, string>();
+/** The same for the same lines, wherever they moved to in the file. */
+function key(l: Lines): string {
+  let made = keys.get(l);
+  if (made === undefined) keys.set(l, (made = JSON.stringify([l.path, l.rows])));
+  return made;
+}
+const tell = () => {
+  for (const l of [...listeners]) l();
+};
 
 export function setSelected(workspaceId: string, lines: Lines | null): void {
+  if (!lines || letGo.get(workspaceId) !== key(lines)) letGo.delete(workspaceId);
   if (!lines && !selected.has(workspaceId)) return;
   if (lines) selected.set(workspaceId, lines);
   else selected.delete(workspaceId);
-  for (const l of [...listeners]) l();
+  tell();
+}
+
+/** `lines` went with a message, or were taken out of it. */
+export function letLinesGo(workspaceId: string, lines: Lines): void {
+  letGo.set(workspaceId, key(lines));
+  tell();
 }
 
 export function useSelected(workspaceId: string | null | undefined): Lines | null {
@@ -19,6 +38,9 @@ export function useSelected(workspaceId: string | null | undefined): Lines | nul
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    () => (workspaceId ? (selected.get(workspaceId) ?? null) : null),
+    () => {
+      const lines = workspaceId ? selected.get(workspaceId) : undefined;
+      return lines && letGo.get(workspaceId!) !== key(lines) ? lines : null;
+    },
   );
 }
