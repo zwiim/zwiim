@@ -1269,6 +1269,23 @@ worktree that is archived, or a read-only repository root, has no Editor.
     choice. Typing that is not saved is not in Changes, and a line over it says so.
 12. ⌃G, or `:12` in ⌘P, goes to a line, opening its fold. Wrap long lines is a button, remembered; ⌥Z does it where
     nothing is typed, because it is a letter on some keyboards.
+13. **Selected lines.** A bar (`popover`, 28px buttons) stands by where the selecting ended, once the mouse is up: Edit
+    ⌘I, Ask ⌘L, Note ⌘⇧M, Copy reference. Each opens the box under the lines, up to 576 wide and past the line numbers; the
+    three are one control in it, and what was typed stays through all of them and through Esc. With nothing selected the
+    keys take the caret's line. Ask goes to the session at once. A note waits in the composer as a chip. The lines selected
+    are a chip there too, which follows the selection and goes with what is typed; removed or sent, it stays away until
+    other lines are selected.
+14. **Edit** shows what it did in the file's place, under a strip (`card`, the accent rule on its leading edge):
+    "Changed since you asked", Undo, Keep. Undo takes back only the agent's lines. What the person saved meanwhile stays,
+    and where both changed the same lines nothing is written and the strip says so. It is for this file; the strip
+    counts the others the turn changed.
+15. **An approval of an edit** shows on the code: the change as it would be, "Nothing is written yet", and the
+    request's own answers. The card stays and answers the same request, without repeating the change; over a docked
+    composer it is one row. Lines that are not found exactly once in the file show apart, never at a guessed place.
+    Unsaved typing, an open box and the browser tab are never taken off the screen for it: Show the change does that.
+16. **Follow** goes to each file as the agent changes it and to the lines that changed, at most every 1.5s. Its button, in the
+    files' bar, shows while the agent works. A click, a scroll or a key in the code, or opening a file, stops it; a
+    message from the composer starts it again, an Edit from the code does not. It moves the code, never the focus.
 
 ### Shortcuts
 
@@ -1287,8 +1304,8 @@ shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 4. ⌘J jump to what needs you
 5. ⌘B sidebar, ⌘⌥B right panel
 6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal. ⌥⌘E the Editor or chat; in the Editor also ⌘⇧F
-   search in files, ⌘[ / ⌘] back and forward, F6 / ⇧F6 next and previous area, ⌃G go to line, ⌘E Changes or Edit, and in
-   Changes ⌥Z wrap
+   search in files, ⌘[ / ⌘] back and forward, F6 / ⇧F6 next and previous area, ⌃G go to line, ⌘E Changes or Edit, ⌘I edit,
+   ⌘L ask about and ⌘⇧M note on the selected lines, and in Changes ⌥Z wrap
 7. ⌘⇧A agents, ⌘. model picker, ⇧Tab mode, ⌘⇧L task list
 8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
 9. Esc stops the agent when the composer has focus and no approval card is open
@@ -2050,3 +2067,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Phone: the agent's own modes in a list sheet | A three-segment switch can't hold Claude Code's five or Codex's four modes; a list shows each by the agent's name and description. Only the agent's full-access mode asks first and turns the border amber; untagged modes (Gemini's yolo) carry no warning because the agent gave no kind |
 | 2026-12-27 | Desktop: Editor, a second view of a worktree; the composer never hides in it | Some people will not ship code they have not read, and a chat with a panel lets them see changes but not work in them. A view per worktree, not an app mode, so the rest of Zwiim stays as it is. Its button sits with Files, Diff, Git and Browser, where people already look for the code. An early mockup hid the composer behind a Chat button in narrow windows, and the user turned it down: driving the agent from the code is the point, so the composer docks under the code instead. A simpler, review-only version was turned down too: review aids are added to the editor, never in place of it |
 | 2026-12-27 | Desktop: the Editor's code is CodeMirror, and a file's changes are a document of their own rows | A textarea over colored lines has no several carets, lasting undo or indent of its own. CodeMirror's own diff view was tried and turned down: it colors removed lines only through its own language support, the caret skips them, and it makes a diff that can differ from Git's. As plain rows they can be walked, heard, selected and copied. Its merge view is used only to keep two sides level |
+| 2026-12-27 | Desktop: the agent is driven from the code: Edit, Ask and Note on lines, approvals on the file, Follow | People who answer for the code should not have to describe a place in words, or judge an edit away from the file it lands in. The result says "Changed since you asked", not "changed for you": a message can join a turn that has other work, and the app cannot tell them apart. Undo merges by lines and refuses rather than guess, because losing the person's own save would be worse than undoing by hand. Follow gives way to any touch of the code, since being moved off a line one is reading is worse than missing an edit |
