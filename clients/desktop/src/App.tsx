@@ -542,6 +542,20 @@ export function Workbench({
   useEffect(() => rememberEditorLayout(editorSize), [editorSize]);
   const editor = editorMode({ window: windowWidth, ...editorSize });
   const beside = editing && editor.chat === "side";
+  /** The conversation is open over the code (it has no column beside it). */
+  const [convoOpen, setConvoOpen] = useState(false);
+  useEffect(() => setConvoOpen(false), [workspaceId, editing, beside]);
+  const composerNext = useRef(false);
+  /** Gives the conversation its column beside the code, or takes it away; focus goes to the composer, which never goes. */
+  function showChatBeside(on: boolean) {
+    setEditorSize((l) => ({ ...l, chatHidden: !on }));
+    composerNext.current = true;
+  }
+  useLayoutEffect(() => {
+    if (!composerNext.current) return;
+    composerNext.current = false;
+    center.current?.querySelector<HTMLElement>('[data-active="true"] [data-testid="composer"] textarea')?.focus();
+  }, [beside]);
   /** How the view was just switched, until focus has followed. */
   const switched = useRef<"click" | "key" | null>(null);
   function setEditing(on: boolean, how: "click" | "key" = "click") {
@@ -1301,7 +1315,7 @@ export function Workbench({
                   sessionId={sessionId}
                   place="beside"
                   onSelectSession={selectSession}
-                  onHide={() => setEditorSize((l) => ({ ...l, chatHidden: true }))}
+                  onHide={() => showChatBeside(false)}
                   onBackToChat={() => setEditing(false)}
                 />
               )}
@@ -1317,6 +1331,8 @@ export function Workbench({
                   active={editing || (current === null && !showingTerminal)}
                   area={editing ? "chat" : undefined}
                   dim={editing && reconnecting}
+                  // Over the files' cells: the conversation opens, and the composer's menus reach, over the code.
+                  className={editing ? cn("z-10", beside ? "border-l" : "border-t") : undefined}
                 >
                   {/* A removed worktree has no files to open, nor does a read-only root. */}
                   <FileLinksContext.Provider
@@ -1351,6 +1367,27 @@ export function Workbench({
                           setNewChat({ workspaceId, agent, request });
                         }}
                         newChat={newChat?.workspaceId === workspaceId ? newChat : null}
+                        dock={
+                          editing && !beside
+                            ? {
+                                open: convoOpen,
+                                onOpen: setConvoOpen,
+                                onShowBeside:
+                                  editorMode({ window: windowWidth, ...editorSize, chatHidden: false }).chat === "side"
+                                    ? () => showChatBeside(true)
+                                    : undefined,
+                                head: (
+                                  <ChatHead
+                                    workspaceId={workspaceId}
+                                    sessionId={sessionId}
+                                    place="overlay"
+                                    onSelectSession={selectSession}
+                                    onHide={() => setConvoOpen(false)}
+                                  />
+                                ),
+                              }
+                            : null
+                        }
                         onContinue={
                           readOnlyRoot
                             ? () =>
@@ -1376,6 +1413,7 @@ export function Workbench({
                       active={current === d}
                       area={editing ? "code" : undefined}
                       dim={editing && reconnecting}
+                      onPress={editing ? () => setConvoOpen(false) : undefined}
                     >
                       <FileView
                         workspaceId={d.workspaceId}
@@ -2051,22 +2089,28 @@ function TabPane({
   active,
   area,
   dim = false,
+  className,
+  onPress,
   children,
 }: {
   active: boolean;
   area?: "code" | "chat";
   /** On the way back to the host: the content stays, dimmed. */
   dim?: boolean;
+  className?: string;
+  /** Anything in it is pressed. */
+  onPress?(): void;
   children: React.ReactNode;
 }) {
   return (
     <div
       className={cn(
         area ? "relative min-h-0 min-w-0 transition-opacity duration-200" : "absolute inset-0",
-        area === "chat" && "border-l",
         dim && "opacity-60",
         active ? "animate-fade-in" : "invisible",
+        className,
       )}
+      onPointerDown={onPress}
       style={area ? { gridArea: area } : undefined}
       aria-hidden={!active}
       data-active={active}
@@ -2085,7 +2129,7 @@ function editorGrid(chat: number | null): React.CSSProperties {
     ? {
         gridTemplateAreas: '"bar" "strip" "code" "chat" "term"',
         gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: "2.75rem auto minmax(0, 1fr) minmax(0, 45%) auto",
+        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto auto",
       }
     : {
         gridTemplateAreas: '"bar head" "strip strip" "code chat" "term chat"',

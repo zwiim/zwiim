@@ -52,7 +52,7 @@ export function EditorTabs({
   return (
     <div className="@container/switch flex h-11 min-w-0 items-center gap-1 border-b px-2" style={{ gridArea: "bar" }}>
       {leading}
-      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" aria-label={OPEN_FILES}>
+      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label={OPEN_FILES}>
         {docs.map((d) => {
           const key = docKey(d);
           const name = d.path.split("/").pop() || d.path;

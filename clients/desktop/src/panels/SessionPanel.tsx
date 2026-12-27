@@ -95,6 +95,7 @@ import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
 import { NewChatCard } from "./NewChatCard";
+import { closeOnEscape, convoLayer, DockStrip, type ConvoDock } from "./editor/DockStrip";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import { LandingHeading, Starters, WherePicker, WorktreeChip } from "./Landing";
 import { worktreeLabel } from "./Sidebar";
@@ -484,6 +485,8 @@ export function SessionPanel(props: {
   onNewChat?(agent: string, request: OptionsRequest): void;
   /** What a new session shown for `onNewChat` starts with. */
   newChat?: NewChatSeed | null;
+  /** In the Editor with no column for the conversation: only the composer shows, under a line that opens the rest. */
+  dock?: ConvoDock | null;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -516,6 +519,7 @@ export function SessionPanel(props: {
         seed={props.newChat ?? null}
         onStarted={props.onSessionStarted}
         onArrive={props.onArrive}
+        dock={props.dock}
       />
     );
   }
@@ -533,6 +537,7 @@ export function SessionPanel(props: {
       onArrived={() => props.onArrive?.(null)}
       onOpenSession={props.onOpenSession}
       onNewChat={props.onNewChat}
+      dock={props.dock}
     />
   );
 }
@@ -559,12 +564,14 @@ function NewSession({
   seed,
   onStarted,
   onArrive,
+  dock = null,
 }: {
   /** Null: a new chat, which can pick a worktree to run in before its first message. */
   workspaceId: string | null;
   seed: NewChatSeed | null;
   onStarted(id: string, workspaceId?: string): void;
   onArrive?(id: string): void;
+  dock?: ConvoDock | null;
 }) {
   const controller = useController();
   const online = useOnline();
@@ -587,13 +594,25 @@ function NewSession({
   const name = workspace ? (workspace.parent_workspace_id === null ? (workspace.alias ?? workspace.name) : worktreeLabel(workspace)) : null;
   return (
     <div
-      className={cn("flex h-full flex-col justify-center pb-24", leaving && "animate-landing-out pointer-events-none")}
+      className={cn(
+        dock ? "relative flex flex-col" : "flex h-full flex-col justify-center pb-24",
+        leaving && !dock && "animate-landing-out",
+        leaving && "pointer-events-none",
+      )}
       data-testid="landing"
     >
-      <LandingHeading
-        title={chat ? CHATS_HEADING : <>New session in <span className="font-mono text-xl">{name}</span></>}
-        sub={chat ? CHATS_SUB : WORKTREE_SUB}
-      />
+      {dock ? (
+        <div className={convoLayer(dock.open)} aria-hidden={!dock.open} onKeyDown={closeOnEscape(dock)}>
+          {dock.head}
+          <p className="text-muted-foreground text-ui m-auto px-6 text-center">Write below to start a session in this worktree.</p>
+        </div>
+      ) : (
+        <LandingHeading
+          title={chat ? CHATS_HEADING : <>New session in <span className="font-mono text-xl">{name}</span></>}
+          sub={chat ? CHATS_SUB : WORKTREE_SUB}
+        />
+      )}
+      {dock && workspaceId && <DockStrip workspaceId={workspaceId} sessionId={null} dock={dock} />}
       {agents === null && <p className="text-muted-foreground px-6 pb-2 text-center text-xs">Checking which agents this host can run…</p>}
       {agents !== null && agent === null && settingUp && (
         <p className="text-muted-foreground px-6 pb-2 text-center text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
@@ -606,6 +625,7 @@ function NewSession({
       <Composer
         workspaceId={place}
         landing
+        docked={!!dock}
         fill={fill}
         initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
         autoFocus={chat || !!seed?.text}
@@ -633,7 +653,7 @@ function NewSession({
         onSend={async (blocks, client_message_id, _steer, draft_id) => {
           const params = startParams(picker, place, blocks, client_message_id, draft_id);
           if (!params) return;
-          const faded = prefersReducedMotion() ? null : new Promise((done) => setTimeout(done, LANDING_OUT_MS));
+          const faded = prefersReducedMotion() || dock ? null : new Promise((done) => setTimeout(done, LANDING_OUT_MS));
           if (faded) setLeaving(true);
           try {
             const [id] = await Promise.all([controller.startSession(params), faded]);
@@ -646,11 +666,13 @@ function NewSession({
           }
         }}
       />
-      <Starters
-        label="Starters"
-        starters={chat ? CHAT_STARTERS : WORKTREE_STARTERS}
-        onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}
-      />
+      {!dock && (
+        <Starters
+          label="Starters"
+          starters={chat ? CHAT_STARTERS : WORKTREE_STARTERS}
+          onPick={(text) => setFill((f) => ({ text, n: (f?.n ?? 0) + 1 }))}
+        />
+      )}
     </div>
   );
 }
@@ -683,6 +705,7 @@ function OpenSession({
   notice: told,
   onOpenSession,
   onNewChat,
+  dock = null,
 }: {
   /** Null: a free session, which has no workspace. */
   workspaceId: string | null;
@@ -699,6 +722,7 @@ function OpenSession({
   notice?: string | null;
   onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
+  dock?: ConvoDock | null;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
@@ -959,7 +983,7 @@ function OpenSession({
   const newChatAgent = summary?.agent ?? null;
   // The agent waits on an answer: its card docks above the composer, in the composer's column.
   const requestCard = view?.pendingRequest && (
-    <div className="max-h-[60vh] overflow-y-auto">
+    <div className={cn("overflow-y-auto", dock ? "max-h-[40vh]" : "max-h-[60vh]")}>
       <RequestCard
         key={view.pendingRequest.request_id}
         request={view.pendingRequest}
@@ -992,7 +1016,7 @@ function OpenSession({
     />
   );
   // Read back up the chat: the way down sits in the composer's top gutter, over no text.
-  const jumpToLatest = !atBottom && (
+  const jumpToLatest = !atBottom && (!dock || dock.open) && (
     <div className="flex justify-center">
       <Button className="animate-fade-in rounded-full" size="xs" variant="outline" onClick={jump}>
         <ArrowDown /> Jump to latest
@@ -1133,12 +1157,18 @@ function OpenSession({
   const offered = useHost((s) => s.agents);
   const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
-    <div className="flex h-full min-h-0 flex-col" data-answer-keys>
+    <div className={dock ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"} data-answer-keys>
       {/* The tab carries the state; this says its changes aloud, once. */}
       <p className="sr-only" aria-live="polite" aria-atomic data-testid="session-announcement">
         {announcement}
       </p>
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* One element wherever the conversation shows, so its scroll and its measured rows stay. */}
+      <div
+        className={dock ? convoLayer(dock.open) : "relative flex min-h-0 flex-1 flex-col"}
+        aria-hidden={(dock && !dock.open) || undefined}
+        onKeyDown={dock ? closeOnEscape(dock) : undefined}
+      >
+        {dock?.head}
         <div
           ref={scroller}
           {...scrollProps}
@@ -1283,6 +1313,7 @@ function OpenSession({
           </div>
         </div>
       </div>
+      {dock && workspaceId && <DockStrip workspaceId={workspaceId} sessionId={sessionId} dock={dock} />}
       {root ? (
         <div className="shrink-0 px-6 pt-1 pb-4">
           <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
@@ -1312,6 +1343,7 @@ function OpenSession({
           draftRef={composerDraft}
           putRef={composerPut}
           onOptionKey={optionKeys.onKey}
+          docked={!!dock}
           handoffChat={sessionId}
           arrived={arrivedNow}
           transcript={waitingTranscript(view)}
@@ -1870,6 +1902,9 @@ const neverAdjust = () => false;
 const COMPOSER_MAX_PX = 240;
 /** The composer box's type and padding, shared with the colored copy drawn under it. */
 const COMPOSER_TEXT = "text-body px-4 pt-3.5 pb-1";
+/** Docked in the Editor the box starts one line tall, its controls on that line, and leaves the code its room. */
+const DOCKED_MAX_PX = 120;
+const DOCKED_TEXT = "text-body px-4 py-3";
 
 /**
  * The control surface for the agent's next turn: the message, and in its
@@ -1890,6 +1925,8 @@ function Composer(props: {
   autoFocus?: boolean;
   /** On a landing, in the middle of the page: the box is three lines tall to start. */
   landing?: boolean;
+  /** Under the Editor's code: one line tall to start, with its controls on that line. */
+  docked?: boolean;
   /** The thread was just opened by a landing's first message: the composer fades up into its dock and takes focus. */
   arrived?: boolean;
   /** Replaces the message with `text` and focuses the box; each new `n` does it again (a starter). */
@@ -1956,6 +1993,8 @@ function Composer(props: {
   /** `steer`: into the running turn rather than after it. `draftId`: where the files of a landing's first message went. */
   onSend(blocks: PromptBlock[], clientMessageId: string, steer: boolean, draftId?: string): Promise<void>;
 }) {
+  const docked = !!props.docked;
+  const textClass = docked ? DOCKED_TEXT : COMPOSER_TEXT;
   const [text, setText] = useState(props.initialDraft?.text ?? "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2029,8 +2068,8 @@ function Composer(props: {
     const el = area.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_PX)}px`;
-  }, [text]);
+    el.style.height = `${Math.min(el.scrollHeight, docked ? DOCKED_MAX_PX : COMPOSER_MAX_PX)}px`;
+  }, [text, docked]);
 
   async function send(steer = !!props.steerable && steerFirst) {
     const trimmed = text.trim();
@@ -2103,8 +2142,10 @@ function Composer(props: {
   }
 
   return (
-    <div className={cn("shrink-0 px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
-      <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
+    <div className={cn("shrink-0", docked ? "px-3 pt-1 pb-3" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
+      <div className={cn("mx-auto flex w-full flex-col gap-2", !docked && "max-w-chat")}>
+        {/* Docked, what is said over the box scrolls rather than pushing the code out of view. */}
+        <div className={docked ? "flex max-h-[40vh] flex-col gap-2 overflow-y-auto empty:hidden" : "contents"}>
         {props.top}
         <HostDownloads />
         {props.notice}
@@ -2117,9 +2158,11 @@ function Composer(props: {
           </p>
         )}
         {props.dock}
+        </div>
         <div
           className={cn(
             "bg-card ease-std relative rounded-2xl shadow-lg ring-1 transition-shadow duration-120",
+            docked && "flex flex-wrap items-end",
             props.fullAccess ? "ring-brand/50" : props.planning ? "ring-plan/50" : "ring-border focus-within:ring-ring/60",
           )}
           data-testid="composer"
@@ -2138,6 +2181,7 @@ function Composer(props: {
         >
           {slash.menu}
           {mention.menu}
+          <div className={docked ? "w-full empty:hidden" : "contents"}>
           {props.banner}
           {props.queue?.((pulled) => {
             // A draft already in the box stays, after the message taken back.
@@ -2172,16 +2216,17 @@ function Composer(props: {
             disabled={sending}
             onRemove={attachments.remove}
           />
-          <div className="relative">
-          {colored && <TypedMentions parts={colored} className={COMPOSER_TEXT} layer={layer} />}
+          </div>
+          <div className={cn("relative", docked && "min-w-0 flex-1 basis-60")}>
+          {colored && <TypedMentions parts={colored} className={textClass} layer={layer} />}
           <textarea
             ref={area}
             autoFocus={props.autoFocus || props.arrived}
             // The composer's ring shows its focus.
             className={cn(
               "placeholder:text-muted-foreground relative block max-h-60 w-full resize-none bg-transparent outline-none disabled:cursor-not-allowed",
-              props.landing ? "min-h-16" : "min-h-12",
-              COMPOSER_TEXT,
+              docked ? "min-h-11" : props.landing ? "min-h-16" : "min-h-12",
+              textClass,
               colored && "caret-foreground text-transparent",
             )}
             onScroll={(e) => {
@@ -2236,8 +2281,8 @@ function Composer(props: {
               e.target.value = "";
             }}
           />
-          <div className="flex items-center gap-1 px-2 pb-2">
-            {props.leading}
+          <div className={cn("flex items-center gap-1 px-2 pb-2", docked && "ml-auto max-w-full pb-1.5")}>
+            {!docked && props.leading}
             <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
             {props.tools}
             <ConnectorsButton workspaceId={props.workspaceId} />

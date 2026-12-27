@@ -47,7 +47,7 @@ export function ChatHead({
         className="@container/switch flex h-11 min-w-0 shrink-0 items-center gap-1 border-b px-2"
         style={place === "beside" ? { gridArea: "head" } : undefined}
       >
-        <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" aria-label={SESSIONS_LABEL}>
+        <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label={SESSIONS_LABEL}>
           {sessions.map((s) => (
             <SessionTab
               key={s.session_id}
