@@ -892,6 +892,14 @@ export function Workbench({
   };
   useShortcut("palette", () => togglePalette("all"));
   useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace" && listing === "workspaces");
+  const openFile = editing ? docs.find((d) => docKey(d) === currentKey) : undefined;
+  /** Goes to a line of the file the Editor shows, in its text or its changes, whichever is on screen. */
+  function goToLine(line: number) {
+    setDocs((all) => all.map((d) => (d === openFile ? { ...d, at: { view: "same", line, n: ++opens.current } } : d)));
+    focusArea("code");
+  }
+  useShortcut("go-to-line", () => setPalette({ scope: "file", query: ":", n: ++paletteOpens.current }), !!openFile);
+
   /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
   const [sheet, setSheet] = useState(false);
   useShortcut("shortcut-sheet", () => {
@@ -1223,6 +1231,7 @@ export function Workbench({
             selectWorkspace(id);
           }}
           onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
+          onGoToLine={openFile && goToLine}
           onAddFile={
             workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
           }

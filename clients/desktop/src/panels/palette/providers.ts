@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
 import type { FoundFiles, OptionsRequest } from "@zwiim/sdk";
-import { MOVE_CHAT_LABEL, UNAVAILABLE } from "@/constants";
+import { GO_TO_LINE, MOVE_CHAT_LABEL, UNAVAILABLE } from "@/constants";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { SessionState } from "@/lib/session-state";
 import type { SettingsTarget } from "@/settings/open";
@@ -33,6 +33,7 @@ export type RowRun =
   | { kind: "chat"; workspaceId: string | null; sessionId: string }
   | { kind: "worktree"; workspaceId: string }
   | { kind: "file"; path: string }
+  | { kind: "line"; line: number }
   | { kind: "setting"; target: SettingsTarget }
   | { kind: "review" }
   | { kind: "move"; sessionId: string }
@@ -111,6 +112,21 @@ function ranked(query: string, rows: Row[], also: (row: Row) => string = () => "
     .filter((x): x is { row: Row; score: number } => x !== null)
     .sort((a, b) => b.score - a.score)
     .map((x) => x.row);
+}
+
+/** The row for a line of the open file, for a query of ":" and its number; null for any other query. */
+export function lineRow(query: string): Row | null {
+  const typed = /^:(\d*)$/.exec(query.trim());
+  if (!typed) return null;
+  const line = Number(typed[1]);
+  return {
+    key: "line",
+    title: line ? `${GO_TO_LINE} ${line}` : GO_TO_LINE,
+    subtitle: line ? undefined : "Type its number",
+    icon: "file",
+    blocked: line ? undefined : "Type its number",
+    run: { kind: "line", line },
+  };
 }
 
 /** Commands the palette never lists: the palette itself, and the tab keys (there is a row per chat). */

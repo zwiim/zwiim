@@ -99,5 +99,9 @@ export const DRAG_TO_RESIZE = "Drag to resize";
 export const TERMINAL_STEP = 0.05;
 export const TERMINAL_BAR = "2.25rem";
 
+/** Going to a line of the open file: the command, its key's label and the palette's row. */
+export const GO_TO_LINE = "Go to line";
+export const WRAP_LINES = "Wrap long lines";
+
 /** The width from which old and new lines fit side by side, and the review's header has its switch for it (`@xl`, 36rem). */
 export const SPLIT_ROOM = 576;

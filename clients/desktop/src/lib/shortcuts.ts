@@ -6,11 +6,11 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { EDITOR_LABEL, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES } from "@/constants";
+import { EDITOR_LABEL, GO_TO_LINE, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES, WRAP_LINES } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
-export type ShortcutScope = "app" | "composer" | "review" | "terminal";
+export type ShortcutScope = "app" | "composer" | "review" | "code" | "terminal";
 /** The sections of the ⌘/ sheet. */
 export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Editor" | "Terminal";
 
@@ -62,6 +62,8 @@ export type ShortcutId =
   | "prev-area"
   | "go-back"
   | "go-forward"
+  | "go-to-line"
+  | "wrap-lines"
   | "terminal-find"
   | "terminal-clear";
 
@@ -411,6 +413,22 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "Editor",
     scope: "app",
     note: "In the page: its history",
+  },
+  {
+    id: "go-to-line",
+    combo: "Ctrl+G",
+    label: GO_TO_LINE,
+    group: "Editor",
+    scope: "app",
+  },
+  // An open file reads this from its own key handler, and only where it types nothing: ⌥Z is a letter on some keyboards.
+  {
+    id: "wrap-lines",
+    combo: "Alt+Z",
+    label: WRAP_LINES,
+    group: "Editor",
+    scope: "code",
+    note: "In a file's changes",
   },
   // A focused terminal reads these from its own key handler (it keeps ⌘K, `terminalKeeps`).
   {

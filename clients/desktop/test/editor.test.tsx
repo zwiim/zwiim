@@ -1135,4 +1135,63 @@ describe("a file's changes in the Editor", () => {
     box.mockRestore();
     c.dispose();
   });
+
+  /** Type a line's number where ⌃G opens, and go. */
+  async function goToLine(n: string) {
+    await press({ key: "g", ctrlKey: true });
+    const palette = screen.getByRole("combobox") as HTMLInputElement;
+    expect(palette.value).toBe(":");
+    fireEvent.change(palette, { target: { value: `:${n}` } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining(`Go to line ${n}`)]);
+    fireEvent.keyDown(palette, { key: "Enter" });
+    await tick();
+  }
+
+  it("goes to a line with ⌃G, in a fold of its changes or in its text, typing not saved or not", async () => {
+    const { c } = await withChanges();
+    await goToLine("12");
+    expect(rowNow()).toBe("line 12");
+    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(caretOf(CODE).line).toBe(12);
+    typeCode(CODE, "mine ");
+    await goToLine("30");
+    expect(caretOf(CODE)).toEqual({ line: 30, column: 1 });
+    expect(codeText(CODE)).toContain("mine line 12");
+    await goToLine("999");
+    expect(caretOf(CODE).line).toBe(codeView(CODE).state.doc.lines);
+    c.dispose();
+  });
+
+  it("has no line to go to without a file open, or in the Chat view", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await press({ key: "g", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    await backToChat();
+    await openFile("a.txt");
+    await press({ key: "g", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    c.dispose();
+  });
+
+  it("wraps long lines from the header, remembered, and with ⌥Z where nothing is typed", async () => {
+    const { c } = await withChanges();
+    const wrap = () => button("Wrap long lines").getAttribute("aria-pressed");
+    const wraps = (name: string) => codeView(name).contentDOM.classList.contains("cm-lineWrapping");
+    expect([wrap(), wraps(CHANGES)]).toEqual(["false", false]);
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "Ω", code: "KeyZ", altKey: true });
+    expect([wrap(), wraps(CHANGES)]).toEqual(["true", true]);
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(wraps(CODE)).toBe(true);
+    act(() => codeView(CODE).focus());
+    await press({ key: "Ω", code: "KeyZ", altKey: true });
+    act(() => composer().focus());
+    await press({ key: "ż", code: "KeyZ", altKey: true });
+    expect(wrap()).toBe("true");
+    await click(button("Wrap long lines"));
+    expect([wrap(), wraps(CODE)]).toEqual(["false", false]);
+    c.dispose();
+  });
 });

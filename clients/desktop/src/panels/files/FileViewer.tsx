@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Columns2, Loader2, Pencil, Search } from "lucide-react";
+import { Columns2, Loader2, Pencil, Search, WrapText } from "lucide-react";
 import {
   delimitedEditable,
   delimiterFor,
@@ -19,13 +19,13 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
-import { SPLIT_ROOM } from "@/constants";
+import { SPLIT_ROOM, WRAP_LINES } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
-import { diffLayout, markdownStyle, rememberDiffLayout } from "@/lib/prefs";
+import { codeWrap, diffLayout, markdownStyle, rememberCodeWrap, rememberDiffLayout } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
@@ -133,7 +133,7 @@ export function FileView({
   const [savedOnce, setSavedOnce] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [wholeLarge, setWholeLarge] = useState((openAt?.line ?? 0) > LARGE_TEXT_LINES);
-  const [view, setView] = useState<"file" | "changes">(openAt?.view ?? "file");
+  const [view, setView] = useState<"file" | "changes">(openAt?.view === "changes" ? "changes" : "file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   // Where the person is in the file, kept from the Chat view to the Editor and from its text to its changes.
@@ -161,6 +161,7 @@ export function FileView({
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   const book = usePref(markdownStyle) === "book";
   const layout = usePref(diffLayout);
+  const wrap = usePref(codeWrap);
   const onViewError = useCallback((e: unknown) => setFailure(e), [setFailure]);
   const conflictActions = useConflict({
     conflict,
@@ -195,8 +196,9 @@ export function FileView({
   useEffect(() => {
     if (!openAt || openAt.n === askedAt.current) return;
     askedAt.current = openAt.n;
-    if (editing || sheetEdit) return;
-    setView(openAt.view ?? "file");
+    if (sheetEdit || (editing && !code)) return;
+    // Its text, for a line of it; its changes do not have typing that is not saved.
+    if (openAt.view !== "same" && !(editing && openAt.view === "changes")) setView(openAt.view ?? "file");
     if (!openAt.line) return;
     setMd("source");
     setMode("source");
@@ -471,6 +473,11 @@ export function FileView({
       if (dirty && !saving) void save();
       return;
     }
+    if (code && matchesKey(e, shortcut("wrap-lines").combo) && e.target instanceof Element && e.target.closest('[aria-readonly="true"]')) {
+      e.preventDefault();
+      rememberCodeWrap(!wrap);
+      return;
+    }
     // ⌘E edits here; in a text field elsewhere it dictates.
     if (matchesKey(e, shortcut("dictate").combo) && !sheetEdit && (code || !editing)) {
       e.preventDefault();
@@ -515,7 +522,7 @@ export function FileView({
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
   const shownLayout = code && narrow ? "unified" : layout;
-  const codeBody = code ? { wrap: false, epoch, mine: !!textEdit } : null;
+  const codeBody = code ? { wrap, epoch, mine: !!textEdit } : null;
   const body = () => {
     if (gone && changesLines?.length)
       return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} code={codeBody} />;
@@ -640,6 +647,19 @@ export function FileView({
               { value: "actual" as const, label: "100%" },
             ]}
           />
+        )}
+        {code && (comparison || (text !== null && !preview)) && (
+          <Tooltip content={WRAP_LINES}>
+            <Button
+              size="icon-sm"
+              variant={wrap ? "secondary" : "ghost"}
+              aria-label={WRAP_LINES}
+              aria-pressed={wrap}
+              onClick={() => rememberCodeWrap(!wrap)}
+            >
+              <WrapText />
+            </Button>
+          </Tooltip>
         )}
         {twoSided && (
           <Tooltip content={narrow ? "Side by side needs a wider code area" : "Side by side"}>

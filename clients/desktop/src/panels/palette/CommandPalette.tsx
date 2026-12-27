@@ -57,6 +57,7 @@ import {
   type Group,
   type Row,
   type RowIcon,
+  lineRow,
   type Scope,
   type WorktreeSource,
 } from "./providers";
@@ -82,6 +83,8 @@ const DRILL_LABEL: Record<Drill, string> = { model: "Agent and model", worktree:
 /** What the palette was opened at; a new `n` opens it there again (⌘P while it shows All). */
 export interface PaletteRequest {
   scope: Scope;
+  /** What is typed already. */
+  query?: string;
   n: number;
 }
 
@@ -97,6 +100,7 @@ export function CommandPalette({
   onOpenWorktree,
   onMoveChat,
   onOpenFile,
+  onGoToLine,
   onAddFile,
   onOpenSetting,
   onOpenReview,
@@ -120,6 +124,8 @@ export function CommandPalette({
   onOpenChat(workspaceId: string | null, sessionId: string): void;
   onOpenWorktree(workspaceId: string): void;
   onOpenFile(path: string): void;
+  /** Goes to a line of the open file; absent while there is none. */
+  onGoToLine?(line: number): void;
   /** Hands a file to the worktree's chat; absent while there is none. */
   onAddFile?(path: string): void;
   onOpenSetting(target: SettingsTarget): void;
@@ -131,7 +137,7 @@ export function CommandPalette({
   const controller = useController();
   const [scope, setScope] = useState<Scope>(request.scope);
   const [drill, setDrill] = useState<Drill | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(request.query ?? "");
   const [active, setActive] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +154,7 @@ export function CommandPalette({
     shownRequest.current = request.n;
     setScope(request.scope);
     setDrill(null);
-    setQuery("");
+    setQuery(request.query ?? "");
     setActive(0);
     input.current?.focus();
   }, [request]);
@@ -226,7 +232,8 @@ export function CommandPalette({
   // Files from the Host, bounded and cancelled by a newer query; only where a file can be found.
   const ignored = usePref(filesIgnored);
   const hidden = usePref(filesHidden);
-  const findsFiles = !!workspace && canFind && !drill && (scope === "all" || scope === "file");
+  const line = onGoToLine && !drill && (scope === "all" || scope === "file") ? lineRow(query) : null;
+  const findsFiles = !!workspace && canFind && !drill && !line && (scope === "all" || scope === "file");
   const found = useFindFiles(workspace?.workspace_id ?? "", findsFiles ? query : "", { ignored, hidden }, SCOPE_LIMIT);
   // While the next answer settles, the last one stays: the rows do not blink on each key.
   const lastFiles = useRef<FoundFiles | null>(null);
@@ -269,6 +276,7 @@ export function CommandPalette({
     freeChats.some((c) => c.session_id === shownChat),
   );
   const groups: Group[] = (() => {
+    if (line) return [{ caption: null, rows: [line] }];
     if (drill === "model") return modelStep ? modelGroups(query, modelStep) : [];
     if (drill === "worktree") return [{ caption: "Worktrees", rows: worktreeRows(query, worktrees) }];
     const suggested: Row[] = [];
@@ -405,6 +413,8 @@ export function CommandPalette({
       case "file":
         if (alt && onAddFile) return finish(() => onAddFile(r.path));
         return finish(() => onOpenFile(r.path));
+      case "line":
+        return r.line ? finish(() => onGoToLine?.(r.line)) : undefined;
       case "setting":
         return finish(() => onOpenSetting(r.target));
       case "review":
