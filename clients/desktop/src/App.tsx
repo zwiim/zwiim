@@ -1730,7 +1730,7 @@ export function Workbench({
                         code={inEditorView}
                         follow={editing && following && working}
                         onDirty={onDirty}
-                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path) => openInEditor(path, { view: "changes" }), onProposal: setDrawnProposal, showAsked } : null}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, agent: agentName, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path) => openInEditor(path, { view: "changes" }), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;

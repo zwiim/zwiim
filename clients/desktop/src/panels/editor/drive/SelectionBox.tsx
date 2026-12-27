@@ -50,6 +50,8 @@ export const LINE_BOX = "data-line-box";
 export interface DriveTo {
   /** The worktree's session on screen; null without one. */
   sessionId: string | null;
+  /** Its agent's name. */
+  agent: string;
   /** A question went to it: its conversation shows. */
   onAsked(): void;
   /** Show another file of the worktree, in its changes. */

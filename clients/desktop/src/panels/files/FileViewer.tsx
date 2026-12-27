@@ -40,7 +40,7 @@ import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/dri
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
-import { ProposalStrip, RequestStrip, type Look } from "../editor/drive/DriveStrip";
+import { DriveStrip, ProposalStrip, RequestStrip, type Look } from "../editor/drive/DriveStrip";
 import { dropRequest, savedMeanwhile, undoRequest, useEditRequest, without } from "../editor/drive/requests";
 import { ConflictBanner, useConflict } from "./conflict";
 import type { Place } from "./place";
@@ -56,6 +56,7 @@ import {
   type Typed,
 } from "./use-file-load";
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
+import { useWriting, writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
 import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
 
@@ -74,6 +75,9 @@ function goToOf(key: string): number {
   if (n === undefined) goTos.set(key, (n = -1 - goTos.size));
   return n;
 }
+
+/** Following the text as it is written: a line each, below every other number to go to. */
+const WRITING_GOES = -1e6;
 
 /** The line that is now where lines were only taken out. */
 function firstAfter(lines: readonly FileLine[]): number {
@@ -473,8 +477,19 @@ export function FileView({
     code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
   reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
-  const reviewLines = over || compareLines ? null : reviewing.lines;
-  const comparison = code ? (over?.lines ?? compareLines ?? reviewLines ?? changesLines) : null;
+  // What the agent writes here shows as it comes, over anything but what the person is doing.
+  const written = useWriting(
+    driveTo?.sessionId ?? null,
+    workspaceId,
+    path,
+    onDisk ?? (failure ? null : undefined),
+    code && active && calm && !pending && !over && !compareLines,
+    LARGE_TEXT_CHARS,
+  );
+  const writtenPlace = useRef<Place | null>(null);
+  if (!written) writtenPlace.current = null;
+  const reviewLines = over || compareLines || written ? null : reviewing.lines;
+  const comparison = code ? (over?.lines ?? compareLines ?? written?.lines ?? reviewLines ?? changesLines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
@@ -649,7 +664,7 @@ export function FileView({
     code,
     to: driveTo,
     // Lines that are not written yet are answered, not asked about.
-    on: active && !(looking && proposal) && (!!comparison || (text !== null && !preview)),
+    on: active && !written && !(looking && proposal) && (!!comparison || (text !== null && !preview)),
     workspaceId,
     path,
     // Your typing is what Compare draws; the file's changes are of what is on disk.
@@ -749,6 +764,25 @@ export function FileView({
           drive={proposal ? null : drive}
         />
       );
+    if (written) {
+      const line = follow ? writingAt(written.lines) : null;
+      return (
+        <TextBody
+          path={path}
+          text=""
+          layout="unified"
+          result={{ lines: written.lines, testId: "file-writing" }}
+          compare={null}
+          changes={null}
+          markdown={null}
+          book={false}
+          lines={{ ...NO_LINES, goTo: line ? { line, n: WRITING_GOES - line } : undefined }}
+          editable={null}
+          place={writtenPlace}
+          code={codeBody}
+        />
+      );
+    }
     if (reviewLines)
       return (
         <TextBody
@@ -975,7 +1009,8 @@ export function FileView({
           onNext={(next) => driveTo!.onOpen(next)}
         />
       )}
-      {request && !proposing && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} reviewed={!!reviewing.review} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
+      {written && <DriveStrip title={written.done ? "Written" : `${driveTo!.agent} is writing…`} />}
+      {request && !proposing && !written && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} reviewed={!!reviewing.review} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}

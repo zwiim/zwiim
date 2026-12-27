@@ -37,6 +37,7 @@ export function editedFiles(view: SessionView | undefined, workspace: Place): st
 /** The file the agent went to last; null when it is not working, or has changed none yet. */
 export function editedFile(view: SessionView | undefined, workspace: Place): string | null {
   if (view?.agentStatus !== "prompting") return null;
+  if (view.writing && !view.writing.done) return view.writing.path;
   const calls = Object.values(view.live.toolCalls);
   for (let i = calls.length - 1; i >= 0; i--) {
     const [path] = filesOf(calls[i]!, workspace);

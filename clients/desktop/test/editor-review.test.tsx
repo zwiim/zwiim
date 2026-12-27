@@ -112,6 +112,21 @@ async function review({ yours = false, prepare = (_: FakeTransport) => {}, open 
   return { t, c, host, wrote };
 }
 
+/** The session s9 of w2, live. */
+async function live(more: Parameters<typeof review>[0] = {}) {
+  const d = await review(more);
+  const sub = d.t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s9") as unknown as { subscription_id: string };
+  const send = async (frame: object) => {
+    await act(async () => d.t.frame({ subscription_id: sub.subscription_id, ...frame } as never));
+    await tick();
+  };
+  const snapshot = { status: "connected", live_message: null, tool_calls: [], pending_request: null, pending_user_message: null, last_error: null, usage: null, options: null, commands: [] };
+  await send({ type: "snapshot", session_id: "s9", epoch: "e", event_seq: 1, snapshot });
+  let seq = 1;
+  const event = (type: string, payload: object) => send({ type: "event", event: { session_id: "s9", seq: ++seq, type, payload } });
+  return { ...d, event };
+}
+
 describe("each change to review", () => {
   it("lists the files, and draws only what is left of one", async () => {
     const { c } = await review();
@@ -229,21 +244,6 @@ describe("each change to review", () => {
 });
 
 describe("beside the rest of the Editor", () => {
-  /** The session s9 of w2, live. */
-  async function live(more: Parameters<typeof review>[0] = {}) {
-    const d = await review(more);
-    const sub = d.t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s9") as unknown as { subscription_id: string };
-    const send = async (frame: object) => {
-      await act(async () => d.t.frame({ subscription_id: sub.subscription_id, ...frame } as never));
-      await tick();
-    };
-    const snapshot = { status: "connected", live_message: null, tool_calls: [], pending_request: null, pending_user_message: null, last_error: null, usage: null, options: null, commands: [] };
-    await send({ type: "snapshot", session_id: "s9", epoch: "e", event_seq: 1, snapshot });
-    let seq = 1;
-    const event = (type: string, payload: object) => send({ type: "event", event: { session_id: "s9", seq: ++seq, type, payload } });
-    return { ...d, event };
-  }
-
   it("has one Keep and Undo after an Edit, the review's", async () => {
     const { t, c, event, wrote } = await live();
     act(() => {
@@ -297,6 +297,90 @@ describe("beside the rest of the Editor", () => {
     await click(screen.getByRole("button", { name: /^gone\.txt, deleted/ }));
     expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
     expect(screen.queryByRole("button", { name: /^Viewed/ })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("watching the agent write", () => {
+  const WRITING = { tool_call_id: "w1", path: "a.txt", start: true, old_text: "line 9", append: "" };
+  const writing = () => screen.queryByTestId("file-writing");
+  const says = () => screen.queryByTestId("drive-strip")?.textContent ?? "";
+  async function begun(more: Parameters<typeof live>[0] = {}) {
+    const d = await live(more);
+    await d.event("agent.user_message", { message_id: "m", blocks: [{ type: "text", text: "Go" }] });
+    return d;
+  }
+
+  it("draws the lines as they come, then the change to review in their place", async () => {
+    const { c, host, event, wrote } = await begun();
+    await event("agent.writing", { ...WRITING, append: "ni" });
+    expect(says()).toMatch(/ is writing…\s*$/);
+    expect(codeLines(CHANGES)).toEqual(expect.arrayContaining(["line 8", "line 9", "ni", "line 10"]));
+    await event("agent.writing", { ...WRITING, start: false, old_text: null, append: "ne\nand a half" });
+    expect(codeLines(CHANGES)).toEqual(expect.arrayContaining(["nine", "and a half"]));
+    expect(host.now["a.txt"]![8]).toBe("line 9");
+    await event("agent.tool_call_update", { tool_call_id: "w1", title: "Edit a.txt", status: "completed", content: null });
+    expect(writing()).toBeTruthy();
+    await wrote("a.txt", lines({ 2: "A", 9: "nine", 15: "B", 28: "C" }));
+    expect(writing()).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Keep, change/ })).toHaveLength(4);
+    c.dispose();
+  });
+
+  it.each([
+    ["the edit fails", { type: "agent.tool_call_update", payload: { tool_call_id: "w1", title: null, status: "failed", content: null } }],
+    ["the turn is stopped", { type: "agent.turn_complete", payload: { stop_reason: "cancelled" } }],
+  ])("goes when %s", async (_, { type, payload }) => {
+    const { c, event } = await begun();
+    await event("agent.writing", { ...WRITING, append: "nine" });
+    expect(writing()).toBeTruthy();
+    await event(type, payload);
+    expect(writing()).toBeNull();
+    expect(codeLines(CHANGES)).not.toContain("nine");
+    c.dispose();
+  });
+
+  it("shows any agent's change from the diff its call carries, before it is done", async () => {
+    const { c, event } = await begun();
+    const call = { tool_call_id: "x1", title: "Editing files", kind: "edit", status: "in_progress" };
+    await event("agent.tool_call", { ...call, content: "--- a.txt\n+++ a.txt\n-line 9\n+nine" });
+    expect(codeLines(CHANGES)).toContain("nine");
+    await event("agent.tool_call_update", { ...call, status: "failed", content: null });
+    expect(writing()).toBeNull();
+    c.dispose();
+  });
+
+  it("writes a whole file over from the top, and what is not reached stays", async () => {
+    const { c, event } = await begun();
+    await event("agent.writing", { ...WRITING, old_text: null, append: "line 1\nnew" });
+    expect(codeLines(CHANGES).slice(0, 5)).toEqual(["line 1", "A", "new", "line 3", "line 4"]);
+    c.dispose();
+  });
+
+  it("follows into the file being written", async () => {
+    const { c, event } = await live({ open: false });
+    fireEvent.change(within(screen.getByTestId("composer")).getByRole("textbox"), { target: { value: "Go" } });
+    fireEvent.keyDown(within(screen.getByTestId("composer")).getByRole("textbox"), { key: "Enter" });
+    await tick();
+    await event("agent.user_message", { message_id: "m", blocks: [{ type: "text", text: "Go" }] });
+    await event("agent.writing", { ...WRITING, path: "b.txt", append: "nine" });
+    await tick();
+    expect(codeLines("Changes to b.txt")).toContain("nine");
+    c.dispose();
+  });
+
+  it("never covers typing, a box or an approval", async () => {
+    const { c, event } = await begun();
+    await click(button("Ask, change 1 of 3"));
+    await event("agent.writing", { ...WRITING, append: "nine" });
+    expect(writing()).toBeNull();
+    expect(screen.getByRole("group", { name: /^Ask about / })).toBeTruthy();
+    await press({ key: "Escape" });
+    expect(writing()).toBeTruthy();
+    const diffs = [{ path: "a.txt", old_text: "line 12", new_text: "twelve" }];
+    await event("agent.request", { kind: "permission", request_id: "r1", title: "Edit", plan_markdown: null, options: [], tool: { tool_call_id: null, kind: "edit", text: null, command: null, diffs } });
+    expect(writing()).toBeNull();
+    expect(codeLines(CHANGES)).toContain("twelve");
     c.dispose();
   });
 });
