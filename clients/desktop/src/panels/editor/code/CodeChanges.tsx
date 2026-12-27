@@ -15,6 +15,7 @@ import { driving, isDragging, pickedLines, pickNumber, setBox, setGap, type Driv
 import { handFocusOn, takeFocus } from "./focus";
 import { setColors, type LineColors } from "./colors";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
+import { changeAt, marking, stretches, type Marks } from "../review/marks";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
 import { changesBetween } from "./text";
 
@@ -101,6 +102,7 @@ export function CodeChanges({
   goTo,
   onCaret,
   drive,
+  marks = null,
 }: {
   path: string;
   /** The whole comparison: kept, removed and added lines. */
@@ -123,6 +125,8 @@ export function CodeChanges({
   onCaret?(line: number, column: number): void;
   /** Asking about the selected lines. */
   drive?: Drive | null;
+  /** Each change has a row over it, to decide on it. */
+  marks?: Marks | null;
 }) {
   const [folds, setFolds] = useState<{ lines: readonly FileLine[]; opened: Opened }>({ lines, opened: {} });
   // The file changed: what was open stays open.
@@ -137,10 +141,11 @@ export function CodeChanges({
   const box = useRef<HTMLDivElement>(null);
   /** One view, or the file before and then the file now. */
   const views = useRef<EditorView[]>([]);
-  const parts = useRef({ how: new Compartment(), rows: new Compartment(), look: new Compartment() });
-  const now = useRef({ rows, lines, onCaret, drive });
+  const parts = useRef({ marks: new Compartment(), how: new Compartment(), rows: new Compartment(), look: new Compartment() });
+  const now = useRef({ rows, lines, onCaret, drive, marks });
   now.current.onCaret = onCaret;
   now.current.drive = drive;
+  now.current.marks = marks;
   /** The side the selection was made in: the bar and the box are there. */
   const side = useRef(-1);
   /** The caret, as a line of the comparison it was last seen in. */
@@ -165,6 +170,7 @@ export function CodeChanges({
     for (const v of views.current) goToLine(v, rowAt(v.state.facet(viewRows), i) + 1);
   };
 
+  const sayAt = (i: number) => now.current.marks?.onAt(changeAt(stretches(now.current.lines), i));
   /** The caret is where it is in `v`: keep it as a line of the comparison, and of the file. */
   const settle = (v: EditorView) => {
     const { head } = v.state.selection.main;
@@ -175,6 +181,7 @@ export function CodeChanges({
     spot.current = { lines: now.current.lines, i: row.i, column };
     place.current = { ...START, ...place.current, line, column, top: 0 };
     now.current.onCaret?.(line, column);
+    sayAt(row.i);
   };
   /** Say which lines of the comparison are selected in `v`: a fold has all of its lines. */
   const pick = (v: EditorView, u?: ViewUpdate) => {
@@ -208,6 +215,7 @@ export function CodeChanges({
     spot.current = { lines: now.current.lines, i, column };
     place.current = { ...START, ...place.current, line, column };
     now.current.onCaret?.(line, column);
+    sayAt(i);
   };
   /** Where the caret goes in the comparison as it is now. */
   const spotNow = (): { i: number; column: number } => {
@@ -245,11 +253,17 @@ export function CodeChanges({
     return lineLook.compute([viewRows], (state) => (i) => of(state.facet(viewRows), i));
   }, [words]);
 
+  /** The rows over the changes: beside each other, the buttons are on the side of the file now. */
+  const marked = (n: number): Extension => {
+    const { marks: m, lines: all } = now.current;
+    return m ? marking(all, split && n === 0 ? null : m.els, (state) => state.facet(viewRows)) : [];
+  };
   const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
     surface,
     drive ? driving(drive) : [],
     parts.current.how.of(how[n]!),
     parts.current.rows.of(viewRows.of(own)),
+    parts.current.marks.of(marked(n)),
     parts.current.look.of(look),
     lineColumn(
       (i, state) => numberOf(state.facet(viewRows)[i], era),
@@ -401,7 +415,7 @@ export function CodeChanges({
       now.current = { ...now.current, rows, lines };
       v.dispatch({
         changes: changesBetween(v.state.doc, textOf(rows)),
-        effects: parts.current.rows.reconfigure(viewRows.of(rows)),
+        effects: [parts.current.rows.reconfigure(viewRows.of(rows)), parts.current.marks.reconfigure(marked(0))],
       });
       const { i, column } = spotNow();
       caretOn(i, column);
@@ -411,6 +425,34 @@ export function CodeChanges({
     if (target !== null) goToIndex(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, split]);
+
+  const markEls = marks?.els;
+  useLayoutEffect(() => {
+    views.current.forEach((v, n) => v.dispatch({ effects: parts.current.marks.reconfigure(marked(n)) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markEls]);
+  useLayoutEffect(() => {
+    if (!marks) return;
+    const { handle } = marks;
+    handle.current = {
+      go: (k) => {
+        const at = stretches(now.current.lines)[k];
+        if (!at) return;
+        caretOn(at[0], 1);
+        goToIndex(at[0]);
+      },
+      pick: (k) => {
+        const at = stretches(now.current.lines)[k];
+        const v = views.current.at(-1);
+        if (!at || !v) return;
+        const own = v.state.facet(viewRows);
+        const [from, to] = [lineIn(v.state, rowAt(own, at[0]) + 1), lineIn(v.state, rowAt(own, at[1] - 1) + 1)];
+        v.dispatch({ selection: { anchor: from.from, head: to.to }, userEvent: "select" });
+      },
+    };
+    return () => void (handle.current = null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marks?.handle]);
 
   useLayoutEffect(() => {
     const own: (own: readonly Row[]) => LineColors = (r) => (i) => {

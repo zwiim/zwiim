@@ -22,7 +22,7 @@ export function Counts({ file }: { file: DiffFile }) {
 }
 
 /** "8 files +12 −3" and how many of them are viewed. */
-export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; viewed: number }) {
+export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; viewed: number | null }) {
   const sum = totals(files);
   return (
     <div className="text-muted-foreground flex h-7 shrink-0 items-center gap-2 px-3 text-xs" data-testid="diff-summary">
@@ -31,9 +31,11 @@ export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; vie
       </span>
       <span className="text-done font-mono">+{sum.additions}</span>
       <span className="text-destructive font-mono">−{sum.deletions}</span>
-      <span className="text-faint ml-auto tabular-nums">
-        {viewed} of {files.length} viewed
-      </span>
+      {viewed !== null && (
+        <span className="text-faint ml-auto tabular-nums">
+          {viewed} of {files.length} viewed
+        </span>
+      )}
     </div>
   );
 }
@@ -64,6 +66,7 @@ export function DiffList({
   onOpenFile,
   onDiscard,
   onViewed,
+  plain = false,
   showing = null,
 }: {
   files: readonly DiffFile[];
@@ -81,17 +84,19 @@ export function DiffList({
   onDiscard?(paths: string[], kind: "new" | "changed"): void;
   /** The Editor's list: a row's round button marks it viewed instead of picking it, and a deleted file opens too. */
   onViewed?(file: DiffFile, on: boolean): void;
+  /** Rows only open their file, a deleted one too: they are kept or undone elsewhere. */
+  plain?: boolean;
   /** The file open beside the list. */
   showing?: string | null;
 }) {
-  const toggle = (f: DiffFile) => (onViewed ? onViewed(f, !viewed(f)) : onSelect(f.path, !selected.has(f.path)));
+  const toggle = (f: DiffFile) => (plain ? undefined : onViewed ? onViewed(f, !viewed(f)) : onSelect(f.path, !selected.has(f.path)));
   // The row Tab comes back to: the last one focused, while it is listed.
   const [stop, setStop] = useState<string | null>(null);
   return (
     <div
       role="list"
       aria-label="Changed files"
-      aria-keyshortcuts="Space"
+      aria-keyshortcuts={plain ? undefined : "Space"}
       onKeyDown={(e) =>
         moveRows(e, (row) => {
           const path = row.closest<HTMLElement>("[data-path]")?.dataset.path;
@@ -109,7 +114,7 @@ export function DiffList({
         // A rename is undone at both ends: the new path goes, the old one comes back.
         const paths = [f.path, ...(f.old_path && uncommitted.has(f.old_path) ? [f.old_path] : [])];
         const { letter, label, className } = LETTER[f.change];
-        const gone = f.change === "deleted" && !onViewed;
+        const gone = f.change === "deleted" && !onViewed && !plain;
         const picked = onViewed ? done : selected.has(f.path);
         const pick = onViewed
           ? { name: `Viewed: ${f.path}`, tip: done ? "Viewed (Space)" : "Mark viewed (Space)" }
@@ -160,7 +165,7 @@ export function DiffList({
                 </Tooltip>
               </span>
             )}
-            <Tooltip content={pick.tip}>
+            {!plain && <Tooltip content={pick.tip}>
               {/* A 24px target around the 16px circle, so a near miss never opens the file. */}
               <button
                 type="button"
@@ -179,7 +184,7 @@ export function DiffList({
                   <Check className="size-2.5" strokeWidth={3} />
                 </span>
               </button>
-            </Tooltip>
+            </Tooltip>}
           </div>
         );
       })}

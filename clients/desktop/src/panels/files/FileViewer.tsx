@@ -14,7 +14,7 @@ import {
   type DelimitedTable,
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
-import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
+import { fullFile, hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -55,7 +55,8 @@ import {
   useFileLoad,
   type Typed,
 } from "./use-file-load";
-import { PreviewBody, TextBody } from "./ViewerBody";
+import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
+import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
 import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
@@ -378,9 +379,11 @@ export function FileView({
   const request = code && !conflict ? asked : null;
   const [settledFor, setSettledFor] = useState(0);
   const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
+  // What agents changed here and is not kept yet, where the Host remembers it.
+  const reviewing = useFileReview(workspaceId, path, { code, active, shown: view === "changes" || !!gone });
   const undoLines = useMemo(
-    () => (settledFor === asked?.n && undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
-    [undone, read, settledFor, asked],
+    () => (!reviewing.review && settledFor === asked?.n && undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
+    [undone, read, settledFor, asked, reviewing.review],
   );
   const [undoing, setUndoing] = useState(false);
   // An edit the agent asks leave to make here, drawn on the file as it is on disk.
@@ -470,11 +473,13 @@ export function FileView({
     code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
   reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
-  const comparison = code ? (over?.lines ?? compareLines ?? changesLines) : null;
+  const reviewLines = over || compareLines ? null : reviewing.lines;
+  const comparison = code ? (over?.lines ?? compareLines ?? reviewLines ?? changesLines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
   const sideBySide = layout === "split";
+  const shownLayout = code && narrow ? "unified" : layout;
   const twoSided = !!comparison && hasSides(comparison);
 
   // What find searches: the text as shown in lines, or the rendered page. A
@@ -656,6 +661,21 @@ export function FileView({
     moved: (line) => (comparison && !compareLines && textEdit ? movedLine(toDoc(textEdit.source), toDoc(textEdit.text), line) : line),
     focusCode,
   });
+  const agentsWork = useHost((s) => !!reviewing.review && !!s.sessionsByWorkspace[workspaceId]?.some((x) => isSessionWorking(x)));
+  const reviewUi = useReviewUi({
+    data: reviewing,
+    workspaceId,
+    path,
+    active,
+    unsaved: dirty,
+    working: agentsWork,
+    blocked: !reviewLines || !!pending || !!ask,
+    split: shownLayout === "split" && twoSided,
+    drive: driveTo?.sessionId ? drive : null,
+    onAsk: setAsk,
+    onFile: (next) => driveTo?.onReview(next),
+    focusCode,
+  });
 
   const editable = (canType && canWrite) || sheetEditable;
   // In the Editor typing is no mode to enter or leave: there is Save while there is something to save.
@@ -687,7 +707,6 @@ export function FileView({
             ? "Editing · no changes yet"
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
-  const shownLayout = code && narrow ? "unified" : layout;
   const codeBody = code ? { wrap, epoch, mine: text !== null && text === replaced } : null;
   // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
   const beyond = code && large && canLoadAll && (openAt?.line ?? 0) > shownLines;
@@ -728,6 +747,24 @@ export function FileView({
           place={overPlace}
           code={codeBody}
           drive={proposal ? null : drive}
+        />
+      );
+    if (reviewLines)
+      return (
+        <TextBody
+          path={path}
+          text=""
+          layout={shownLayout}
+          result={{ lines: reviewLines as FileLine[], testId: "file-review", note: dirty ? NOT_SAVED_NOTE : undefined, marks: reviewUi.marks }}
+          compare={null}
+          changes={null}
+          markdown={null}
+          book={false}
+          lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo }}
+          editable={null}
+          place={place}
+          code={codeBody}
+          drive={drive}
         />
       );
     if (gone && changesLines?.length)
@@ -938,7 +975,7 @@ export function FileView({
           onNext={(next) => driveTo!.onOpen(next)}
         />
       )}
-      {request && !proposing && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
+      {request && !proposing && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} reviewed={!!reviewing.review} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}
@@ -997,10 +1034,12 @@ export function FileView({
           {openError}
         </p>
       )}
-      <div ref={content} data-file-body="" className="flex min-h-0 flex-1 flex-col">
+      <div ref={content} data-file-body="" className="flex min-h-0 flex-1 flex-col" onKeyDown={reviewUi.onKeyDown}>
         {body()}
         {lineBox}
+        {reviewLines && reviewUi.rows}
       </div>
+      {reviewUi.bar}
       {(text !== null || (shown && "image" in shown)) && <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />}
     </div>
   );

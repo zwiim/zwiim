@@ -1,0 +1,128 @@
+// What agents changed in a worktree and the person has not kept or undone, as the Host has it: one list per worktree for
+// everything that shows it, read again when the Host says files, or the review, may have moved.
+
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { hasCapability, ZwiimClientError, type HostController, type ReviewDetail, type ReviewFile, type ReviewTarget } from "@zwiim/sdk";
+import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { plural } from "@/lib/utils";
+
+/** The last decision, to put back; and what went wrong with the one after it. */
+export interface Said {
+  text: string;
+  putBack: string | null;
+  error: boolean;
+}
+
+interface Place {
+  files: ReviewFile[] | null;
+  truncated: boolean;
+  said: Said | null;
+  /** A decision is on its way. */
+  busy: boolean;
+  /** Goes up with each decision: what was read before it is old. */
+  decisions: number;
+  /** The worktree's revision and decisions the list was asked for at. */
+  asked: string;
+}
+
+const NONE: Place = { files: null, truncated: false, said: null, busy: false, decisions: 0, asked: "" };
+const hosts = new WeakMap<HostController, Map<string, Place>>();
+const listeners = new Set<() => void>();
+
+const placeOf = (c: HostController, id: string): Place => hosts.get(c)?.get(id) ?? NONE;
+function put(c: HostController, id: string, change: Partial<Place>): void {
+  let places = hosts.get(c);
+  if (!places) hosts.set(c, (places = new Map()));
+  places.set(id, { ...placeOf(c, id), ...change });
+  for (const l of [...listeners]) l();
+}
+
+const listen = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+
+export interface Review extends Omit<Place, "files" | "asked"> {
+  /** Null until known. */
+  files: readonly ReviewFile[] | null;
+}
+
+/** The review of worktree `id`, kept up while used; null where the Host has none, and for no worktree. */
+export function useReview(id: string | null): Review | null {
+  const controller = useController();
+  const has = useHost(
+    (s) => !!id && hasCapability(s.connection.compat, "workspace.review") && !!s.workspaces?.find((w) => w.workspace_id === id)?.is_git_repo,
+  );
+  const revision = useHost((s) => (has ? (s.diffRevision[id!] ?? 0) : 0));
+  const place = useSyncExternalStore(listen, () => (has ? placeOf(controller, id!) : NONE));
+  const { decisions } = place;
+  useEffect(() => {
+    const asked = `${revision} ${decisions}`;
+    if (!has || placeOf(controller, id!).asked === asked) return;
+    put(controller, id!, { asked });
+    controller.client.request("review.list", { workspace_id: id! }).then(
+      ({ files, truncated }) => placeOf(controller, id!).asked === asked && put(controller, id!, { files, truncated }),
+      // Mid-merge, say: what was known stays, and the next change asks again.
+      () => {},
+    );
+  }, [controller, id, has, revision, decisions]);
+  return has ? place : null;
+}
+
+/** File `path` of `review`, read while `on`: null when it has nothing to review; `fresh` once read since the last decision. */
+export function useReviewFile(id: string, path: string, review: Review | null, on: boolean): { detail: ReviewDetail | null; fresh: boolean } {
+  const controller = useController();
+  const revision = useHost((s) => s.diffRevision[id] ?? 0);
+  const listed = !!review?.files?.some((f) => f.path === path);
+  const [read, setRead] = useState<{ detail: ReviewDetail | null; decisions: number }>({ detail: null, decisions: 0 });
+  const n = useRef(0);
+  const decisions = review?.decisions ?? 0;
+  useEffect(() => {
+    const mine = ++n.current;
+    if (!listed) return setRead({ detail: null, decisions });
+    if (!on) return;
+    controller.client.request("review.file", { workspace_id: id, file: path }).then(
+      (d) => mine === n.current && setRead({ detail: d.kept_id === null && d.now_id === null ? null : d, decisions }),
+      () => {},
+    );
+  }, [controller, id, path, listed, on, revision, decisions]);
+  return { detail: listed ? read.detail : null, fresh: read.decisions === decisions };
+}
+
+export type Decision = "keep" | "undo";
+
+/** Keep or undo `target`, `what` it is in words. False, and said, when the Host did not. */
+export async function decide(controller: HostController, id: string, decision: Decision, target: ReviewTarget, what: string): Promise<boolean> {
+  if (placeOf(controller, id).busy) return false;
+  put(controller, id, { busy: true });
+  const next = () => placeOf(controller, id).decisions + 1;
+  try {
+    const params = { workspace_id: id, ...target };
+    const done = decision === "keep" ? { ...(await controller.client.request("review.keep", params)), left: [] } : await controller.client.request("review.undo", params);
+    const left = done.left.length ? ` ${plural(done.left.length, "file", "files")} could not be undone.` : "";
+    const text = `${decision === "keep" ? "Kept" : "Undid"} ${what}.${left}`;
+    put(controller, id, { busy: false, decisions: next(), said: { text, putBack: done.put_back, error: !!left } });
+    return true;
+  } catch (e) {
+    // It moved: it is read again, and what could be put back still can.
+    const { said } = placeOf(controller, id);
+    const moved = e instanceof ZwiimClientError && e.code === "review_moved";
+    put(controller, id, { busy: false, ...(moved && { decisions: next() }), said: { text: errorMessage(e), putBack: said?.putBack ?? null, error: true } });
+    return false;
+  }
+}
+
+/** Take the last decision back. */
+export async function putBack(controller: HostController, id: string): Promise<void> {
+  const { said, busy, decisions } = placeOf(controller, id);
+  if (!said?.putBack || busy) return;
+  put(controller, id, { busy: true });
+  try {
+    await controller.client.request("review.put_back", { workspace_id: id, put_back: said.putBack });
+    put(controller, id, { busy: false, decisions: decisions + 1, said: { text: "Put back.", putBack: null, error: false } });
+  } catch (e) {
+    const moved = e instanceof ZwiimClientError && e.code === "review_moved";
+    const text = moved ? "The files changed since, so it can't be put back." : errorMessage(e);
+    put(controller, id, { busy: false, said: { text, putBack: moved ? null : said.putBack, error: true } });
+  }
+}

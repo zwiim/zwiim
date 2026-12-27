@@ -31,7 +31,8 @@ export function EditorRail({
   tool,
   explorerShown,
   search,
-  unviewed,
+  unviewed: notViewed,
+  toReview = null,
   browserDot = false,
   terminalShown = false,
   onTool,
@@ -47,6 +48,8 @@ export function EditorRail({
   search: boolean;
   /** Changed files not marked viewed; null while not known. */
   unviewed: number | null;
+  /** Files left to keep or undo, counted instead where the Host has a review. */
+  toReview?: number | null;
   /** An agent opened a page not looked at yet. */
   browserDot?: boolean;
   terminalShown?: boolean;
@@ -60,7 +63,8 @@ export function EditorRail({
   onSettings(): void;
 }) {
   const tools = TOOLS.filter((t) => t.id !== "search" || search);
-  const left = unviewed ? `${plural(unviewed, "file", "files")} not viewed` : null;
+  const unviewed = toReview ?? notViewed;
+  const left = unviewed ? `${plural(unviewed, "file", "files")} ${toReview === null ? "not viewed" : "to review"}` : null;
   return (
     <nav
       className="bg-sidebar border-sidebar-border flex shrink-0 flex-col items-center gap-1 overflow-y-auto border-r py-1.5 [scrollbar-width:none]"

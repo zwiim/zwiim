@@ -26,6 +26,7 @@ import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
 import type { Place } from "./place";
 import type { Drive } from "../editor/drive/attach";
+import type { Marks } from "../editor/review/marks";
 import type { Shown } from "./use-file-load";
 
 /**
@@ -94,6 +95,9 @@ export function PreviewBody({
   return null;
 }
 
+/** Said over a comparison with the disk while there is typing. */
+export const NOT_SAVED_NOTE = "Your edits are not saved, so they are not shown here";
+
 const changesTo = (path: string) => `${CHANGES_LABEL} to ${basename(path)}`;
 
 /** A line diff with its folds, opened per fold. */
@@ -142,7 +146,7 @@ export function TextBody({
   text: string;
   layout: DiffLayout;
   /** What the agent did, or proposes, to the file. */
-  result?: { lines: FileLine[]; testId: string; note?: string } | null;
+  result?: { lines: FileLine[]; testId: string; note?: string; marks?: Marks | null } | null;
   /** Your typing against the file as it is now. */
   compare: FileLine[] | null;
   /** The branch's change to the file, for the Changes view. */
@@ -172,10 +176,10 @@ export function TextBody({
   drive?: Drive | null;
 }) {
   const drawn = result
-    ? { lines: result.lines, testId: result.testId, note: result.note }
+    ? { lines: result.lines, testId: result.testId, note: result.note, marks: result.marks }
     : compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
-    : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };
+    : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? NOT_SAVED_NOTE : undefined };
   if (drawn && code) {
     const { matches, current, goTo, onCaret } = lines;
     return (

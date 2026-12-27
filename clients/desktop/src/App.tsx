@@ -121,6 +121,7 @@ import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { ColumnEdge } from "@/panels/editor/ColumnEdge";
 import { editedFile, useChangedOnDisk, useFollow } from "@/panels/editor/drive/follow";
+import { useReview } from "@/panels/editor/review/store";
 import { ChangedPlace, FollowButton } from "@/panels/editor/drive/FollowButton";
 import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
 import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
@@ -847,10 +848,11 @@ export function Workbench({
     const agent = sessionId && workspaceId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId)?.agent : null;
     return s.agents?.find((a) => a.agent === agent)?.name ?? "the agent";
   });
+  const review = useReview(editing ? workspaceId : null);
   const asking = useIsAsking(workspaceId);
   const edit = useEditRequest(controller, workspaceId ?? "", current?.path ?? "");
   const followHeld =
-    showingBrowser || asking || !!pending || edit?.state === "done" || (!!currentKey && unsaved.has(currentKey));
+    showingBrowser || asking || !!pending || (!review && edit?.state === "done") || (!!currentKey && unsaved.has(currentKey));
   /** The Editor goes to a file unasked: focus stays where it is, unless it was in the code that goes. */
   function goByItself(path: string, from: OpenFrom = {}) {
     const inCode = !!document.activeElement?.closest('[data-editor-area="code"] [data-file-body]');
@@ -1429,6 +1431,7 @@ export function Workbench({
           explorerShown={explorerShown}
           search={canSearch}
           unviewed={unviewed}
+                toReview={review && (review.files?.length ?? 0)}
           onTool={(t, how) => {
             if (how === "press") return showTool(t);
             if (!explorerDocked) return;
@@ -1459,6 +1462,7 @@ export function Workbench({
           reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
           onOpen={openInEditor}
           onUnviewed={setUnviewed}
+                review={review}
           onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
           onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
           onClose={() => setExplorerDrawer(false)}
@@ -1726,7 +1730,7 @@ export function Workbench({
                         code={inEditorView}
                         follow={editing && following && working}
                         onDirty={onDirty}
-                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onProposal: setDrawnProposal, showAsked } : null}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path) => openInEditor(path, { view: "changes" }), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;

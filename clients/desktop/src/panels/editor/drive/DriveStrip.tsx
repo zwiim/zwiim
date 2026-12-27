@@ -48,6 +48,7 @@ export function RequestStrip({
   settled,
   back,
   unsaved,
+  reviewed,
 }: {
   request: EditRequest;
   /** What Undo would take back; null when there is nothing, or it cannot. */
@@ -64,6 +65,8 @@ export function RequestStrip({
   back: boolean;
   /** Typing in the file is not saved: Undo would write under it. */
   unsaved: boolean;
+  /** What it changed is kept or undone in the review, not here. */
+  reviewed: boolean;
 }) {
   const { state, say, cut, others, before, after } = request;
   const close = (
@@ -79,6 +82,12 @@ export function RequestStrip({
     );
   const cutShort = cut ? `${CUT[cut]} ` : "";
   const also = others > 0 && `${others} other ${others === 1 ? "file" : "files"} changed too.`;
+  if (reviewed && file !== null && after !== null && before !== after && !back)
+    return (
+      <DriveStrip title={`${cutShort}Changed since you asked:`} note={`“${say}” ${also || ""}`}>
+        {close}
+      </DriveStrip>
+    );
   if (lines)
     return (
       <DriveStrip title={`${cutShort}Changed since you asked:`} note={`“${say}” ${also ? `${also} Undo is for this one.` : ""}`}>

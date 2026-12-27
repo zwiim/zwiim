@@ -54,6 +54,8 @@ export interface DriveTo {
   onAsked(): void;
   /** Show another file of the worktree, in its changes. */
   onOpen(path: string): void;
+  /** The person goes on to another file to review. */
+  onReview(path: string): void;
   /** The proposal (its request) drawn in place of the file on screen; null when it is not. */
   onProposal(requestId: string | null): void;
   /** Goes up when the card asks to show it, over typing too. */

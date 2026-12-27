@@ -86,6 +86,7 @@ export function DiffPanel({
   place = "panel",
   showing = null,
   onUnviewed,
+  reviewing = false,
   paused = false,
 }: {
   workspace: WorkspaceInfo;
@@ -108,6 +109,8 @@ export function DiffPanel({
   showing?: string | null;
   /** How many files are not marked viewed, once known; null while loading or with no Git. */
   onUnviewed?(n: number | null): void;
+  /** Files are kept or undone instead of marked viewed. */
+  reviewing?: boolean;
   /** Out of view behind another list of the same changes: nothing is asked of the Host. */
   paused?: boolean;
 }) {
@@ -332,7 +335,7 @@ export function DiffPanel({
             </Button>
           </div>
         )}
-        {files.length > 0 && <DiffSummary files={files} viewed={files.filter(viewed.has).length} />}
+        {files.length > 0 && <DiffSummary files={files} viewed={reviewing ? null : files.filter(viewed.has).length} />}
         <section className="min-h-0 flex-1 overflow-auto pb-1" data-testid="diff-files">
           {diff === null && !error && <ListSkeleton rows={5} />}
           {diff?.files.length === 0 && (
@@ -340,7 +343,7 @@ export function DiffPanel({
           )}
           <DiffList
             files={files}
-            viewed={viewed.has}
+            viewed={reviewing ? () => false : viewed.has}
             uncommitted={uncommitted}
             selected={picked}
             onSelect={(path, on) =>
@@ -358,7 +361,8 @@ export function DiffPanel({
             }}
             onOpenFile={openFile}
             onDiscard={canDiscard ? (paths, kind) => setDiscarding({ paths, kind }) : undefined}
-            onViewed={place === "editor" ? (file, on) => viewed.set([file], on) : undefined}
+            onViewed={place === "editor" && !reviewing ? (file, on) => viewed.set([file], on) : undefined}
+            plain={reviewing}
             showing={showing}
           />
           {diff?.truncated && <p className="text-muted-foreground p-2 text-xs">More files changed than can be listed.</p>}

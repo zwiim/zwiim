@@ -54,6 +54,11 @@ export type ShortcutId =
   | "attach"
   | "dictate"
   | "task-list"
+  | "change-next"
+  | "change-prev"
+  | "change-keep"
+  | "change-undo"
+  | "change-ask"
   | "review-next"
   | "review-prev"
   | "review-viewed"
@@ -446,6 +451,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "Editor",
     scope: "app",
   },
+  // The changes to review read these from their own key handler: nothing is typed there.
+  { id: "change-next", combo: "J", label: "Next change", group: "Editor", scope: "code", note: "In what is to review" },
+  { id: "change-prev", combo: "K", label: "Previous change", group: "Editor", scope: "code", note: "In what is to review" },
+  { id: "change-keep", combo: "Y", label: "Keep the change", group: "Editor", scope: "code", note: "In what is to review" },
+  { id: "change-undo", combo: "N", label: "Undo the change", group: "Editor", scope: "code", note: "In what is to review" },
+  { id: "change-ask", combo: "A", label: "Ask about the change", group: "Editor", scope: "code", note: "In what is to review" },
   // An open file reads this from its own key handler, and only where it types nothing: ⌥Z is a letter on some keyboards.
   {
     id: "wrap-lines",

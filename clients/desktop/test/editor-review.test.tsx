@@ -1,0 +1,391 @@
+// Reviewing what agents changed: Keep, Undo and Ask on each change, a file or everything, as the Host remembers it.
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { ZwiimClientError, type ReviewChange } from "@zwiim/sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Workbench } from "@/App";
+import { platform } from "@/lib/platform";
+import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
+import { codeLines, codeView, typeCode } from "./code";
+import { type FakeTransport, tick } from "./fakes";
+import { bridge, mount, workbenchHost } from "./workbench";
+
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  rememberWelcomed();
+  rememberDiffLayout("unified");
+});
+
+const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+const lines = (changed: Record<number, string> = {}) => Array.from({ length: 30 }, (_, i) => changed[i + 1] ?? `line ${i + 1}`);
+
+/** The Host's review: files as last kept and as they are, compared line for line. */
+function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Record<string, string[]>) {
+  let decisions = 0;
+  let before: string | null = null;
+  const yours = new Set<string>();
+  const changesOf = (f: string): ReviewChange[] => now[f]!.flatMap((l, i) => (l === kept[f]![i] ? [] : [{ old: [i + 1, 1], new: [i + 1, 1] } as ReviewChange]));
+  const pending = () => Object.keys(now).filter((f) => changesOf(f).length);
+  const id = (all: Record<string, string[]>, f: string) => all[f]!.join("\n");
+  t.handlers["files.read"] = (p) => ({ path: p.path, content: now[p.path]!.join("\n") + "\n", etag: id(now, p.path), mtime_ms: null, readonly: false, line_ending: "lf" });
+  t.handlers["git.status"] = () => [];
+  const entry = (path: string) => ({ path, change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false });
+  t.handlers["git.diff"] = (p) => ({ base_commit: "b".repeat(40), truncated: false, files: Object.keys(now).map(entry), ...(p.file ? { patch: "@@ -1 +1 @@\n-was\n+line 1\n", whole_file: true } : {}) });
+  t.handlers["review.list"] = () => ({ files: pending().map((f) => ({ ...entry(f), changes: changesOf(f).length, yours: yours.has(f) })), truncated: false });
+  t.handlers["review.file"] = ({ file }) => {
+    const changes = changesOf(file);
+    if (!changes.length) return { patch: null, changes, kept_id: null, now_id: null, yours: false };
+    const body = now[file]!.flatMap((l, i) => (l === kept[file]![i] ? [` ${l}`] : [`-${kept[file]![i]}`, `+${l}`]));
+    return { patch: `@@ -1,30 +1,30 @@\n${body.join("\n")}\n`, changes, kept_id: id(kept, file), now_id: id(now, file), yours: yours.has(file) };
+  };
+  const decide = (to: Record<string, string[]>, from: Record<string, string[]>) => (p: any) => {
+    if (p.seen && (p.seen.kept_id !== id(kept, p.file) || p.seen.now_id !== id(now, p.file))) throw new ZwiimClientError("review_moved", "This change moved while you read it. Look again.");
+    before = JSON.stringify([kept, now]);
+    for (const f of p.file ? [p.file] : pending())
+      for (const c of p.change ? [p.change] : changesOf(f)) to[f]![c.new[0] - 1] = from[f]![c.new[0] - 1]!;
+    return { put_back: `d${++decisions}`, left: [] };
+  };
+  t.handlers["review.keep"] = decide(kept, now);
+  t.handlers["review.undo"] = decide(now, kept);
+  t.handlers["review.put_back"] = (p) => {
+    if (p.put_back !== `d${decisions}` || !before) throw new ZwiimClientError("review_moved", "moved");
+    const [k, n] = JSON.parse(before);
+    Object.assign(kept, k);
+    Object.assign(now, n);
+    before = null;
+    return {};
+  };
+  return { yours, kept, now };
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const bar = () => screen.getByTestId("review-bar");
+const inBar = (name: string | RegExp) => within(bar()).getByRole("button", { name });
+const CHANGES = "Changes to a.txt";
+async function click(el: Element) {
+  fireEvent.click(el);
+  await tick();
+  await tick();
+}
+async function press(init: KeyboardEventInit) {
+  fireEvent.keyDown(document.activeElement ?? window, init);
+  await tick();
+  await tick();
+}
+const caretLine = (name = CHANGES) => {
+  const { doc, selection } = codeView(name).state;
+  return doc.lineAt(selection.main.head).text;
+};
+const left = () => within(screen.getByTestId("review-list")).getAllByRole("button").map((b) => b.textContent);
+const params = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
+
+/** The Editor on w2 with a.txt (3 changes) and b.txt (1) to review; a.txt opened from the list. */
+async function review({ yours = false, prepare = (_: FakeTransport) => {}, open = true, has = true } = {}) {
+  const t = workbenchHost();
+  const host = reviewHost(
+    t,
+    { "a.txt": lines(), "b.txt": lines() },
+    { "a.txt": lines({ 2: "A", 15: "B", 28: "C" }), "b.txt": lines({ 5: "D" }) },
+  );
+  if (yours) host.yours.add("a.txt");
+  t.handlers["session.follow_up"] = () => ({ outcome: "sent" });
+  const hello = t.handlers["host.hello"]!({}) as { capabilities: string[] };
+  if (has) t.handlers["host.hello"] = () => ({ ...hello, capabilities: [...hello.capabilities, "workspace.review"] });
+  prepare(t);
+  const c = await mount(t, <Workbench bridge={bridge()} />);
+  await click(screen.getByText("repo-w2"));
+  await click(button("Editor"));
+  if (open) await click(within(screen.getByTestId("review-list")).getByRole("button", { name: /a\.txt/ }));
+  const wrote = async (path: string, next: string[]) => {
+    host.now[path] = next;
+    await t.feedEvent("workspace.diff_changed", { workspace_id: "w2" });
+    await tick();
+    await tick();
+  };
+  return { t, c, host, wrote };
+}
+
+describe("each change to review", () => {
+  it("lists the files, and draws only what is left of one", async () => {
+    const { c } = await review();
+    expect(left()).toEqual(["a.txt3 changes", "b.txt1 change"]);
+    expect(screen.getByRole("tab", { name: "Changes, 2 files to review" })).toBeTruthy();
+    expect(codeLines(CHANGES)).toContain("A");
+    expect(codeLines(CHANGES)).not.toContain("was");
+    expect(screen.getAllByRole("group", { name: /^Change \d of 3$/ })).toHaveLength(3);
+    expect(bar().textContent).toContain("Change 1 of 3");
+    c.dispose();
+  });
+
+  it("keeps one change and goes to the next", async () => {
+    const { t, c, host } = await review();
+    codeView(CHANGES).focus();
+    await press({ key: "j" });
+    expect(bar().textContent).toContain("Change 2 of 3");
+    await click(button("Keep, change 2 of 3"));
+    expect(params(t, "review.keep")).toEqual([
+      { workspace_id: "w2", file: "a.txt", change: { old: [15, 1], new: [15, 1] }, seen: { kept_id: lines().join("\n"), now_id: host.now["a.txt"]!.join("\n") } },
+    ]);
+    expect(bar().textContent).toContain("Change 2 of 2");
+    expect(caretLine()).toBe("line 28");
+    expect(within(bar()).getByRole("status").textContent).toBe("Kept change 2 of 3.");
+    expect(params(t, "review.undo")).toEqual([]);
+    c.dispose();
+  });
+
+  it("undoes one change, and puts it back", async () => {
+    const { c, host } = await review();
+    await click(button("Undo, change 1 of 3"));
+    expect(host.now["a.txt"]![1]).toBe("line 2");
+    expect(left()[0]).toBe("a.txt2 changes");
+    await click(inBar("Put it back"));
+    expect(host.now["a.txt"]![1]).toBe("A");
+    expect(left()[0]).toBe("a.txt3 changes");
+    expect(within(bar()).queryByRole("button", { name: "Put it back" })).toBeNull();
+    c.dispose();
+  });
+
+  it("asks about a change in place", async () => {
+    const { t, c } = await review();
+    await click(button("Ask, change 2 of 3"));
+    const box = screen.getByRole("group", { name: /^Ask about / });
+    const area = within(box).getByRole("textbox");
+    fireEvent.change(area, { target: { value: "Why?" } });
+    fireEvent.keyDown(area, { key: "Enter" });
+    await tick();
+    const [{ blocks }] = params(t, "session.follow_up") as any;
+    expect(blocks[0].text).toContain("Why?\n\n`a.txt`, line 15:");
+    expect(blocks[0].text).toContain("-line 15\n+B");
+    c.dispose();
+  });
+
+  it("asks first when the person's own edits are among them", async () => {
+    const { t, c } = await review({ yours: true });
+    await click(button("Undo, change 1 of 3"));
+    expect(params(t, "review.undo")).toEqual([]);
+    const dialog = screen.getByRole("dialog", { name: "Undo this change?" });
+    expect(dialog.textContent).toContain("Your own edits are in among the agent's here.");
+    await click(within(dialog).getByRole("button", { name: "Undo" }));
+    expect(params(t, "review.undo")).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("reads the file again when the change moved, and says so", async () => {
+    const { t, c, host } = await review();
+    // Written, and the Host has not told yet.
+    host.now["a.txt"] = lines({ 2: "A again", 28: "C" });
+    await click(button("Undo, change 1 of 3"));
+    expect(host.now["a.txt"]![1]).toBe("A again");
+    expect(within(bar()).getByRole("status").textContent).toContain("moved while you read it");
+    expect(codeLines(CHANGES)).toContain("A again");
+    expect(params(t, "review.file").length).toBeGreaterThan(1);
+    c.dispose();
+  });
+
+  it("shows what the agent writes meanwhile", async () => {
+    const { c, wrote } = await review();
+    await wrote("a.txt", lines({ 2: "A", 20: "New" }));
+    expect(codeLines(CHANGES)).toContain("New");
+    expect(bar().textContent).toContain("of 2");
+    c.dispose();
+  });
+
+  it("draws the buttons once side by side", async () => {
+    rememberDiffLayout("split");
+    const { c } = await review();
+    expect(screen.getAllByRole("button", { name: "Keep, change 1 of 3" })).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("does not undo under unsaved typing", async () => {
+    const { t, c } = await review();
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "Edit" }));
+    await tick();
+    typeCode("Code of a.txt", "!", 0);
+    await tick();
+    await click(inBar("Undo file"));
+    expect(params(t, "review.undo")).toEqual([]);
+    expect(inBar("Undo file").getAttribute("aria-disabled")).toBe("true");
+    c.dispose();
+  });
+
+  it("is the Editor without it on a Host that has no review", async () => {
+    const { t, c } = await review({
+      open: false,
+      has: false,
+    });
+    expect(screen.queryByTestId("review-list")).toBeNull();
+    expect(screen.queryByTestId("review-bar")).toBeNull();
+    expect(params(t, "review.list")).toEqual([]);
+    c.dispose();
+  });
+});
+
+describe("beside the rest of the Editor", () => {
+  /** The session s9 of w2, live. */
+  async function live(more: Parameters<typeof review>[0] = {}) {
+    const d = await review(more);
+    const sub = d.t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s9") as unknown as { subscription_id: string };
+    const send = async (frame: object) => {
+      await act(async () => d.t.frame({ subscription_id: sub.subscription_id, ...frame } as never));
+      await tick();
+    };
+    const snapshot = { status: "connected", live_message: null, tool_calls: [], pending_request: null, pending_user_message: null, last_error: null, usage: null, options: null, commands: [] };
+    await send({ type: "snapshot", session_id: "s9", epoch: "e", event_seq: 1, snapshot });
+    let seq = 1;
+    const event = (type: string, payload: object) => send({ type: "event", event: { session_id: "s9", seq: ++seq, type, payload } });
+    return { ...d, event };
+  }
+
+  it("has one Keep and Undo after an Edit, the review's", async () => {
+    const { t, c, event, wrote } = await live();
+    act(() => {
+      const v = codeView(CHANGES);
+      const at = v.state.doc.line(v.state.doc.toJSON().indexOf("B") + 1);
+      v.dispatch({ selection: { anchor: at.from, head: at.to }, userEvent: "select" });
+    });
+    await press({ key: "i", ...MOD });
+    const area = within(screen.getByRole("group", { name: /^Edit about / })).getByRole("textbox");
+    fireEvent.change(area, { target: { value: "Better" } });
+    fireEvent.keyDown(area, { key: "Enter" });
+    await tick();
+    expect(params(t, "session.follow_up")).toHaveLength(1);
+    await event("agent.user_message", { message_id: "m", blocks: params(t, "session.follow_up")[0]!.blocks });
+    await wrote("a.txt", lines({ 2: "A", 15: "Better", 28: "C" }));
+    await event("agent.turn_complete", { stop_reason: "end_turn" });
+    await tick();
+    const strip = screen.getByTestId("drive-strip");
+    expect(strip.textContent).toContain("Changed since you asked: “Better”");
+    expect(within(strip).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Close"]);
+    expect(codeLines(CHANGES)).toContain("Better");
+    expect(screen.getAllByRole("button", { name: /^Keep, change/ })).toHaveLength(3);
+    c.dispose();
+  });
+
+  it("draws an approval over it, with no key of its own", async () => {
+    const { t, c, event } = await live();
+    const diffs = [{ path: "a.txt", old_text: "line 9", new_text: "nine" }];
+    const options = [{ option_id: "a", name: "Allow", kind: "allow_once" }];
+    await event("agent.request", { kind: "permission", request_id: "r1", title: "Edit", plan_markdown: null, options, tool: { tool_call_id: null, kind: "edit", text: null, command: null, diffs } });
+    expect(screen.queryByRole("group", { name: "Change 1 of 3" })).toBeNull();
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "y" });
+    await press({ key: "n" });
+    expect([...params(t, "review.keep"), ...params(t, "review.undo"), ...params(t, "session.respond")]).toEqual([]);
+    c.dispose();
+  });
+
+  it("opens a deleted file from the list of changes", async () => {
+    const { c } = await review({
+      open: false,
+      prepare: (t) => {
+        const diff = t.handlers["git.diff"]!;
+        const gone = { path: "gone.txt", change: "deleted", additions: 0, deletions: 1, binary: false, too_large: false, untracked: false };
+        t.handlers["git.diff"] = (p) => ({ ...(diff(p) as object), files: [gone], ...(p.file && { patch: "@@ -1 +0,0 @@\n-old\n" }) });
+        t.handlers["files.read"] = () => {
+          throw new ZwiimClientError("not_found", "No such file.", 404);
+        };
+      },
+    });
+    await click(screen.getByRole("button", { name: /^gone\.txt, deleted/ }));
+    expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
+    expect(screen.queryByRole("button", { name: /^Viewed/ })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("the review bar", () => {
+  it("steps through every change across files, and stops at the ends", async () => {
+    const { c } = await review();
+    const at = () => /Change \d of \d/.exec(bar().textContent!)![0];
+    await click(inBar("Previous change"));
+    expect(at()).toBe("Change 1 of 3");
+    await click(inBar("Next change"));
+    await click(inBar("Next change"));
+    expect(at()).toBe("Change 3 of 3");
+    await click(inBar("Next change"));
+    expect(caretLine("Changes to b.txt")).toBe("line 5");
+    await click(inBar("Next change"));
+    expect(at()).toBe("Change 1 of 1");
+    c.dispose();
+  });
+
+  it("keeps a file, then undoes the rest", async () => {
+    const { t, c, host } = await review();
+    await click(inBar("Keep file"));
+    expect(left()).toEqual(["b.txt1 change"]);
+    await click(inBar("1 to review, next file"));
+    await click(inBar("More review actions"));
+    await click(screen.getByRole("menuitem", { name: "Undo all" }));
+    await click(within(screen.getByRole("dialog", { name: "Undo 1 file?" })).getByRole("button", { name: "Undo" }));
+    expect(params(t, "review.undo")).toEqual([{ workspace_id: "w2" }]);
+    expect(host.now["b.txt"]).toEqual(lines());
+    expect(screen.queryByTestId("review-list")).toBeNull();
+    expect(within(bar()).getByRole("status").textContent).toBe("Undid 1 file. Nothing left to review.");
+    c.dispose();
+  });
+
+  it("does not offer to undo all while an agent works", async () => {
+    const { t, c } = await review();
+    const [session] = t.handlers["session.list"]!({ workspace_id: "w2" }) as object[];
+    await t.feedEvent("session.changed", { session: { ...session, workspace_id: "w2", live: true, activity: "working", status: "in_progress", agent_status: "prompting" } } as never);
+    await tick();
+    await click(inBar("More review actions"));
+    expect((screen.getByRole("menuitem", { name: /Undo all/ }) as HTMLButtonElement).disabled).toBe(true);
+    c.dispose();
+  });
+
+  it("shows every change since the base when asked", async () => {
+    const { c } = await review();
+    await click(inBar("More review actions"));
+    await click(screen.getByRole("menuitemradio", { name: "All changes" }));
+    expect(codeLines(CHANGES)).toContain("was");
+    expect(screen.queryByRole("group", { name: "Change 1 of 3" })).toBeNull();
+    c.dispose();
+  });
+
+  it("lists a decided file again when the agent changes it", async () => {
+    const { c, wrote } = await review();
+    await click(inBar("Keep file"));
+    await wrote("a.txt", lines({ 2: "A", 15: "B", 28: "C", 7: "E" }));
+    expect(left()).toEqual(["a.txt1 change", "b.txt1 change"]);
+    c.dispose();
+  });
+});
+
+describe("the review's keys", () => {
+  it("keeps with Y and undoes with N, in the changes", async () => {
+    const { t, c } = await review();
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "y" });
+    await press({ key: "n" });
+    expect(params(t, "review.keep").map((p: any) => p.change.new[0])).toEqual([2]);
+    expect(params(t, "review.undo").map((p: any) => p.change.new[0])).toEqual([15]);
+    c.dispose();
+  });
+
+  it("takes none of them held down, with a modifier, in a box or while typing the file", async () => {
+    const { t, c } = await review();
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "y", repeat: true });
+    await press({ key: "y", shiftKey: true });
+    await press({ key: "a" });
+    expect(screen.getByRole("group", { name: /^Ask about / })).toBeTruthy();
+    await press({ key: "y" });
+    await press({ key: "Escape" });
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "Edit" }));
+    await tick();
+    act(() => codeView("Code of a.txt").focus());
+    await press({ key: "y" });
+    await press({ key: "n" });
+    expect([...params(t, "review.keep"), ...params(t, "review.undo")]).toEqual([]);
+    c.dispose();
+  });
+});

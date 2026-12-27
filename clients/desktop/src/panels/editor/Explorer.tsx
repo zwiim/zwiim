@@ -10,6 +10,8 @@ import { FilesPanel } from "../FilesPanel";
 import { focusArea } from "./areas";
 import { ColumnEdge } from "./ColumnEdge";
 import type { Tool } from "./EditorRail";
+import { ReviewList } from "./review/ReviewList";
+import type { Review } from "./review/store";
 import { SearchPane } from "./SearchPane";
 
 /** How the Explorer asks for a file: in its changes, or at a line. */
@@ -36,6 +38,7 @@ export function Explorer({
   reveal,
   onOpen,
   onUnviewed,
+  review,
   onAddToChat,
   onMoved,
   onClose,
@@ -57,6 +60,8 @@ export function Explorer({
   onOpen(path: string, from?: OpenFrom): void;
   /** Changed files not marked viewed; null while not known. */
   onUnviewed(n: number | null): void;
+  /** What is left to keep or undo; null on a Host without it, where files are marked viewed instead. */
+  review: Review | null;
   onAddToChat?(path: string): void;
   onMoved(from: string, to: string): void;
   /** Close it, as a drawer. */
@@ -104,14 +109,20 @@ export function Explorer({
         <div className={cn("absolute inset-0", docked && "animate-fade-in")}>
           {pane(
             "changes",
-            <DiffPanel
-              workspace={workspace}
-              place="editor"
-              active={shown && tool === "changes"}
-              showing={showing?.path ?? null}
-              onUnviewed={onUnviewed}
-              onOpenFile={(path, diff) => onOpen(path, { diff, view: "changes" })}
-            />,
+            <div className="flex h-full flex-col">
+              {review && <ReviewList review={review} showing={showing?.path ?? null} onOpen={(path) => onOpen(path, { view: "changes" })} />}
+              <div className="min-h-0 flex-1">
+                <DiffPanel
+                  workspace={workspace}
+                  place="editor"
+                  active={shown && tool === "changes"}
+                  showing={showing?.path ?? null}
+                  reviewing={!!review}
+                  onUnviewed={onUnviewed}
+                  onOpenFile={(path, diff) => onOpen(path, { diff, view: "changes" })}
+                />
+              </div>
+            </div>,
           )}
           {pane(
             "files",
