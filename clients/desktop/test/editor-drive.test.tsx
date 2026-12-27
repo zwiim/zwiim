@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { ZwiimClientError, type SessionSnapshot } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
-import { FOLLOW_SETTLE_MS } from "@/constants";
+import { FOLLOW_SETTLE_MS, FOLLOW_TABS } from "@/constants";
 import { platform } from "@/lib/platform";
 import { moveRequests } from "@/panels/editor/drive/requests";
 import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
@@ -864,18 +864,101 @@ describe("following the agent", () => {
     c.dispose();
   });
 
-  it("closes what it opened as it goes on, and keeps what the person opened or stopped at", async () => {
+  it("keeps a tab for each file that changed, but only so many", async () => {
     const { c, event } = await working();
     await edits(event, "b.txt");
-    await settle();
     await edits(event, "c.txt");
-    expect(tabs()).toEqual(["a.txt", "c.txt"]);
-    fireEvent.wheel(codeView("Code of c.txt").contentDOM);
-    await tick();
-    await edits(event, "d.txt");
     await settle();
-    await click(follow()!);
-    expect(tabs()).toEqual(["a.txt", "c.txt", "d.txt"]);
+    expect(tabs()).toEqual(["a.txt", "b.txt", "c.txt"]);
+    for (let i = 0; i < FOLLOW_TABS; i++) await edits(event, `n${i}.txt`);
+    await settle();
+    expect(tabs()).toEqual(["a.txt", ...Array.from({ length: FOLLOW_TABS }, (_, i) => `n${i}.txt`)]);
+    c.dispose();
+    // Many files, each opened, and two real waits.
+  }, 20_000);
+
+  /** The files on disk, changed with a terminal command: no edit call says so. */
+  function disk() {
+    const now: Record<string, string> = { "a.txt": "one\ntwo\n", "b.txt": lines(40), "c.txt": "c\n" };
+    const base = { ...now };
+    const prepare = (t: FakeTransport) => {
+      t.handlers["files.read"] = (p) => ({ path: p.path, content: now[p.path], etag: now[p.path], mtime_ms: null, readonly: false, line_ending: "lf" });
+      t.handlers["git.diff"] = (p) => ({
+        base_commit: "b".repeat(40),
+        truncated: false,
+        files: Object.keys(now)
+          .filter((path) => now[path] !== base[path])
+          .map((path) => ({ path, change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false })),
+        ...(p.file ? { patch: patchOf(p.file), whole_file: true } : {}),
+      });
+    };
+    const patchOf = (path: string) => {
+      const [was, is] = [base[path]!.split("\n"), now[path]!.split("\n")];
+      const at = is.findIndex((l, i) => l !== was[i]);
+      return at < 0 ? "" : `@@ -${at + 1} +${at + 1} @@\n-${was[at]}\n+${is[at]}\n`;
+    };
+    const run = async (t: FakeTransport, changes: Record<string, string>) => {
+      Object.assign(now, changes);
+      await t.feedEvent("workspace.diff_changed", { workspace_id: "w2" });
+      await tick();
+      await tick();
+    };
+    return { prepare, run };
+  }
+  const lines = (n: number, at = 0, text = "") => Array.from({ length: n }, (_, i) => (i + 1 === at ? text : `line ${i + 1}`)).join("\n") + "\n";
+  const place = () => screen.queryByTestId("follow-place")?.textContent;
+
+  it("goes to files a terminal command changed, with a tab for each", async () => {
+    const { prepare, run } = disk();
+    const { t, c } = await working({ prepare });
+    await run(t, { "b.txt": lines(40, 30, "x"), "c.txt": "C\n" });
+    expect(tabs()).toEqual(["a.txt", "b.txt", "c.txt"]);
+    expect(shown()).toBe("c.txt");
+    c.dispose();
+  });
+
+  it("sees a file change again when its counts are the same, and says which line", async () => {
+    const { prepare, run } = disk();
+    const { t, c } = await working({ prepare });
+    await run(t, { "b.txt": lines(40, 30, "x") });
+    await run(t, { "c.txt": "C\n" });
+    await settle();
+    expect(shown()).toBe("c.txt");
+    await run(t, { "b.txt": lines(40, 30, "y") });
+    await settle();
+    expect(shown()).toBe("b.txt");
+    expect(place()).toBe("b.txt:30");
+    c.dispose();
+  });
+
+  it("leaves alone what had changed before the turn", async () => {
+    const { prepare, run } = disk();
+    const { t, c, turn } = await drive({ prepare });
+    await run(t, { "b.txt": lines(40, 3, "mine") });
+    await message();
+    await turn.starts();
+    await run(t, { "c.txt": "C\n" });
+    expect(tabs()).toEqual(["a.txt", "c.txt"]);
+    c.dispose();
+  });
+
+  it("does not go to a terminal's change once the person is in the code", async () => {
+    const { prepare, run } = disk();
+    const { t, c } = await working({ prepare });
+    fireEvent.wheel(codeView(CODE).contentDOM);
+    await tick();
+    await run(t, { "b.txt": lines(40, 30, "x") });
+    expect(shown()).toBe("a.txt");
+    expect(place()).toBe("b.txt:30");
+    c.dispose();
+  });
+
+  it("sees what changed just as the turn ended", async () => {
+    const { prepare, run } = disk();
+    const { t, c, turn } = await working({ prepare });
+    await turn.ends();
+    await run(t, { "b.txt": lines(40, 30, "x") });
+    expect(shown()).toBe("b.txt");
     c.dispose();
   });
 });

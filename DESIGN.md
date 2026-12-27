@@ -1283,8 +1283,9 @@ worktree that is archived, or a read-only repository root, has no Editor.
     request's own answers. The card stays and answers the same request, without repeating the change; over a docked
     composer it is one row. Lines that are not found exactly once in the file show apart, never at a guessed place.
     Unsaved typing, an open box and the browser tab are never taken off the screen for it: Show the change does that.
-16. **Follow** goes to each file as the agent changes it and to the lines that changed, at most every 1.5s. Its button, in the
-    files' bar, shows while the agent works. A click, a scroll or a key in the code, or opening a file, stops it; a
+16. **Follow** goes to each file as the agent changes it and to the lines that changed, at most every 1.5s, whether it used its
+    edit tool or a terminal command: what counts is the file on disk. Each file gets a tab, the last eight stay. Its button, in
+    the files' bar, shows while the agent works; beside it, followed or not, the file and line that changed last (`settle.ts:61`). A click, a scroll or a key in the code, or opening a file, stops it; a
     message from the composer starts it again, an Edit from the code does not. It moves the code, never the focus.
 
 ### Shortcuts

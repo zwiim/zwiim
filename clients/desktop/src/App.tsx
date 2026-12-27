@@ -25,7 +25,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { CODE_LABEL, DRAG_TO_RESIZE, EDITOR_LABEL, NEW_CHAT, NEW_SESSION, TERMINAL_BAR, TERMINAL_STEP, WIDE_CHAT } from "@/constants";
+import { CODE_LABEL, DRAG_TO_RESIZE, EDITOR_LABEL, FOLLOW_TABS, NEW_CHAT, NEW_SESSION, TERMINAL_BAR, TERMINAL_STEP, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -120,8 +120,8 @@ import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { ColumnEdge } from "@/panels/editor/ColumnEdge";
-import { editedFile, useFollow } from "@/panels/editor/drive/follow";
-import { FollowButton } from "@/panels/editor/drive/FollowButton";
+import { editedFile, useChangedOnDisk, useFollow } from "@/panels/editor/drive/follow";
+import { ChangedPlace, FollowButton } from "@/panels/editor/drive/FollowButton";
 import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
 import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
 import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
@@ -833,12 +833,12 @@ export function Workbench({
   const following = !!workspaceId && !followOff.has(workspaceId);
   function setFollowing(on: boolean) {
     if (!workspaceId || on === following) return;
-    if (!on) followed.current = null;
+    if (!on) followed.current = [];
     setFollowOff((all) => new Set(on ? [...all].filter((id) => id !== workspaceId) : [...all, workspaceId]));
   }
-  /** The tab the Editor went to by itself, and the one Follow opened, which closes as it goes on. */
+  /** The tab the Editor went to by itself, and those Follow opened, of which the oldest close as it goes on. */
   const went = useRef<string | null>(null);
-  const followed = useRef<string | null>(null);
+  const followed = useRef<string[]>([]);
   const pending = useHost((s) => (editing && sessionId ? (s.sessions[sessionId]?.pendingRequest ?? null) : null));
   // Only what is read of the running turn: the window does not draw again for every word of it.
   const followFile = useHost((s) => (editing && sessionId && workspace ? editedFile(s.sessions[sessionId], workspace) : null));
@@ -859,15 +859,25 @@ export function Workbench({
   }
   // In the Chat view a tab Follow opened is the person's like any other.
   useEffect(() => {
-    if (!editing) followed.current = null;
+    if (!editing) followed.current = [];
   }, [editing]);
-  useFollow(editing && following && !followHeld, followFile, (path) => {
-    if (current?.path === path) return;
-    const had = docs.some((d) => d.workspaceId === workspaceId && d.path === path);
-    const before = followed.current;
-    goByItself(path, workspace?.is_git_repo ? { view: "changes" } : {});
-    followed.current = had ? null : went.current;
-    if (before && before !== went.current && !unsaved.has(before)) setDocs((all) => all.filter((d) => docKey(d) !== before));
+  const changedOnDisk = useChangedOnDisk(editing && workspace?.is_git_repo ? workspaceId : null, working);
+  const lastChanged = changedOnDisk?.at(-1) ?? (followFile ? { path: followFile } : null);
+  useFollow({ working, following: editing && following, held: followHeld }, followFile, changedOnDisk, (changed) => {
+    const to = changed.at(-1)!;
+    const isOpen = (path: string) => docs.some((d) => d.workspaceId === workspaceId && d.path === path);
+    const view = workspace?.is_git_repo ? ("changes" as const) : undefined;
+    // Each file that changed gets a tab; the newest is the one shown.
+    const opened = changed.slice(0, -1).flatMap(({ path, line }) => (isOpen(path) ? [] : openInEditor(path, { view, line }, false)));
+    if (current?.path !== to.path) {
+      const had = isOpen(to.path);
+      goByItself(to.path, { view, line: to.line });
+      if (!had) opened.push(went.current!);
+    } else if (opened.length) went.current = openInEditor(to.path, {}, false);
+    const all = [...followed.current.filter((k) => !opened.includes(k)), ...opened];
+    followed.current = all.slice(-FOLLOW_TABS);
+    const old = all.slice(0, -FOLLOW_TABS).filter((k) => !unsaved.has(k) && k !== went.current);
+    if (old.length) setDocs((open) => open.filter((d) => !old.includes(docKey(d))));
   });
   // Another file on screen that the Editor did not go to itself: the person opened it.
   const wasAt = useRef<{ place: string; key: string | null } | null>(null);
@@ -1537,6 +1547,12 @@ export function Workbench({
                   onClose={closeDoc}
                   trailing={
                     <>
+                      {working && lastChanged && (
+                        <ChangedPlace
+                          at={lastChanged}
+                          onOpen={({ path, line }) => openInEditor(path, { view: workspace?.is_git_repo ? "changes" : undefined, line })}
+                        />
+                      )}
                       {working && <FollowButton agent={agentName} on={following} onChange={setFollowing} />}
                       {!beside && <SwitchView to="chat" onClick={() => setEditing(false)} />}
                     </>
