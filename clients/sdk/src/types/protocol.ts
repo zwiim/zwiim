@@ -67,6 +67,8 @@ export type HostErrorCode =
   | "file_too_large_for_remote"
   /** `session.revert`: the turn has no saved state that is certainly its own. */
   | "checkpoint_unavailable"
+  /** `review.*`: the file is not as it was when it was read, or the decision to put back is not the last. */
+  | "review_moved"
   /** `session.fork`: this turn can't be forked now; re-read the session's history. */
   | "fork_unavailable"
   /** `session.send`: a forked session's transcript file is gone; sending again goes on without it. */
@@ -1146,6 +1148,42 @@ export interface WorkspaceDiff {
   whole_file?: boolean;
   /** With `file` and `images`, for an image: each side base64, null where missing or too large. */
   images?: { before: string | null; after: string | null };
+}
+
+/**
+ * One change in a file to review: whole lines, no context. Each side is its first line, from 1, and how many; with none,
+ * the line it comes after.
+ */
+export interface ReviewChange {
+  old: [start: number, count: number];
+  new: [start: number, count: number];
+}
+
+/** A file an agent changed and the person has not decided on. */
+export interface ReviewFile extends DiffFile {
+  /** How many changes it has; 0 when only the whole file can be decided on. */
+  changes: number;
+  /** The person's own lines are in among the agent's. */
+  yours: boolean;
+}
+
+/** One file to review, as last kept against as it is now. */
+export interface ReviewDetail {
+  /** Every line of the file; null when there are none to show, it is too large, or nothing is left to review. */
+  patch: string | null;
+  changes: ReviewChange[];
+  /** Its two sides, null where the file is not there: what a decision names in `seen`. */
+  kept_id: string | null;
+  now_id: string | null;
+  yours: boolean;
+}
+
+/** What `review.keep` and `review.undo` decide on: everything, a `file`, or one `change` of it as `review.file` gave it. */
+export interface ReviewTarget {
+  file?: string;
+  change?: ReviewChange;
+  /** The sides the person saw; `review_moved` when they are not the ones there. A `change` needs it. */
+  seen?: Pick<ReviewDetail, "kept_id" | "now_id">;
 }
 
 /**
@@ -3547,6 +3585,17 @@ export interface Operations {
    * `discarded` is false when it had none. A folder is `invalid_input`.
    */
   "git.discard": [{ workspace_id: string; file: string }, { discarded: boolean }];
+  /**
+   * What agents changed in a Git workspace and the person has not kept or undone (Hosts with `workspace.review`),
+   * whichever tool or agent wrote it. What clients write, and what changes while no agent works, is not in it.
+   */
+  "review.list": [{ workspace_id: string }, { files: ReviewFile[]; truncated: boolean }];
+  "review.file": [{ workspace_id: string; file: string }, ReviewDetail];
+  /** `put_back` names the decision to `review.put_back`, while it is the last. */
+  "review.keep": [{ workspace_id: string } & ReviewTarget, { put_back: string }];
+  /** `left`: files not written, still to review. Undoing everything is `workspace_busy` while an agent works. */
+  "review.undo": [{ workspace_id: string } & ReviewTarget, { put_back: string; left: string[] }];
+  "review.put_back": [{ workspace_id: string; put_back: string }, Record<string, never>];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
   /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
   "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];
@@ -4286,6 +4335,9 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "host.update.apply",
   "git.commit",
   "git.discard",
+  "review.keep",
+  "review.undo",
+  "review.put_back",
   "git.pr_merge",
   "git.pr_auto_merge",
   "git.push",

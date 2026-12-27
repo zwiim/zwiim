@@ -20,6 +20,7 @@ pub mod events;
 pub mod http;
 pub mod instructions;
 pub mod playbook;
+mod review;
 pub mod ws;
 
 #[cfg(test)]
@@ -253,6 +254,11 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/git.commit", post(http::git_commit))
         .route("/git.diff", post(http::git_diff))
         .route("/git.discard", post(http::git_discard))
+        .route("/review.list", post(review::review_list))
+        .route("/review.file", post(review::review_file))
+        .route("/review.keep", post(review::review_keep))
+        .route("/review.undo", post(review::review_undo))
+        .route("/review.put_back", post(review::review_put_back))
         .route("/git.pr", post(http::git_pr))
         .route("/git.pr_merge", post(http::git_pr_merge))
         .route("/git.pr_auto_merge", post(http::git_pr_auto_merge))

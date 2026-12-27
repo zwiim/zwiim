@@ -1161,7 +1161,20 @@ use serde::{Deserialize, Serialize};
 /// register for the repository (after `git worktree repair`) is left, and so
 /// is the repository's own folder and any worktree row at or inside it.
 /// Older clients ignore the field.
-pub const PROTOCOL_REVISION: u32 = 74;
+///
+/// 75 (review what agents changed): the Host remembers, per Git workspace,
+/// the files as the person last kept them. What differs on disk is to
+/// review, whichever tool or agent wrote it; what a client writes, and what
+/// changes while no agent works, is not. `review.list {workspace_id}` names
+/// the files, `review.file {workspace_id, file}` one file's changes with the
+/// ids of both sides. `review.keep` and `review.undo {workspace_id, file?,
+/// change?, seen?}` decide on everything, a file or one change, and answer
+/// with a `put_back` that `review.put_back` takes while it is the last.
+/// `review_moved` when a side is not the one `seen` names; undoing everything
+/// is `workspace_busy` while an agent works. Each decision sends
+/// `workspace.diff_changed`. It starts with a workspace's next turn. Capability
+/// `workspace.review`.
+pub const PROTOCOL_REVISION: u32 = 75;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1252,6 +1265,7 @@ pub const CAPABILITIES: &[&str] = &[
     "session.free",
     "session.native_modes",
     "workspace.restore_worktree",
+    "workspace.review",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1833,6 +1847,12 @@ mod tests {
         assert!(CAPABILITIES.contains(&"session.transcript_remove"));
         // `pending_transcript`, `forked_from.worktree` and the op itself.
         const _: () = assert!(PROTOCOL_REVISION >= 30);
+    }
+
+    #[test]
+    fn compat_advertises_workspace_review() {
+        assert!(CAPABILITIES.contains(&"workspace.review"));
+        const _: () = assert!(PROTOCOL_REVISION >= 75);
     }
 
     #[test]

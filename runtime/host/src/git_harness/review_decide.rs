@@ -1,0 +1,573 @@
+//! Listing what is to review, and deciding on it: keep, undo, put back.
+//!
+//! Keeping moves the kept files to what is on disk; undoing moves the disk
+//! back to the kept files. Files are written through Git's own checkout, so
+//! line endings, filters, modes and links come out as Git would write them.
+//! The last decision can be taken back: what it replaced is held at
+//! `refs/zwiim/reviews/<workspace>/last`.
+//!
+//! The caller holds the workspace's review ([`crate::review::Reviews::hold`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::checkpoint::{
+    checked, commit, delete_refs, git_ok, restore_error, snapshot, with_index, SkipReason, BUDGET,
+};
+use super::error::GitError;
+use super::review::{
+    cat, delta, hash, load, named_trees, put_entries, ref_name, review_root, save, settle, tree_of,
+    with_entries, Deltas, Entry, Now, Record,
+};
+use super::run::{git, run_with_input};
+use crate::workspace_diff::{
+    ChangeKind, DiffFile, MAX_FILES, MAX_PATCH_BYTES, MAX_PATCH_LINES, WHOLE_CONTEXT,
+};
+
+/// One change in a file: whole lines, no context. Each side is its first
+/// line, from 1, and how many; with none, the line it comes after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewChange {
+    pub old: [usize; 2],
+    pub new: [usize; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewFile {
+    #[serde(flatten)]
+    pub file: DiffFile,
+    /// How many changes it has; 0 when only the whole file can be decided on.
+    pub changes: usize,
+    /// The person's own lines are in among the agent's.
+    pub yours: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ReviewList {
+    pub files: Vec<ReviewFile>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ReviewDetail {
+    /// Every line of the file, kept against now; `None` when it has no lines
+    /// to show, is too large, or has nothing to review.
+    pub patch: Option<String>,
+    pub changes: Vec<ReviewChange>,
+    /// What the change is between: a decision names them, and is refused
+    /// once either is another.
+    pub kept_id: Option<String>,
+    pub now_id: Option<String>,
+    pub yours: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    Keep,
+    Undo,
+}
+
+/// What a decision is on: all of it, a file, or one change of a file.
+#[derive(Debug, Clone, Default)]
+pub struct Target {
+    pub file: Option<String>,
+    pub change: Option<ReviewChange>,
+    /// The two sides the person saw, kept and now; checked when given.
+    pub seen: Option<(Option<String>, Option<String>)>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Decided {
+    /// Names this decision to [`put_back`].
+    pub put_back: String,
+    /// Files that were left as they are, and to review.
+    pub left: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum ReviewError {
+    /// The files are not the ones the person decided on.
+    Moved,
+    Git(GitError),
+}
+
+impl From<SkipReason> for ReviewError {
+    fn from(reason: SkipReason) -> Self {
+        Self::Git(restore_error(reason))
+    }
+}
+
+type Entries = BTreeMap<String, Option<Entry>>;
+
+/// Workspace `id`'s record against the worktree now; `None` before its first
+/// turn.
+async fn now(root: &str, id: &str, base: Option<&str>) -> Result<Option<Now>, SkipReason> {
+    let Some(record) = load(root, id).await? else {
+        return Ok(None);
+    };
+    let snap = snapshot(root).await?;
+    settle(root, record, &snap, base).await.map(Some)
+}
+
+/// What is to review in workspace `id`.
+pub async fn list(root: &Path, id: &str, base: Option<&str>) -> Result<ReviewList, GitError> {
+    let root = review_root(root, id).map_err(restore_error)?;
+    listed(root, id, base).await.map_err(restore_error)
+}
+
+async fn listed(root: &str, id: &str, base: Option<&str>) -> Result<ReviewList, SkipReason> {
+    let Some(now) = now(root, id, base).await?.filter(|n| !n.pending.is_empty()) else {
+        return Ok(ReviewList::default());
+    };
+    let counts = numstat(root, &now).await?;
+    let mut files: Vec<ReviewFile> = now
+        .pending
+        .iter()
+        .take(MAX_FILES)
+        .map(|(path, d)| {
+            let (additions, deletions) = counts.get(path).copied().unwrap_or((None, None));
+            let binary = additions.is_none();
+            let too_large = additions.unwrap_or(0) + deletions.unwrap_or(0) > MAX_PATCH_LINES;
+            ReviewFile {
+                file: DiffFile {
+                    path: path.clone(),
+                    old_path: None,
+                    change: match (&d.old, &d.new) {
+                        (None, _) => ChangeKind::Added,
+                        (_, None) => ChangeKind::Deleted,
+                        _ => ChangeKind::Modified,
+                    },
+                    additions: additions.filter(|_| !too_large),
+                    deletions: deletions.filter(|_| !too_large),
+                    binary,
+                    too_large,
+                    untracked: false,
+                },
+                changes: 0,
+                yours: now.record.yours.contains(path),
+            }
+        })
+        .collect();
+    let text: Vec<&str> = files
+        .iter()
+        .filter(|f| !f.file.binary && !f.file.too_large)
+        .map(|f| f.file.path.as_str())
+        .collect();
+    let mut changes = count_changes(root, &now, &text).await?;
+    for file in &mut files {
+        file.changes = changes.remove(&file.file.path).unwrap_or(0);
+    }
+    Ok(ReviewList {
+        files,
+        truncated: now.pending.len() > MAX_FILES,
+    })
+}
+
+/// File `path` as it is to review.
+pub async fn detail(
+    root: &Path,
+    id: &str,
+    base: Option<&str>,
+    path: &str,
+) -> Result<ReviewDetail, GitError> {
+    let root = review_root(root, id).map_err(restore_error)?;
+    let read = async {
+        let Some(now) = now(root, id, base).await? else {
+            return Ok(ReviewDetail::default());
+        };
+        let Some(d) = now.pending.get(path) else {
+            return Ok(ReviewDetail::default());
+        };
+        let out = diff(root, &now, &[path], WHOLE_CONTEXT).await?;
+        let whole = Some(out).filter(|p| p.len() <= MAX_PATCH_BYTES && p.contains("\n@@ "));
+        let changes = match &whole {
+            Some(_) => changes_of(root, &now, path).await?,
+            None => Vec::new(),
+        };
+        Ok(ReviewDetail {
+            patch: whole,
+            changes,
+            kept_id: d.old.as_ref().map(|e| e.oid.clone()),
+            now_id: d.new.as_ref().map(|e| e.oid.clone()),
+            yours: now.record.yours.contains(path),
+        })
+    };
+    read.await.map_err(restore_error)
+}
+
+/// Keep or undo `target`. Nothing is written when it is not what the person
+/// saw. A target with nothing left to decide is [`ReviewError::Moved`] too.
+pub async fn decide(
+    root: &Path,
+    id: &str,
+    base: Option<&str>,
+    target: &Target,
+    decision: Decision,
+) -> Result<Decided, ReviewError> {
+    let root = review_root(root, id)?;
+    let was = now(root, id, base).await?.ok_or(ReviewError::Moved)?;
+    let picked: Vec<&String> = match &target.file {
+        Some(file) => was.pending.keys().filter(|p| *p == file).collect(),
+        None => was.pending.keys().collect(),
+    };
+    if picked.is_empty() {
+        return Err(ReviewError::Moved);
+    }
+    // Each path as this leaves it, in the kept files or on disk.
+    let mut entries = Entries::new();
+    for path in picked {
+        let d = &was.pending[path];
+        let id_of = |e: &Option<Entry>| e.as_ref().map(|e| e.oid.clone());
+        let sides = (id_of(&d.old), id_of(&d.new));
+        if target.seen.as_ref().is_some_and(|seen| *seen != sides) {
+            return Err(ReviewError::Moved);
+        }
+        let entry = match &target.change {
+            None if decision == Decision::Keep => d.new.clone(),
+            None => d.old.clone(),
+            Some(change) => {
+                if !changes_of(root, &was, path).await?.contains(change) {
+                    return Err(ReviewError::Moved);
+                }
+                splice(root, &d.old, &d.new, change, decision).await?
+            }
+        };
+        entries.insert(path.clone(), entry);
+    }
+
+    let mut record = was.record.clone();
+    let mut left = Vec::new();
+    let mut after = was.tree.clone();
+    match decision {
+        Decision::Keep => record.kept = with_entries(root, &record.kept, &entries).await?,
+        Decision::Undo => {
+            // Whatever changed since it was read is left alone.
+            let meanwhile = delta(root, &was.tree, &snapshot(root).await?.worktree_tree).await?;
+            entries.retain(|path, _| {
+                let same = !meanwhile.contains_key(path);
+                if !same {
+                    left.push(path.clone());
+                }
+                same
+            });
+            if entries.is_empty() {
+                return Err(ReviewError::Moved);
+            }
+            left.extend(write_out(root, &mut entries).await?);
+            after = snapshot(root).await?.worktree_tree;
+            if !record.open {
+                record.seen = after.clone();
+            }
+        }
+    }
+    let put_back = remember(root, id, &was, &record.kept, &after, entries.keys()).await?;
+    save(root, id, &record).await?;
+    Ok(Decided { put_back, left })
+}
+
+/// Take back the decision `put_back` names, when it is the last one and none
+/// of its files has changed since.
+pub async fn put_back(root: &Path, id: &str, base: Option<&str>, put_back: &str) -> Result<(), ReviewError> {
+    let root = review_root(root, id)?;
+    let last = ref_name(id, "last");
+    let out = git_ok(root, &["for-each-ref", "--format=%(objectname)", &last], "read review").await?;
+    if out.stdout.trim() != put_back || put_back.is_empty() {
+        return Err(ReviewError::Moved);
+    }
+    let parts = named_trees(root, put_back).await?;
+    let part = |name: &str| parts.get(name).cloned().ok_or(ReviewError::Moved);
+    let paths = cat(root, &part("paths")?).await?;
+    let paths: BTreeSet<String> = String::from_utf8_lossy(&paths)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    let (kept_was, kept_after) = (part("kept")?, part("kept_after")?);
+    let (disk_was, disk_after) = (part("disk")?, part("disk_after")?);
+
+    let current = now(root, id, base).await?.ok_or(ReviewError::Moved)?;
+    let mut record: Record = current.record;
+    for (from, to) in [(&kept_after, &record.kept), (&disk_after, &current.tree)] {
+        let moved = delta(root, from, to).await?;
+        if paths.iter().any(|p| moved.contains_key(p)) {
+            return Err(ReviewError::Moved);
+        }
+    }
+    let back = |d: Deltas| -> Entries {
+        d.into_iter()
+            .filter(|(path, _)| paths.contains(path))
+            .map(|(path, d)| (path, d.new))
+            .collect()
+    };
+    let kept = back(delta(root, &kept_after, &kept_was).await?);
+    let mut disk = back(delta(root, &disk_after, &disk_was).await?);
+    record.kept = with_entries(root, &record.kept, &kept).await?;
+    if !disk.is_empty() {
+        write_out(root, &mut disk).await?;
+        if !record.open {
+            record.seen = snapshot(root).await?.worktree_tree;
+        }
+    }
+    save(root, id, &record).await?;
+    delete_refs(root, &[last]).await;
+    Ok(())
+}
+
+/// Hold what a decision replaces, over the one held before.
+async fn remember(
+    root: &str,
+    id: &str,
+    was: &Now,
+    kept_after: &str,
+    disk_after: &str,
+    paths: impl Iterator<Item = &String>,
+) -> Result<String, SkipReason> {
+    let paths: String = paths.map(|p| format!("{p}\0")).collect();
+    let paths = hash(root, paths.as_bytes()).await?;
+    let tree = tree_of(
+        root,
+        &[
+            ("disk", "tree", &was.tree),
+            ("disk_after", "tree", disk_after),
+            ("kept", "tree", &was.record.kept),
+            ("kept_after", "tree", kept_after),
+            ("paths", "blob", &paths),
+        ],
+    )
+    .await?;
+    // Two decisions alike in one second must not share a name.
+    let trailers = format!("Zwiim-Workspace: {id}\nZwiim-Decision: {}\n", uuid::Uuid::new_v4());
+    let oid = commit(root, &tree, &format!("zwiim review decision {id}"), &trailers).await?;
+    git_ok(root, &["update-ref", &ref_name(id, "last"), &oid], "store review").await?;
+    Ok(oid)
+}
+
+/// Write `entries` to the worktree at `root`, taking out those that are
+/// `None`. What cannot be written is taken from `entries` and answered.
+async fn write_out(root: &str, entries: &mut Entries) -> Result<Vec<String>, SkipReason> {
+    let scratch =
+        tempfile::tempdir().map_err(|e| SkipReason::Failed(format!("scratch index: {e}")))?;
+    let index = scratch.path().join("index");
+    let index = index
+        .to_str()
+        .ok_or_else(|| SkipReason::Failed("scratch index path is not UTF-8".into()))?;
+    let dir = Path::new(root);
+    let mut left = Vec::new();
+    for (path, _) in entries.iter().filter(|(_, e)| e.is_none()) {
+        if remove(dir, path).is_err() {
+            left.push(path.clone());
+        }
+    }
+    let writes: Entries = entries
+        .iter()
+        .filter(|(_, e)| e.is_some())
+        .map(|(p, e)| (p.clone(), e.clone()))
+        .collect();
+    // A folder in a file's place may hold ignored files: never removed.
+    let blocked: Vec<String> = writes
+        .keys()
+        .filter(|p| std::fs::symlink_metadata(dir.join(p)).is_ok_and(|m| m.is_dir()))
+        .cloned()
+        .collect();
+    let writes: Entries = writes
+        .into_iter()
+        .filter(|(p, _)| !blocked.contains(p))
+        .collect();
+    left.extend(blocked);
+    if !writes.is_empty() {
+        with_index(root, index, &["read-tree", "--empty"], "write files").await?;
+        put_entries(root, index, &writes, 0).await?;
+        let input: String = writes.keys().map(|p| format!("{p}\0")).collect();
+        let mut cmd = git(root);
+        cmd.args(["checkout-index", "-f", "-z", "--stdin"])
+            .env("GIT_INDEX_FILE", index);
+        checked(
+            run_with_input(cmd, input.as_bytes(), BUDGET, "write files").await,
+            "write files",
+        )?;
+    }
+    for path in &left {
+        entries.remove(path);
+    }
+    Ok(left)
+}
+
+/// Remove file or link `path` under `dir`, and the folders it leaves empty.
+fn remove(dir: &Path, path: &str) -> std::io::Result<()> {
+    let full = dir.join(path);
+    match std::fs::remove_file(&full) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut parent = full.parent();
+    while let Some(p) = parent.filter(|p| *p != dir && p.starts_with(dir)) {
+        // Fails on one that is not empty, which ends it.
+        if std::fs::remove_dir(p).is_err() {
+            break;
+        }
+        parent = p.parent();
+    }
+    Ok(())
+}
+
+/// The file with only `change` decided: the kept one with it in, or the one
+/// on disk with it out.
+async fn splice(
+    root: &str,
+    kept: &Option<Entry>,
+    disk: &Option<Entry>,
+    change: &ReviewChange,
+    decision: Decision,
+) -> Result<Option<Entry>, SkipReason> {
+    let (onto, from, at, take) = match decision {
+        Decision::Keep => (kept, disk, change.old, change.new),
+        Decision::Undo => (disk, kept, change.new, change.old),
+    };
+    let read = |e: &Option<Entry>| {
+        let oid = e.as_ref().map(|e| e.oid.clone());
+        async move {
+            match oid {
+                Some(oid) => cat(root, &oid).await,
+                None => Ok(Vec::new()),
+            }
+        }
+    };
+    let (onto_bytes, from_bytes) = (read(onto).await?, read(from).await?);
+    let mut lines: Vec<&[u8]> = onto_bytes.split_inclusive(|b| *b == b'\n').collect();
+    let source: Vec<&[u8]> = from_bytes.split_inclusive(|b| *b == b'\n').collect();
+    let range = |[start, count]: [usize; 2], len: usize| {
+        let start = if count == 0 { start } else { start.saturating_sub(1) };
+        let start = start.min(len);
+        start..(start + count).min(len)
+    };
+    let taken = source[range(take, source.len())].to_vec();
+    let place = range(at, lines.len());
+    lines.splice(place, taken);
+    let bytes = lines.concat();
+    // The last change of a file that is not there on the other side.
+    if bytes == from_bytes {
+        return Ok(from.clone());
+    }
+    let Some(mode) = onto.as_ref().or(from.as_ref()).map(|e| e.mode.clone()) else {
+        return Ok(None);
+    };
+    Ok(Some(Entry {
+        mode,
+        oid: hash(root, &bytes).await?,
+    }))
+}
+
+// ── reading the difference ──────────────────────────────────────────────
+
+/// `paths` kept against now, as a patch with `context`. One command for the
+/// patch the person sees and the changes a decision names, so they agree.
+async fn diff(
+    root: &str,
+    now: &Now,
+    paths: &[&str],
+    context: &str,
+) -> Result<String, SkipReason> {
+    let specs: Vec<String> = paths.iter().map(|p| format!(":(literal){p}")).collect();
+    let mut args = vec![
+        "diff-tree",
+        "-r",
+        "-p",
+        "--no-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--inter-hunk-context=0",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        context,
+        &now.record.kept,
+        &now.tree,
+        "--",
+    ];
+    args.extend(specs.iter().map(String::as_str));
+    Ok(git_ok(root, &args, "compare files").await?.stdout)
+}
+
+async fn changes_of(root: &str, now: &Now, path: &str) -> Result<Vec<ReviewChange>, SkipReason> {
+    let patch = diff(root, now, &[path], "-U0").await?;
+    Ok(patch.lines().filter_map(hunk).collect())
+}
+
+/// How many paths one comparison names: a command line has an end.
+const PATHS_AT_ONCE: usize = 200;
+
+async fn count_changes(
+    root: &str,
+    now: &Now,
+    paths: &[&str],
+) -> Result<BTreeMap<String, usize>, SkipReason> {
+    let mut counts = BTreeMap::new();
+    for some in paths.chunks(PATHS_AT_ONCE) {
+        let patch = diff(root, now, some, "-U0").await?;
+        // One section a file, in the order of the paths, which is Git's own.
+        let mut at = some.iter();
+        let mut path: Option<&&str> = None;
+        for line in patch.lines() {
+            if line.starts_with("diff --git ") {
+                path = at.next();
+            } else if hunk(line).is_some() {
+                if let Some(path) = path {
+                    *counts.entry(path.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// `@@ -a,b +c,d @@`. Every line of a file in a patch starts with a sign, so
+/// none reads as one.
+fn hunk(line: &str) -> Option<ReviewChange> {
+    let (ranges, _) = line.strip_prefix("@@ -")?.split_once(" @@")?;
+    let (old, new) = ranges.split_once(" +")?;
+    let side = |s: &str| -> Option<[usize; 2]> {
+        let (start, count) = s.split_once(',').unwrap_or((s, "1"));
+        Some([start.parse().ok()?, count.parse().ok()?])
+    };
+    Some(ReviewChange {
+        old: side(old)?,
+        new: side(new)?,
+    })
+}
+
+type Counts = BTreeMap<String, (Option<u64>, Option<u64>)>;
+
+/// Lines added and removed, by path; `None` for a file that is not text.
+async fn numstat(root: &str, now: &Now) -> Result<Counts, SkipReason> {
+    let out = git_ok(
+        root,
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--numstat",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            &now.record.kept,
+            &now.tree,
+        ],
+        "count changes",
+    )
+    .await?;
+    Ok(out
+        .stdout
+        .split('\0')
+        .filter_map(|line| {
+            let mut cols = line.splitn(3, '\t');
+            let (added, removed) = (cols.next()?, cols.next()?);
+            Some((
+                cols.next()?.to_string(),
+                (added.parse().ok(), removed.parse().ok()),
+            ))
+        })
+        .collect())
+}

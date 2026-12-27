@@ -39,6 +39,7 @@ mod op;
 mod pr_state;
 mod remote;
 pub mod review;
+pub mod review_decide;
 mod run;
 
 use std::path::{Path, PathBuf};
@@ -427,6 +428,8 @@ async fn resolve_workspace(
 
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod review_decide_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

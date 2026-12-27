@@ -90,6 +90,11 @@ const OPS: &[&str] = &[
     "git.commit",
     "git.diff",
     "git.discard",
+    "review.list",
+    "review.file",
+    "review.keep",
+    "review.undo",
+    "review.put_back",
     "git.pr",
     "git.pr_merge",
     "git.pr_auto_merge",
@@ -11623,4 +11628,61 @@ async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
         .1,
         "not_found"
     );
+}
+
+#[tokio::test]
+async fn review_keeps_what_the_person_writes_out_of_it() {
+    let h = host(false).await;
+    let wid = h.workspace_id.clone();
+    let root = std::path::Path::new(&h.root).to_path_buf();
+    for file in ["old.txt", "del.txt", "disc.txt"] {
+        std::fs::write(root.join(file), "base\n").unwrap();
+    }
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "files"]);
+    let empty = h.ok("review.list", json!({"workspace_id": wid})).await;
+    assert_eq!(empty, json!({"files": [], "truncated": false}));
+
+    crate::git_harness::review::start(&root, &wid, None).await.unwrap();
+    std::fs::write(root.join("agent.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(root.join("disc.txt"), "agent\n").unwrap();
+    h.ok("files.create", json!({"workspace_id": wid, "path": "", "name": "mine", "kind": "dir"})).await;
+    h.ok("files.create", json!({"workspace_id": wid, "path": "mine", "name": "a.txt", "kind": "file"})).await;
+    h.ok("files.write", json!({"workspace_id": wid, "path": "mine/a.txt", "content": "mine\n"})).await;
+    h.ok("files.rename", json!({"workspace_id": wid, "path": "old.txt", "new_name": "new.txt"})).await;
+    h.ok("files.delete", json!({"workspace_id": wid, "path": "del.txt"})).await;
+    h.ok("git.discard", json!({"workspace_id": wid, "file": "disc.txt"})).await;
+    let list = h.ok("review.list", json!({"workspace_id": wid})).await;
+    assert_eq!(list["files"].as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list["files"][0]["path"], "agent.txt");
+    assert_eq!(list["files"][0]["changes"], 1);
+    assert_eq!(list["files"][0]["yours"], false);
+
+    let file = h.ok("review.file", json!({"workspace_id": wid, "file": "agent.txt"})).await;
+    assert_eq!(file["changes"], json!([{"old": [0, 0], "new": [1, 2]}]));
+    let seen = json!({"kept_id": file["kept_id"], "now_id": file["now_id"]});
+    let change = file["changes"][0].clone();
+    for (params, code) in [
+        (json!({"workspace_id": wid, "file": "agent.txt", "change": change}), "invalid_request"),
+        (json!({"workspace_id": wid, "change": change, "seen": seen}), "invalid_request"),
+        (
+            json!({"workspace_id": wid, "file": "agent.txt", "seen": {"kept_id": null, "now_id": null}}),
+            "review_moved",
+        ),
+        (json!({"workspace_id": wid, "file": "../x"}), "review_moved"),
+    ] {
+        assert_eq!(h.err("review.undo", params.clone()).await.1, code, "{params}");
+    }
+    let undone = h
+        .ok("review.undo", json!({"workspace_id": wid, "file": "agent.txt", "change": change, "seen": seen}))
+        .await;
+    assert_eq!(undone["left"], json!([]));
+    assert!(!root.join("agent.txt").exists());
+    let back = json!({"workspace_id": wid, "put_back": undone["put_back"]});
+    h.ok("review.put_back", back.clone()).await;
+    assert_eq!(h.err("review.put_back", back).await.1, "review_moved");
+    h.ok("review.keep", json!({"workspace_id": wid})).await;
+    let list = h.ok("review.list", json!({"workspace_id": wid})).await;
+    assert_eq!(list["files"], json!([]));
+    assert_eq!(std::fs::read_to_string(root.join("agent.txt")).unwrap(), "one\ntwo\n");
 }
