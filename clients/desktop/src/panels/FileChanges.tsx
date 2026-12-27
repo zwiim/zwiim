@@ -129,7 +129,7 @@ function Gutter({ n, kind }: { n: number | null; kind: FileLine["kind"] }) {
  * (all but removed) are colored apart, so a construct opened on one side
  * never runs on into the other.
  */
-function useLineColors(lines: readonly FileLine[], lang: string | null): Map<FileLine, ThemedToken[]> {
+export function useLineColors(lines: readonly FileLine[], lang: string | null): Map<FileLine, ThemedToken[]> {
   const [oldLines, newLines] = useMemo(
     () => [lines.filter((l) => l.kind !== "add"), lines.filter((l) => l.kind !== "del")],
     [lines],

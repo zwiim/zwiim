@@ -22,7 +22,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
-import { FILE_EDITOR } from "@/lib/panel-busy";
+import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
 import { diffLayout, markdownStyle } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
@@ -273,8 +273,15 @@ export function FileView({
     if (!code) setEditing(true);
     if (markdown && md === "preview") setMd("split");
     setView("file");
-    // The text mounts with editing; put the caret in it.
-    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[${FILE_EDITOR}]`)?.focus());
+    focusCode();
+  }
+
+  /** Put the caret in the text, or its changes, once they have mounted. */
+  function focusCode() {
+    requestAnimationFrame(() => {
+      const at = (mark: string) => root.current?.querySelector<HTMLElement>(`[${mark}]`);
+      (at(FILE_EDITOR) ?? at(CODE_SCROLL))?.focus();
+    });
   }
 
   function stopEdit() {
@@ -320,9 +327,27 @@ export function FileView({
     }
   }
 
+  const { comparing } = conflictActions;
+  const compareLines = useMemo(
+    () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
+    [comparing, conflict, textEdit],
+  );
+  const changesLines = useMemo(() => {
+    if (gone) return fullFile(gone.patch, null);
+    return view === "changes" && diff?.file && read
+      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
+      : null;
+  }, [view, diff, read, gone, pastImage]);
+
+  // The Editor draws a comparison as lines, which find searches whole, folded or not.
+  const comparison = code ? (compareLines ?? changesLines) : null;
+
   // What find searches: the text as shown in lines, or the rendered page. A
   // page framed at its own origin cannot be searched from here.
-  const findText = text !== null && !preview ? text : null;
+  const findText = useMemo(
+    () => (comparison ? comparison.map((l) => l.text).join("\n") : text !== null && !preview ? text : null),
+    [comparison, text, preview],
+  );
   // A CSV/TSV being edited is searched cell by cell, the way replace changes it.
   const findIn: "cells" | "text" | "dom" | "pdf" | "page" | null = sheetEdit
     ? "cells"
@@ -392,6 +417,8 @@ export function FileView({
   /** Replaces the current match, moving to the next, or every match. Nothing is written until Save. */
   function replace(which: "current" | "all") {
     if (sheetEdit) return replaceCells(which);
+    // What it found is in the comparison, not in the file.
+    if (comparison) return setView("file");
     if (!read || findText === null) return;
     const i = at(find, matches.length);
     const chosen = which === "all" ? matches : matches.slice(i, i + 1);
@@ -440,7 +467,11 @@ export function FileView({
     if (matchesKey(e, shortcut("dictate").combo) && !sheetEdit && (code || !editing)) {
       e.preventDefault();
       // In the Editor it goes back too: between a file's text and its changes.
-      if (code && view === "file" && changed) setView("changes");
+      if (code && view === "file" && changed) {
+        find.setReplacing(false);
+        setView("changes");
+        focusCode();
+      }
       else startEdit();
     }
   }
@@ -459,7 +490,7 @@ export function FileView({
     const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
     facts.push(`${words} ${words === 1 ? "word" : "words"}`, "Markdown");
   } else if (text !== null) {
-    facts.push(typing ? `Ln ${caret.line}, Col ${caret.col}` : `${lines} ${lines === 1 ? "line" : "lines"}`);
+    facts.push(typing || code ? `Ln ${caret.line}, Col ${caret.col}` : `${lines} ${lines === 1 ? "line" : "lines"}`);
     if (language) facts.push(language[0]!.toUpperCase() + language.slice(1));
     if (read) facts.push(lineEnding(read.content) === "\r\n" ? "CRLF" : "LF");
   }
@@ -475,21 +506,10 @@ export function FileView({
             ? "Editing · no changes yet"
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
-  const { comparing } = conflictActions;
-  const compareLines = useMemo(
-    () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
-    [comparing, conflict, textEdit],
-  );
-  const changesLines = useMemo(() => {
-    if (gone) return fullFile(gone.patch, null);
-    return view === "changes" && diff?.file && read
-      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
-      : null;
-  }, [view, diff, read, gone, pastImage]);
-
+  const codeBody = code ? { wrap: false, epoch, mine: !!textEdit } : null;
   const body = () => {
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} />;
+      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} code={codeBody} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
@@ -538,7 +558,8 @@ export function FileView({
         }}
         editable={editable && !inEdit ? startEdit : null}
         place={place}
-        code={code ? { wrap: false, epoch, mine: !!textEdit } : null}
+        code={codeBody}
+        unsaved={dirty}
       />
     );
   };
@@ -557,7 +578,11 @@ export function FileView({
               <SegmentedControl
                 label="Show"
                 value={view}
-                onChange={(v) => setView(v)}
+                onChange={(v) => {
+                  // Replace is for the file's text, and opens on it.
+                  if (v === "changes") find.setReplacing(false);
+                  setView(v);
+                }}
                 options={
                   code
                     ? [

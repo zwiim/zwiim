@@ -105,11 +105,11 @@ export function CodeText({
     view.current = v;
     put(v, doc, false);
     if (at) {
-      const top = offsetOf(v.state, { line: at.top, column: 1 });
-      v.dispatch({
-        selection: { anchor: offsetOf(v.state, at) },
-        effects: at.top > 1 ? EditorView.scrollIntoView(top, { y: "start" }) : [],
-      });
+      const anchor = offsetOf(v.state, at);
+      const show = at.top
+        ? EditorView.scrollIntoView(offsetOf(v.state, { line: at.top, column: 1 }), { y: "start" })
+        : EditorView.scrollIntoView(anchor, { y: "center" });
+      v.dispatch({ selection: { anchor }, effects: at.top === 1 ? [] : show });
     }
     const scrolled = () => {
       place.current = { ...START, ...place.current, top: topLine(v) };

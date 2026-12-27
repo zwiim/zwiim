@@ -5,7 +5,7 @@
 export interface Place {
   line: number;
   column: number;
-  /** The first line shown. */
+  /** The first line shown; 0 when it is the caret's line that is on screen. */
   top: number;
   /** The last ask to go to a line that was followed (`OpenAt.n`): it is not followed again. */
   went?: number;

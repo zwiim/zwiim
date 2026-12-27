@@ -151,7 +151,10 @@ export function FileText({
     box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [matches, current]);
   useLayoutEffect(() => {
-    if (box.current && place?.current) box.current.scrollTop = (place.current.top - 1) * LINE;
+    const el = box.current;
+    if (!el || !place?.current) return;
+    const { top, line } = place.current;
+    el.scrollTop = top ? (top - 1) * LINE : Math.max(0, line * LINE - el.clientHeight / 2);
   }, [place]);
   useEffect(() => {
     if (!goTo || (place && place.current?.went === goTo.n)) return;

@@ -13,6 +13,7 @@ import { CODE_LABEL } from "@/constants";
 import { basename } from "@/lib/diff";
 import type { DiffLayout } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
+import { CodeChanges } from "../editor/code/CodeChanges";
 import { CodeText } from "../editor/code/CodeText";
 import { FileChanges } from "../FileChanges";
 import { HtmlView } from "../preview/HtmlView";
@@ -91,6 +92,8 @@ export function PreviewBody({
   return null;
 }
 
+const changesTo = (path: string) => `Changes to ${basename(path)}`;
+
 /** A line diff with its folds, opened per fold. */
 function Changes({ path, lines, layout, testId, note }: { path: string; lines: FileLine[]; layout: DiffLayout; testId: string; note?: string }) {
   const [opened, setOpened] = useState<Record<number, number>>({});
@@ -100,7 +103,7 @@ function Changes({ path, lines, layout, testId, note }: { path: string; lines: F
       data-testid={testId}
       data-code-scroll=""
       role="group"
-      aria-label={`Changes to ${basename(path)}`}
+      aria-label={changesTo(path)}
       tabIndex={0}
     >
       {note && <p className="text-muted-foreground border-b px-4 py-1.5 text-xs">{note}</p>}
@@ -129,6 +132,7 @@ export function TextBody({
   editable,
   place,
   code = null,
+  unsaved = false,
 }: {
   path: string;
   text: string;
@@ -156,10 +160,26 @@ export function TextBody({
   place: RefObject<Place | null>;
   /** Drawn by the Editor's code surface (`CodeText`), rather than as the viewer's lines. */
   code?: { wrap: boolean; epoch: number; mine: boolean } | null;
+  /** There is typing the file's changes do not have. */
+  unsaved?: boolean;
 }) {
-  if (compare)
-    return <Changes path={path} lines={compare} layout={layout} testId="file-compare" note="Your edits, against the file as the agent left it" />;
-  if (changes) return <Changes path={path} lines={changes} layout={layout} testId="file-changes-view" />;
+  const drawn = compare
+    ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
+    : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };
+  if (drawn && code) {
+    const { matches, current, goTo, onCaret } = lines;
+    return (
+      <CodeChanges
+        key={drawn.testId}
+        path={path}
+        {...drawn}
+        {...{ matches, current, goTo, onCaret, layout, place }}
+        wrap={code.wrap}
+        label={changesTo(path)}
+      />
+    );
+  }
+  if (drawn) return <Changes path={path} {...drawn} layout={layout} />;
   const rendered = (
     <div
       className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"

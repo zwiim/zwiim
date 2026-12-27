@@ -7,7 +7,7 @@ import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberPanel, rememberWelcomed } from "@/lib/prefs";
 import { undo } from "@codemirror/commands";
-import { caretOf, codeText, codeView, typeCode } from "./code";
+import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -1002,10 +1002,114 @@ describe("a file in the Editor", () => {
     c.dispose();
   });
 
+  it("puts the caret in the text on Edit in the Chat view", async () => {
+    const { c } = await withCode("one\n");
+    await backToChat();
+    await openFile("a.txt");
+    await click(button("Edit"));
+    await act(() => new Promise((done) => requestAnimationFrame(done)));
+    expect(document.activeElement).toBe(screen.getByLabelText("File text"));
+    c.dispose();
+  });
+
   it("is read with a caret when it cannot be written", async () => {
     const { c } = await withCode("one\n", { readonly: true });
     expect(codeView(CODE).contentDOM.getAttribute("aria-readonly")).toBe("true");
     expect(screen.getByText("Read only")).toBeTruthy();
+    c.dispose();
+  });
+});
+
+describe("a file's changes in the Editor", () => {
+  const CHANGES = "Changes to a.txt";
+  const CODE = "Code of a.txt";
+  const now = [...Array.from({ length: 40 }, (_, i) => `line ${i + 1}`), "new", "end"].join("\n") + "\n";
+  const frame = () => act(() => new Promise((done) => requestAnimationFrame(done)));
+
+  /** a.txt, whose line 41 was "old", open in the Editor on its changes. */
+  async function withChanges() {
+    const t = workbenchHost();
+    const file = { content: now, etag: 1 };
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: "b".repeat(40),
+      truncated: false,
+      files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+      ...(p.file ? { patch: "@@ -41 +41 @@\n-old\n+new\n", whole_file: true } : {}),
+    });
+    t.handlers["files.read"] = () => ({ path: "a.txt", content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: false, line_ending: "lf" });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openEditor();
+    await click(within(screen.getByRole("complementary", { name: "Explorer" })).getByRole("button", { name: /^a.txt, / }));
+    const agent = async (content: string) => {
+      file.content = content;
+      file.etag++;
+      await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
+      await tick();
+    };
+    return { c, agent };
+  }
+  const rowNow = () => codeView(CHANGES).state.doc.line(caretOf(CHANGES).line).text;
+
+  it("goes to Edit and back with ⌘E, on the same line", async () => {
+    const { c } = await withChanges();
+    expect(rowNow()).toBe("old");
+    caretTo(CHANGES, caretOf(CHANGES).line + 1, 2);
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "e", ...MOD });
+    await frame();
+    expect(caretOf(CODE)).toEqual({ line: 41, column: 2 });
+    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    expect(screen.getByRole("radio", { name: "Edit" }).getAttribute("aria-checked")).toBe("true");
+    caretTo(CODE, 42);
+    await press({ key: "e", ...MOD });
+    await frame();
+    expect(rowNow()).toBe("end");
+    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    c.dispose();
+  });
+
+  it("finds in every line, and Replace goes to the file's text", async () => {
+    const { c } = await withChanges();
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "f", ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "old" } });
+    await tick();
+    expect(screen.getByTestId("find-count").textContent).toBe("1 of 1");
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "new" } });
+    await tick();
+    await click(button("Show replace"));
+    expect(screen.queryByRole("textbox", { name: CHANGES })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Replace with" }), { target: { value: "newer" } });
+    await click(button("Replace all"));
+    expect(codeText(CODE)).toBe(now.replace("new", "newer"));
+    // One undo takes the Replace back.
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now);
+    c.dispose();
+  });
+
+  it("says when unsaved typing is not in the changes shown", async () => {
+    const { c } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    expect(screen.getByText("Your edits are not saved, so they are not shown here")).toBeTruthy();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(codeText(CODE)).toBe(`mine ${now}`);
+    c.dispose();
+  });
+
+  it("compares unsaved typing with what the agent wrote, line by line", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await agent(now.replace("line 1\n", "agent 1\n"));
+    await click(button("Compare"));
+    const compare = screen.getByTestId("file-compare");
+    expect(compare.textContent).toContain("agent 1");
+    expect(compare.textContent).toContain("mine line 1");
+    expect(rowNow()).toBe("mine line 1");
     c.dispose();
   });
 });

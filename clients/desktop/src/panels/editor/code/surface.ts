@@ -14,6 +14,7 @@ import {
   highlightActiveLine,
   rectangularSelection,
   type DecorationSet,
+  type KeyBinding,
 } from "@codemirror/view";
 import type { FindMatch } from "@zwiim/preview";
 import { cn } from "@/lib/utils";
@@ -25,6 +26,9 @@ import { codeLook } from "./theme";
 /** How the line at an index looks: classes for its text and its number. */
 export interface LineLook {
   text?: string;
+  /** Stretches of the text (from, to) with a look of their own. */
+  marks?: readonly (readonly [number, number])[];
+  mark?: string;
   number?: string;
   /** Marked as changed beside its number. */
   changed?: boolean;
@@ -83,11 +87,12 @@ const looks = EditorView.decorations.of((view) => {
       at = line.to + 1;
       if (line.number <= last) continue;
       last = line.number;
-      const text = look(line.number - 1).text;
+      const { text, marks, mark } = look(line.number - 1);
       if (text) out.push(Decoration.line({ class: text }).range(line.from));
+      for (const [a, b] of marks ?? []) out.push(Decoration.mark({ class: mark }).range(line.from + a, line.from + b));
     }
   }
-  return Decoration.set(out);
+  return Decoration.set(out, true);
 });
 
 /** Find's matches (offsets in the document), and which is the current one. */
@@ -130,9 +135,12 @@ const hereField = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-/** Put the caret on `line` (1-based; past the end, the last) and show it. */
+/** `line`, or the last when there are fewer. */
+export const lineIn = (state: EditorState, line: number) => state.doc.line(Math.max(1, Math.min(line, state.doc.lines)));
+
+/** Put the caret on `line` (1-based) and show it. */
 export function goToLine(view: EditorView, line: number): void {
-  const { from } = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+  const { from } = lineIn(view.state, line);
   view.dispatch({ selection: { anchor: from }, effects: [setHere.of(from), EditorView.scrollIntoView(from, { y: "center" })] });
 }
 
@@ -160,9 +168,9 @@ export const surface: Extension = [
 ];
 
 /** What depends on whether it is typed in. `data-*` marks are where F6, Esc and the panel's busy check look. */
-export function access(label: string, typed: boolean, wrap: boolean): Extension {
+export function access(label: string, typed: boolean, wrap: boolean, keys?: readonly KeyBinding[]): Extension {
   return [
-    codeKeys(typed),
+    codeKeys(typed, keys),
     EditorState.readOnly.of(!typed),
     EditorView.contentAttributes.of({
       "aria-label": label,
@@ -175,6 +183,6 @@ export function access(label: string, typed: boolean, wrap: boolean): Extension 
 
 /** Where `place` says, in a text of these lines. */
 export function offsetOf(state: EditorState, place: Pick<Place, "line" | "column">): number {
-  const line = state.doc.line(Math.max(1, Math.min(place.line, state.doc.lines)));
+  const line = lineIn(state, place.line);
   return Math.min(line.from + place.column - 1, line.to);
 }
