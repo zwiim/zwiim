@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
-import { history, historyField } from "@codemirror/commands";
+import { history, historyField, isolateHistory } from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
 import { Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { languageFor, useHighlighted } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { COLOR_SETTLE_MS, lineColorer, textChange, useSettled, type FileTextProps } from "@/panels/files/FileText";
+import { COLOR_SETTLE_MS, lineColorer, useSettled, type FileTextProps } from "@/panels/files/FileText";
+import { CHANGE_BAR, LINE_FLASH, REMOVAL_RULE } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
 import { setColors } from "./colors";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
-import { indentOf, toDoc, toDocOffsets } from "./text";
+import { changesBetween, indentOf, toDoc, toDocOffsets } from "./text";
 
 const withHistory = { history: historyField };
 
@@ -88,13 +89,17 @@ export function CodeText({
     return undo ? EditorState.fromJSON(undo.state, { extensions }, withHistory) : EditorState.create({ doc: start, extensions });
   };
 
-  /** Make `next` the text with the one span that differs, so the caret, undo and scroll stay. */
+  /** Make `next` the text by what differs, so the caret, undo and scroll stay. */
   const put = (v: EditorView, next: string, undoable: boolean) => {
-    const change = textChange(v.state.doc.toString(), next);
-    if (!change) return;
+    const specs = changesBetween(v.state.doc, next);
+    if (!specs.length) return;
+    const changes = v.state.changes(specs);
     v.dispatch({
-      changes: { from: change.start, to: change.end, insert: change.text },
-      annotations: [Transaction.addToHistory.of(undoable), Transaction.remote.of(true)],
+      changes,
+      // Lines put in right at the caret go before it: it stays on its line.
+      selection: v.state.selection.map(changes, 1),
+      // A Replace is one step of undo, however soon after another.
+      annotations: [Transaction.addToHistory.of(undoable), Transaction.remote.of(true), ...(undoable ? [isolateHistory.of("full")] : [])],
     });
   };
 
@@ -176,10 +181,10 @@ export function CodeText({
 function looksOf(changes: FileTextProps["changes"], bars: boolean, flash: FileTextProps["flash"]): (i: number) => LineLook {
   return (i) => {
     const added = !!changes?.added.has(i);
-    const removed = changes?.removedBefore.has(i) && "shadow-[inset_0_2px_0_var(--destructive)]";
+    const removed = changes?.removedBefore.has(i) && REMOVAL_RULE;
     return {
-      text: cn(!bars && added && "bg-add", removed, flash?.has(i) && "motion-safe:animate-line-flash"),
-      number: cn(added && (bars ? "shadow-[inset_-3px_0_0_var(--done)]" : "bg-add text-done"), removed),
+      text: cn(!bars && added && "bg-add", removed, flash?.has(i) && LINE_FLASH),
+      number: cn(added && (bars ? CHANGE_BAR : "bg-add text-done"), removed),
       changed: bars && added,
     };
   };

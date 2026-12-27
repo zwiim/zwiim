@@ -54,6 +54,47 @@ describe("typing in the code surface", () => {
     expect(codeText(NAME)).toBe("zero\none\ntwo\n");
   });
 
+  it("undoes a deletion where it was when the agent wrote above and below it", () => {
+    const onChange = vi.fn();
+    const s = show({ text: "one\ntwo\nkeep this word here\ntwo\nend\n", onChange });
+    act(() => codeView(NAME).dispatch({ changes: { from: 13, to: 18 }, userEvent: "delete" }));
+    caretTo(NAME, 3, 6);
+    s.set({ text: "ONE\nnew\ntwo\nkeep word here\ntwo\nEND\n" });
+    expect(caretOf(NAME)).toEqual({ line: 4, column: 6 });
+    undoes();
+    expect(codeText(NAME)).toBe("ONE\nnew\ntwo\nkeep this word here\ntwo\nEND\n");
+  });
+
+  it("keeps the caret on its line when the agent adds lines right above it", () => {
+    const s = show({ text: "one\ntwo\n" });
+    caretTo(NAME, 2, 1);
+    s.set({ text: "one\nnew\ntwo\n" });
+    expect(caretOf(NAME)).toEqual({ line: 3, column: 1 });
+  });
+
+  it.each([
+    ["a\nb", "a"],
+    ["a", "a\nb\n"],
+    ["", "a\n"],
+    ["a\n", ""],
+    ["a\nb\nc", "b"],
+    ["a\n\n\nb", "x\n\nb\n"],
+    ["b\nc\n", "a\nb\nx\nc"],
+  ])("goes from %j to %j exactly", (from, to) => {
+    const s = show({ text: from });
+    s.set({ text: to });
+    expect(codeText(NAME)).toBe(to);
+    s.set({ text: from });
+    expect(codeText(NAME)).toBe(from);
+  });
+
+  it("pastes Windows line endings as lines of the file", () => {
+    const onChange = vi.fn();
+    show({ text: "one\n", onChange });
+    act(() => void fireEvent.paste(codeView(NAME).contentDOM, { clipboardData: { getData: () => "x\r\ny\r\n", types: ["text/plain"] } }));
+    expect(onChange).toHaveBeenLastCalledWith("x\ny\none\n");
+  });
+
   it("does not report what came from outside as typing", () => {
     const onChange = vi.fn();
     const s = show({ text: "one\n", onChange });

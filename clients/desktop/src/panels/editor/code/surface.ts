@@ -18,7 +18,7 @@ import {
 } from "@codemirror/view";
 import type { FindMatch } from "@zwiim/preview";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
-import { cn } from "@/lib/utils";
+import { findMark } from "@/panels/files/looks";
 import type { Place } from "@/panels/files/place";
 import { codeColors } from "./colors";
 import { codeKeys } from "./keys";
@@ -111,7 +111,7 @@ const matchesField = StateField.define<DecorationSet>({
           .map((m) => {
             const here = matches[current] === m;
             return Decoration.mark({
-              class: cn("rounded-xs", here ? "bg-brand/40" : "bg-brand-halo"),
+              class: findMark(here),
               attributes: { "data-match": "", ...(here && { "data-current": "" }) },
             }).range(m.start, m.end);
           }),
@@ -155,6 +155,8 @@ export function topLine(view: EditorView, scroller: Element = view.scrollDOM): n
 export const surface: Extension = [
   // Only "\n" ends a line: a lone "\r" is a character of its line.
   EditorState.lineSeparator.of("\n"),
+  // What is pasted or dropped ends its lines the same way.
+  EditorView.clipboardInputFilter.of((text) => text.replace(/\r\n?/g, "\n")),
   EditorState.allowMultipleSelections.of(true),
   codeLook,
   codeColors(),

@@ -1,6 +1,9 @@
 // A file's text as the code surface holds it: lines end in "\n" only. The viewer puts Windows line endings back when it saves.
 
+import type { ChangeSpec, Text } from "@codemirror/state";
 import type { FindMatch } from "@zwiim/preview";
+import { textChange } from "@/panels/files/FileText";
+import { diffRuns } from "@/panels/files/line-diff";
 
 /** `raw` with "\r\n" as "\n"; a lone "\r" stays in its line. */
 export function toDoc(raw: string): string {
@@ -49,4 +52,32 @@ export function indentOf(doc: string, lang: string | null): string {
   const [most] = [...steps].sort((a, b) => b[1] - a[1]);
   if (most) return " ".repeat(most[0]);
   return lang && TABBED.has(lang) ? "\t" : "  ";
+}
+
+/**
+ * What turns `doc` into `next`, one change for each stretch of lines that differs. As one change from the first
+ * difference to the last, everything between would count as replaced: the caret and undo would lose their place in it.
+ */
+export function changesBetween(doc: Text, next: string): ChangeSpec[] {
+  if (doc.toString() === next) return [];
+  const a = doc.toJSON();
+  const b = next.split("\n");
+  const startOf = (line: number) => (line < a.length ? doc.line(line + 1).from : doc.length + 1);
+  return diffRuns(a, b).flatMap((run) => {
+    const put = b.slice(run.b[0], run.b[1]);
+    let from = startOf(run.a[0]);
+    let to = startOf(run.a[1]);
+    let insert = put.map((l) => `${l}\n`).join("");
+    if (run.a[1] === a.length) {
+      // The last line has no newline after it: the one before it goes, or stays, with the run.
+      to = doc.length;
+      insert = put.join("\n");
+      if (run.a[0] > 0) {
+        from -= 1;
+        if (put.length) insert = `\n${insert}`;
+      }
+    }
+    const change = textChange(doc.sliceString(from, to), insert);
+    return change ? [{ from: from + change.start, to: from + change.end, insert: change.text }] : [];
+  });
 }
