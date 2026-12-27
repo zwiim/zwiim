@@ -22,6 +22,9 @@ export const codeLook = EditorView.theme({
   // Side by side, the merge view only keeps the sides level: near the end of a file it counts an unchanged line as changed.
   "&.cm-merge-b": { borderLeft: "1px solid var(--border)" },
   "&.cm-merge-a .cm-changedLine, &.cm-merge-b .cm-changedLine": { backgroundColor: "transparent" },
-  "&.cm-merge-a .cm-changedLine.bg-del": { backgroundColor: "var(--del-bg)" },
-  "&.cm-merge-b .cm-changedLine.bg-add": { backgroundColor: "var(--add-bg)" },
+  // A line's tint, over what CodeMirror gives the caret's line and a changed one (its styles come after the app's).
+  ".cm-line.bg-add": { backgroundColor: "var(--add-bg)" },
+  ".cm-line.bg-del": { backgroundColor: "var(--del-bg)" },
+  ".cm-line.bg-muted": { backgroundColor: "var(--muted)" },
+  ".cm-line.bg-accent": { backgroundColor: "var(--accent)" },
 });

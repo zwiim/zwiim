@@ -107,7 +107,7 @@ export function CodeText({
     if (at) {
       const anchor = offsetOf(v.state, at);
       const show = at.top
-        ? EditorView.scrollIntoView(offsetOf(v.state, { line: at.top, column: 1 }), { y: "start" })
+        ? EditorView.scrollIntoView(offsetOf(v.state, { line: at.top, column: 1 }), { y: "start", yMargin: 0 })
         : EditorView.scrollIntoView(anchor, { y: "center" });
       v.dispatch({ selection: { anchor }, effects: at.top === 1 ? [] : show });
     }

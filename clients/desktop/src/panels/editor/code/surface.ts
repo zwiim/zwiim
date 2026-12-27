@@ -147,7 +147,8 @@ export function goToLine(view: EditorView, line: number): void {
 
 /** The first line on screen in `scroller`, 1-based. */
 export function topLine(view: EditorView, scroller: Element = view.scrollDOM): number {
-  return view.state.doc.lineAt(view.lineBlockAtHeight(scroller.scrollTop).from).number;
+  // A pixel in: at a line's very edge the one before would answer, and each switch of view would slip by a line.
+  return view.state.doc.lineAt(view.lineBlockAtHeight(scroller.scrollTop + 1).from).number;
 }
 
 /** What every code surface has. */
