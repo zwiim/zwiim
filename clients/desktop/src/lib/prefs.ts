@@ -3,7 +3,7 @@
 // workspace or session the host no longer lists is simply ignored.
 
 import type { ConnectionMode } from "@zwiim/sdk";
-import { PANEL, SIDEBAR } from "./shell";
+import { EDITOR_CHAT, EXPLORER, PANEL, SIDEBAR } from "./shell";
 
 const PREFIX = "zwiim.desktop.";
 
@@ -141,6 +141,40 @@ export function panelLayout(): PanelLayout {
 
 export function rememberPanel(layout: PanelLayout): void {
   write("panel", layout);
+}
+
+/** The Editor's columns: the Explorer's and the conversation's widths, and whether the person hid each. */
+export interface EditorLayout {
+  explorer: number;
+  chat: number;
+  explorerHidden: boolean;
+  chatHidden: boolean;
+}
+
+export function editorLayout(): EditorLayout {
+  const v = read<Partial<EditorLayout>>("editor", {});
+  const explorer = typeof v.explorer === "number" ? v.explorer : EXPLORER.initial;
+  const chat = typeof v.chat === "number" ? v.chat : EDITOR_CHAT.initial;
+  return {
+    explorer: Math.min(EXPLORER.max, Math.max(EXPLORER.min, explorer)),
+    chat: Math.min(EDITOR_CHAT.max, Math.max(EDITOR_CHAT.min, chat)),
+    explorerHidden: v.explorerHidden === true,
+    chatHidden: v.chatHidden === true,
+  };
+}
+
+export function rememberEditorLayout(layout: EditorLayout): void {
+  write("editor", layout);
+}
+
+/** The worktrees shown in the Editor view; the others show in Chat. Per host. */
+export function inEditor(hostId: string): string[] {
+  const v = read<unknown>(`in-editor.${hostId}`, []);
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === "string") : [];
+}
+
+export function rememberInEditor(hostId: string, ids: string[]): void {
+  write(`in-editor.${hostId}`, ids);
 }
 
 /** Model and effort last chosen for an agent; a new session starts from them if still offered. */

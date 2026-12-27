@@ -50,6 +50,45 @@ export function shellMode({ window, sidebar, panel }: { window: number; sidebar:
   };
 }
 
+/** The Editor's tool rail. */
+export const EDITOR_RAIL = 64;
+/** The Editor's Explorer: where its width starts, and how far a drag takes it. */
+export const EXPLORER = { initial: 264, min: 200, max: 420 } as const;
+/** The conversation beside the Editor's code. */
+export const EDITOR_CHAT = { initial: 400, min: 320, max: 560 } as const;
+/** Under this the Explorer has no column: it opens as a drawer from the rail. */
+export const EXPLORER_DOCKS = 900;
+
+/**
+ * The Editor's width table. The conversation sits beside the code while the
+ * code keeps `CENTER_MIN` next to a conversation of its minimum or more, at its
+ * stored width or the room, whichever is less; otherwise only the composer
+ * docks, under the code. `chatWidth` is the width it shows at (docked under
+ * the code, the stored width, for a wider window).
+ */
+export function editorMode({
+  window,
+  explorer,
+  chat,
+  explorerHidden,
+  chatHidden,
+}: {
+  window: number;
+  explorer: number;
+  chat: number;
+  explorerHidden: boolean;
+  chatHidden: boolean;
+}): { explorer: "docked" | "drawer"; chat: "side" | "dock"; chatWidth: number } {
+  const docks = window >= EXPLORER_DOCKS;
+  const room = window - EDITOR_RAIL - (docks && !explorerHidden ? explorer : 0) - CENTER_MIN;
+  const beside = !chatHidden && room >= EDITOR_CHAT.min;
+  return {
+    explorer: docks ? "docked" : "drawer",
+    chat: beside ? "side" : "dock",
+    chatWidth: beside ? Math.min(chat, room) : chat,
+  };
+}
+
 /** The window's width, following resizes at most once a frame. */
 export function useWindowWidth(): number {
   const [width, setWidth] = useState(() => window.innerWidth);
