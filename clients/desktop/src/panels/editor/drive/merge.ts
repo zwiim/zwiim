@@ -26,3 +26,14 @@ export function rebase(base: string, mine: string, theirs: string): string | nul
   out.push(...now.slice(at));
   return out.join("\n");
 }
+
+/** Where line `n` (1-based) of `base` is in `mine`; for one that changed, the first line that took its place. */
+export function movedLine(base: string, mine: string, n: number): number {
+  let shift = 0;
+  for (const { a, b } of diffRuns(base.split("\n"), mine.split("\n"))) {
+    if (n - 1 < a[0]) break;
+    if (n - 1 < a[1]) return b[0] + 1;
+    shift = b[1] - a[1];
+  }
+  return n + shift;
+}

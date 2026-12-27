@@ -142,7 +142,7 @@ export function TextBody({
   text: string;
   layout: DiffLayout;
   /** What the agent did, or proposes, to the file. */
-  result?: { lines: FileLine[]; note?: string } | null;
+  result?: { lines: FileLine[]; testId: string; note?: string } | null;
   /** Your typing against the file as it is now. */
   compare: FileLine[] | null;
   /** The branch's change to the file, for the Changes view. */
@@ -172,7 +172,7 @@ export function TextBody({
   drive?: Drive | null;
 }) {
   const drawn = result
-    ? { ...result, testId: "file-result" }
+    ? { lines: result.lines, testId: result.testId, note: result.note }
     : compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
     : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };

@@ -54,6 +54,10 @@ export interface DriveTo {
   onAsked(): void;
   /** Show another file of the worktree, in its changes. */
   onOpen(path: string): void;
+  /** The proposal (its request) drawn in place of the file on screen; null when it is not. */
+  onProposal(requestId: string | null): void;
+  /** Goes up when the card asks to show it, over typing too. */
+  showAsked: number;
 }
 
 /**
@@ -68,6 +72,7 @@ export function useSelectionBox({
   path,
   saved,
   save,
+  moved,
   open,
   setOpen,
   focusCode,
@@ -82,6 +87,8 @@ export function useSelectionBox({
   saved: boolean;
   /** Saves typing the file does not have yet, for the agent to find; false when it could not. Null with none. */
   save: (() => Promise<boolean>) | null;
+  /** Where a line (1-based) of what is on screen is once that is saved. */
+  moved(line: number): number;
   /** What the box asks, while it is open. */
   open: Ask | null;
   setOpen(ask: Ask | null): void;
@@ -97,15 +104,16 @@ export function useSelectionBox({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const wanted = useRef(false);
   const has = !!to;
 
   const lines: Lines | null = picked && { path, from: picked.from, to: picked.to, rows: picked.rows, saved };
   // While the box asks about them, they are the box's, not the composer's.
   const selection = has && on && !open && lines && !picked!.caret ? lines : null;
-  const key = selection && JSON.stringify(selection);
+  const key = selection && JSON.stringify([picked!.n, selection]);
   useEffect(() => {
     if (!on || !has) return;
-    setSelected(workspaceId, selection);
+    setSelected(workspaceId, selection, picked?.n);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, on, has, workspaceId]);
   useEffect(() => (on && has ? () => setSelected(workspaceId, null) : undefined), [on, has, workspaceId]);
@@ -115,6 +123,7 @@ export function useSelectionBox({
     if (why || !lines) return;
     setError(null);
     setOpen(kind);
+    wanted.current = true;
     area.current?.focus();
   };
   const close = () => {
@@ -143,8 +152,10 @@ export function useSelectionBox({
       try {
         const { sessionId } = to;
         if (open === "edit") {
+          // Before the save: after it nothing is moved any more.
+          const at = save ? { from: moved(lines.from), to: Math.max(moved(lines.from), moved(lines.to)) } : {};
           if (save && !(await save())) return setError("Your typing could not be saved, so nothing was sent.");
-          const message = linesText({ ...lines, saved: true }, say);
+          const message = linesText({ ...lines, ...at, saved: true }, say);
           await requestEdit(controller, { workspaceId, sessionId, path, say, text: message }, () => sendFromCode(controller, sessionId, message));
         } else await sendFromCode(controller, sessionId, linesText(lines, say));
       } catch (e) {
@@ -155,7 +166,7 @@ export function useSelectionBox({
       }
       if (open === "ask") to.onAsked();
     }
-    letLinesGo(workspaceId, lines);
+    letLinesGo(workspaceId, picked!.n);
     setText("");
     close();
   }
@@ -166,7 +177,11 @@ export function useSelectionBox({
   useShortcut("note-lines", () => show("note"), can);
 
   const onPick = useCallback((p: Picked) => setPicked(p), []);
-  const onDrawn = useCallback(() => area.current?.focus(), []);
+  const onDrawn = useCallback(() => {
+    if (!wanted.current) return;
+    wanted.current = false;
+    area.current?.focus();
+  }, []);
   if (!code) return { drive: null, ui: null };
 
   const name = lines ? linesName(lines) : "";
@@ -268,5 +283,5 @@ export function useSelectionBox({
       )}
     </>
   );
-  return { drive: { bar, box, open: !!open, onPick, onDrawn }, ui };
+  return { drive: { bar, box, wanted, open: !!open, onPick, onDrawn }, ui };
 }

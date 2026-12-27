@@ -2,13 +2,19 @@
 // stay at them when the text changes. What is in each is drawn by React into the elements given here.
 
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, showTooltip, tooltips, WidgetType, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, showTooltip, tooltips, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { Lines } from "./lines";
 
 /** The lines the selection touches; `caret` when it is only a caret, on that line. */
-export type Picked = Pick<Lines, "from" | "to" | "rows"> & { caret: boolean };
+export type Picked = Pick<Lines, "from" | "to" | "rows"> & {
+  caret: boolean;
+  /** Counts what the person selected: the same number is the same lines, wherever they moved or whatever became of them. */
+  n: number;
+};
 
 export interface Drive {
+  /** Focus belongs in the box: the person opened it, or was in it. */
+  wanted: { current: boolean };
   bar: HTMLElement;
   box: HTMLElement;
   /** The box is open. */
@@ -16,6 +22,13 @@ export interface Drive {
   onPick(picked: Picked): void;
   /** The box is on the page: it can take focus. */
   onDrawn(): void;
+}
+
+let picks = 0;
+/** The number of what is selected after `u`. */
+export function pickNumber(u?: ViewUpdate): number {
+  if (u?.transactions.some((t) => t.selection && t.isUserEvent("select"))) picks++;
+  return picks;
 }
 
 /** The first and last line (1-based) of the selection. One that ends before a line's first letter does not have that line. */

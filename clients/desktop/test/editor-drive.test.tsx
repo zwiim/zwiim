@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { FOLLOW_SETTLE_MS } from "@/constants";
 import { platform } from "@/lib/platform";
-import { rememberWelcomed } from "@/lib/prefs";
+import { moveRequests } from "@/panels/editor/drive/requests";
+import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
 import { caretTo, codeText, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
@@ -129,7 +130,16 @@ async function drive({ content = "one\ntwo\nthree\nfour\n", patch = null as stri
     } as never);
     await tick();
   };
-  return { t, c, file, write, event, turn, queue };
+  /** The session as its Host lists it. */
+  const listed = async (patch: object) => {
+    await t.feedEvent("session.changed", { session: { ...(t.handlers["session.list"]!({ workspace_id: "w2" }) as object[])[0], workspace_id: "w2", ...patch } } as never);
+    await tick();
+  };
+  const detach = async () => {
+    await act(async () => t.frame({ type: "detached", subscription_id: sub!.subscription_id, session_id: "s9", reason: "session_not_live" } as never));
+    await tick();
+  };
+  return { t, c, file, write, event, turn, queue, listed, detach };
 }
 
 describe("asking about lines", () => {
@@ -866,6 +876,298 @@ describe("following the agent", () => {
     await settle();
     await click(follow()!);
     expect(tabs()).toEqual(["a.txt", "c.txt", "d.txt"]);
+    c.dispose();
+  });
+});
+
+describe("what a review of Drive found", () => {
+  const strip = () => screen.queryByTestId("drive-strip");
+  const nav = () => within(screen.getByRole("navigation", { name: "Open files" }));
+  const shown = () => screen.getByRole("navigation", { name: "Open files" }).querySelector('[aria-current="page"]')?.textContent;
+  const writes = (t: FakeTransport) => t.calls.filter((c) => c.op === "files.write").map((c) => c.params.content);
+  const answers = (t: FakeTransport) => t.calls.filter((c) => c.op === "session.respond");
+  const respond = (t: FakeTransport) => void (t.handlers["session.respond"] = () => ({}));
+  const request = (diffs: { path: string; old_text: string | null; new_text: string }[] = [{ path: "a.txt", old_text: "two", new_text: "2" }]) => ({
+    kind: "permission", request_id: "r1", title: "Edit", plan_markdown: null,
+    tool: { tool_call_id: "1", kind: "edit", text: null, diffs, command: null },
+    options: [{ option_id: "once", name: "Allow", kind: "allow_once" }, { option_id: "no", name: "Reject", kind: "reject_once" }],
+  });
+  const frame = () => act(() => new Promise((done) => requestAnimationFrame(done)));
+  async function message() {
+    fireEvent.change(composer(), { target: { value: "Go on" } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await tick();
+  }
+  let calls = 0;
+  const editCall = (path: string) => ({ tool_call_id: `r${++calls}`, title: `Edit ${path}`, kind: "edit", status: "in_progress", content: null });
+  async function edit(line: number, text = "Make it so") {
+    selectLines(CODE, line, line);
+    await press({ key: "i", ...MOD });
+    await say(text);
+  }
+
+  it.each(["1", "Enter", "Escape"])("takes no %s meant for the code as an answer when a proposal comes", async (key) => {
+    const { t, c, turn, event } = await drive({ prepare: respond });
+    await turn.starts();
+    act(() => codeView(CODE).focus());
+    await event("agent.request", request());
+    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    await press({ key });
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.keyDown(document.body, { key });
+    await tick();
+    expect(answers(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("never closes a tab with typing that Follow opened", async () => {
+    const { c, turn, event } = await drive();
+    await message();
+    await turn.starts();
+    await event("agent.tool_call", editCall("b.txt"));
+    expect(shown()).toBe("b.txt");
+    await click(button("Back to chat"));
+    await click(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("b.txt"));
+    await click(button("Edit"));
+    fireEvent.change(screen.getByLabelText("File text"), { target: { value: "mine" } });
+    await tick();
+    await click(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("a.txt"));
+    await event("agent.tool_call", editCall("c.txt"));
+    await click(button("Editor"));
+    await act(() => new Promise((done) => setTimeout(done, FOLLOW_SETTLE_MS + 50)));
+    expect(nav().getByText("b.txt")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("keeps an edit outside the worktree in sight on the card", async () => {
+    const { c, turn, event } = await drive({ prepare: respond });
+    await turn.starts();
+    await event("agent.request", request([{ path: "a.txt", old_text: "two", new_text: "2" }, { path: "<path>", old_text: "root", new_text: "evil" }]));
+    expect(screen.getByRole("region", { name: "Approval" }).textContent).toContain("It would do more than this");
+    expect(within(screen.getByTestId("request-card")).getByTestId("permission-tool").textContent).toContain("evil");
+    c.dispose();
+  });
+
+  it("asks about the lines it was opened on, whatever the agent changes", async () => {
+    const many = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`);
+    const { c, turn, write } = await drive({ content: many.join("\n") + "\n" });
+    selectLines(CODE, 2, 3);
+    await message();
+    await turn.starts();
+    await askKey();
+    many[59] = "sixty";
+    await write(many.join("\n") + "\n");
+    expect(box()!.getAttribute("aria-label")).toBe("Ask about lines 2–3");
+    c.dispose();
+  });
+
+  it("keeps the lines and the focus side by side when the agent writes", async () => {
+    const wide = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width: 700, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }));
+    const { c, write } = await drive({ patch: OLD });
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    await click(button("Side by side"));
+    const now = "a.txt now";
+    selectLines(now, 1, 3);
+    await askKey();
+    composer().focus();
+    await write("one\ntwo\nthree\nfour\nfive\n");
+    expect(box()!.getAttribute("aria-label")).toBe("Ask about lines 1–3");
+    expect(document.activeElement).toBe(composer());
+    wide.mockRestore();
+    rememberDiffLayout("unified");
+    c.dispose();
+  });
+
+  it("takes back both of two Edits on one file", async () => {
+    let outcome = "sent";
+    const { t, c, turn, write, queue } = await drive({ prepare: (t) => (t.handlers["session.follow_up"] = () => ({ outcome })) });
+    await edit(2);
+    await turn.starts();
+    outcome = "queued";
+    await edit(4, "And this");
+    await queue([{ follow_up_id: "f1", text: sent(t)[1][0].text }]);
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await queue([]);
+    await turn.starts("f1");
+    await write("one\n2\nthree\n4\n");
+    await turn.ends();
+    await click(button("Undo"));
+    expect(writes(t)).toEqual(["one\ntwo\nthree\nfour\n"]);
+    c.dispose();
+  });
+
+  it("ends an Edit whose agent went away, and lets one that runs be closed", async () => {
+    const { c, turn, detach } = await drive();
+    await edit(2);
+    await turn.starts();
+    expect(within(strip()!).getByRole("button", { name: "Close" })).toBeTruthy();
+    await detach();
+    expect(strip()!.textContent).toContain("Stopped before it finished. No change to this file");
+    c.dispose();
+  });
+
+  it("sees an Edit through while another session is on screen", async () => {
+    const { c, turn, write, listed } = await drive();
+    await edit(2);
+    await turn.starts();
+    await listed({ status: "in_progress", live: true });
+    await click(button("New session"));
+    expect(strip()).not.toBeNull();
+    await write("one\n2\nthree\nfour\n");
+    expect(strip()!.textContent).toContain("Working on");
+    await listed({ status: "pending_review", live: true });
+    expect(strip()!.textContent).toContain("Changed since you asked");
+    c.dispose();
+  });
+
+  it("says the lines are back when the person put them back", async () => {
+    const { c, turn, write } = await drive();
+    await edit(2);
+    await turn.starts();
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await write("one\ntwo\nthree\nfour\n");
+    expect(strip()!.textContent).toContain("The lines are back as they were.");
+    c.dispose();
+  });
+
+  it("judges the result by the file as the turn left it, however late that is read", async () => {
+    const { c, file, turn } = await drive();
+    await edit(2);
+    await turn.starts();
+    // Written, and the feed has not said so yet.
+    file.content = "one\n2\nthree\nfour\n";
+    file.etag++;
+    await turn.ends();
+    expect(strip()!.textContent).toContain("Changed since you asked");
+    c.dispose();
+  });
+
+  it("holds Undo while typing is not saved", async () => {
+    const { t, c, turn, write } = await drive();
+    await edit(2);
+    await turn.starts();
+    typeCode(CODE, "!", 3);
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await click(within(screen.getByTestId("agent-edit-banner")).getByRole("button", { name: /^Keep/ }));
+    await click(button("Undo"));
+    expect(writes(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("leaves the caret where it was once a proposal is answered", async () => {
+    const { c, turn, event } = await drive({ prepare: respond });
+    await turn.starts();
+    caretTo(CODE, 4);
+    await event("agent.request", request());
+    await event("agent.request_resolved", { request_id: "r1" });
+    expect(codeView(CODE).state.doc.lineAt(codeView(CODE).state.selection.main.head).number).toBe(4);
+    c.dispose();
+  });
+
+  it("goes on following after an answer on the strip", async () => {
+    const { c, turn, event } = await drive({ prepare: respond });
+    await message();
+    await turn.starts();
+    await event("agent.request", request());
+    const allow = within(screen.getByRole("region", { name: "Approval" })).getByRole("button", { name: "Allow" });
+    fireEvent.pointerDown(allow);
+    await click(allow);
+    expect(button("Follow Claude Code").getAttribute("aria-pressed")).toBe("true");
+    c.dispose();
+  });
+
+  it("says where the lines are once the typing over them is saved", async () => {
+    const { t, c } = await drive({ patch: OLD });
+    typeCode(CODE, "zero\n", 0);
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    selectLines(CHANGES, 4, 4);
+    await press({ key: "i", ...MOD });
+    await say("Make it so");
+    expect(sent(t)[0][0].text).toContain("`a.txt`, line 4:\n\n```txt\nthree");
+    c.dispose();
+  });
+
+  it("does not offer lines again that the agent changed after they were sent", async () => {
+    const { c, write } = await drive();
+    selectLines(CODE, 2, 2);
+    await click(button("Remove a.txt:2"));
+    await write("one\ntwo!\nthree\nfour\n");
+    expect(screen.queryByTestId("selected-lines")).toBeNull();
+    c.dispose();
+  });
+
+  it("says the change is on the code only while it is, and shows it over typing when the card is asked", async () => {
+    const { c, turn, event } = await drive({ prepare: respond });
+    await turn.starts();
+    typeCode(CODE, "!", 3);
+    await event("agent.request", request());
+    const card = within(screen.getByTestId("request-card"));
+    expect(card.getByTestId("permission-tool")).toBeTruthy();
+    await click(card.getByRole("button", { name: "Show the change" }));
+    expect(codeView(CHANGES)).toBeTruthy();
+    expect(screen.getByTestId("request-card").textContent).toContain("The change is on the code.");
+    c.dispose();
+  });
+
+  it("stops for a file opened by hand that Follow had been to", async () => {
+    const { c, turn, event } = await drive();
+    await message();
+    await turn.starts();
+    await event("agent.tool_call", editCall("b.txt"));
+    await click(nav().getByText("a.txt"));
+    await turn.ends();
+    await message();
+    await turn.starts("m2");
+    expect(button("Follow Claude Code").getAttribute("aria-pressed")).toBe("true");
+    await click(nav().getByText("b.txt"));
+    expect(button("Follow Claude Code").getAttribute("aria-pressed")).toBe("false");
+    c.dispose();
+  });
+
+  it("keeps an Edit with its file when that is renamed", async () => {
+    const { c, turn, write } = await drive();
+    await edit(2);
+    await turn.starts();
+    act(() => moveRequests(c, "w2", (path) => (path === "a.txt" ? "z.txt" : null)));
+    expect(strip()).toBeNull();
+    act(() => moveRequests(c, "w2", (path) => (path === "z.txt" ? "a.txt" : null)));
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    expect(strip()!.textContent).toContain("Changed since you asked");
+    c.dispose();
+  });
+
+  it("has no bar over a proposal's lines", async () => {
+    const { c, turn, event, write } = await drive({ prepare: respond });
+    await edit(2);
+    await turn.starts();
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    selectLines(CHANGES, 1, 1);
+    expect(bar()).toBeTruthy();
+    await turn.starts("m2");
+    await event("agent.request", request([{ path: "a.txt", old_text: "three", new_text: "3" }]));
+    selectLines(CHANGES, 1, 1);
+    expect(bar()).toBeNull();
+    c.dispose();
+  });
+
+  it("leaves focus in the Explorer's drawer when the agent goes to another file", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 800 });
+    const { c, turn, event } = await drive();
+    await message();
+    await turn.starts();
+    await click(screen.getByRole("tab", { name: /^Search/ }));
+    await frame();
+    const field = within(screen.getByRole("dialog", { name: "Explorer" })).getAllByRole("textbox")[0]!;
+    field.focus();
+    await event("agent.tool_call", editCall("b.txt"));
+    await frame();
+    expect(document.activeElement).toBe(field);
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
     c.dispose();
   });
 });

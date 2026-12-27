@@ -49,3 +49,9 @@ export function proposalLines(file: string | null, proposal: Proposal): FileLine
   if (proposal.kind === "placed") return lineDiff(file ?? "", proposal.text);
   return proposal.diffs.flatMap((d) => lineDiff(d.old_text ?? "", d.new_text ?? "").map((l) => ({ ...l, old: null, new: null })));
 }
+
+/** What else a request would do that no file of the worktree shows: edits outside it, and a command. */
+export function besides(request: AgentRequest | null | undefined, workspace: Pick<WorkspaceInfo, "display_path" | "name">): number {
+  if (request?.kind !== "permission" || !request.tool) return 0;
+  return request.tool.diffs.filter((d) => !fileOf(d, workspace)).length + (request.tool.command ? 1 : 0);
+}

@@ -2131,7 +2131,7 @@ function Composer(props: {
       setText("");
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
-      if (lines && props.workspaceId) letLinesGo(props.workspaceId, lines);
+      if (lines && props.workspaceId) letLinesGo(props.workspaceId);
     } catch (e) {
       // The Host lost the draft the start named (`not_found`) or a start already took it (`invalid_input`, say
       // one it finished after the client gave up): the files go up again, to a new draft.
@@ -2236,7 +2236,7 @@ function Composer(props: {
                     <PageBlockChip
                       block={{ id: "lines", kind: "lines", label: reference(selected), text: linesText(selected) }}
                       disabled={sending}
-                      onRemove={() => props.workspaceId && letLinesGo(props.workspaceId, selected)}
+                      onRemove={() => props.workspaceId && letLinesGo(props.workspaceId)}
                     />
                   )}
                   {handed.map((b) => (

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { MergeView } from "@codemirror/merge";
 import { Compartment, EditorState, Facet, type Extension } from "@codemirror/state";
-import { EditorView, type KeyBinding } from "@codemirror/view";
+import { EditorView, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import type { FindMatch } from "@zwiim/preview";
 import { revealStep, type FileLine } from "@zwiim/sdk";
 import { basename } from "@/lib/diff";
@@ -11,7 +11,8 @@ import { wordHighlights } from "@/panels/diff/word-diff";
 import { useLineColors } from "@/panels/FileChanges";
 import { WORD_ADDED, WORD_REMOVED } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
-import { driving, isDragging, pickedLines, setBox, setGap, type Drive } from "../drive/attach";
+import { driving, isDragging, pickedLines, pickNumber, setBox, setGap, type Drive } from "../drive/attach";
+import { handFocusOn, takeFocus } from "./focus";
 import { setColors, type LineColors } from "./colors";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
@@ -26,6 +27,19 @@ const LOOK: Record<Row["kind"], LineLook> = {
   ctx: {},
   fold: { text: "bg-muted text-muted-foreground cursor-pointer hover:text-foreground", number: "bg-muted" },
 };
+
+/** A place in a line of the comparison. */
+interface Spot {
+  i: number;
+  column: number;
+}
+/** What was selected on a side, as lines of the comparison it was selected in. */
+interface Chosen {
+  side: number;
+  lines: readonly FileLine[];
+  anchor: Spot;
+  head: Spot;
+}
 
 /** The rows a view draws, one for each of its lines. */
 const viewRows = Facet.define<readonly Row[], readonly Row[]>({ combine: (all) => all[0] ?? [] });
@@ -163,7 +177,8 @@ export function CodeChanges({
     now.current.onCaret?.(line, column);
   };
   /** Say which lines of the comparison are selected in `v`: a fold has all of its lines. */
-  const pick = (v: EditorView) => {
+  const pick = (v: EditorView, u?: ViewUpdate) => {
+    const number = pickNumber(u);
     const own = v.state.facet(viewRows);
     const [a, b] = pickedLines(v.state).map((n) => own[n - 1]);
     if (!a || !b || !now.current.drive || isDragging(v.state)) return;
@@ -176,6 +191,7 @@ export function CodeChanges({
       to: Math.max(from, lineOfIndex(all, last)),
       rows: all.slice(a.i, last + 1).filter((l) => l.kind !== hidden),
       caret: v.state.selection.main.empty,
+      n: number,
     });
   };
   /** Put each view's caret on line `i` of the comparison. */
@@ -264,14 +280,15 @@ export function CodeChanges({
         for (const other of views.current)
           if (other !== u.view && !other.state.selection.main.empty) other.dispatch({ selection: { anchor: other.state.selection.main.head } });
       }
-      if ((u.selectionSet || u.docChanged || (isDragging(u.startState) && !isDragging(u.state))) && u.view === (views.current[side.current] ?? views.current.at(-1))) pick(u.view);
+      if ((u.selectionSet || u.docChanged || (isDragging(u.startState) && !isDragging(u.state))) && u.view === (views.current[side.current] ?? views.current.at(-1))) pick(u.view, u);
     }),
   ];
 
   // One column is one view for as long as it is shown; the two sides are made again for new rows, where the person was.
-  const kept = useRef<{ split: boolean; scroll: number; focus: number } | null>(null);
+  const kept = useRef<{ split: boolean; scroll: number; focus: number; chosen: Chosen | null } | null>(null);
   useLayoutEffect(() => {
     now.current = { ...now.current, rows, lines };
+    const drawnLines = lines;
     let scroller: HTMLElement;
     let end: () => void;
     if (split) {
@@ -296,7 +313,21 @@ export function CodeChanges({
     const last = views.current[views.current.length - 1]!;
     const { i, column } = spotNow();
     caretOn(i, column);
-    pick(last);
+    // What was selected on one side is selected there again.
+    const chosen = kept.current?.split === split ? kept.current.chosen : null;
+    const again = chosen && views.current[chosen.side];
+    if (again) {
+      const carry = carryIndex(chosen.lines, lines);
+      const at = ({ i, column }: Spot) => {
+        const own = again.state.facet(viewRows);
+        const line = lineIn(again.state, rowAt(own, carry(i) ?? Math.min(i, lines.length - 1)) + 1);
+        return Math.min(line.from + column - 1, line.to);
+      };
+      side.current = chosen.side;
+      again.dispatch({ selection: { anchor: at(chosen.anchor), head: at(chosen.head) } });
+    }
+    pick(again || last);
+    takeFocus(last);
     // The caret's line is what is on screen.
     if (place.current) place.current = { ...place.current, top: 0 };
     // Another layout has other heights: it opens on the caret.
@@ -313,7 +344,16 @@ export function CodeChanges({
     scroller.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       scroller.removeEventListener("scroll", scrolled);
-      kept.current = { split, scroll: scroller.scrollTop, focus: views.current.findIndex((v) => v.hasFocus) };
+      const { drive: held } = now.current;
+      if (held?.box.contains(document.activeElement)) held.wanted.current = true;
+      if (!views.current.some((v) => v.hasFocus && v !== views.current.at(-1))) handFocusOn(views.current.at(-1)!);
+      const n = views.current.findIndex((v) => !v.state.selection.main.empty);
+      const from = views.current[n];
+      const spotOf = (offset: number): Spot => ({ i: rowOn(from!.state, offset)?.i ?? 0, column: offset - from!.state.doc.lineAt(offset).from + 1 });
+      const chosen = from
+        ? { side: n, lines: drawnLines, anchor: spotOf(from.state.selection.main.anchor), head: spotOf(from.state.selection.main.head) }
+        : null;
+      kept.current = { chosen, split, scroll: scroller.scrollTop, focus: views.current.findIndex((v) => v.hasFocus) };
       end();
       views.current = [];
     };

@@ -2,7 +2,7 @@
 // what is different when its turn ends is the result. One per file, in this window only.
 
 import { useSyncExternalStore } from "react";
-import { ZwiimClientError, type HostController } from "@zwiim/sdk";
+import { isSessionWorking, ZwiimClientError, type HostController } from "@zwiim/sdk";
 import { editedFiles } from "./follow";
 import { rebase } from "./merge";
 import type { Sent } from "./send";
@@ -33,6 +33,8 @@ interface Watch {
   message: string | null;
   begun: boolean;
   others: Set<string>;
+  /** The copy is an earlier Edit's, not settled yet: both are one change to take back. */
+  shared: boolean;
   gone?: ReturnType<typeof setTimeout>;
 }
 
@@ -106,19 +108,21 @@ export async function requestEdit(
   const { outcome, id } = await send();
   const { text, ...rest } = ask;
   const earlier = requests.get(keyOf(ask.workspaceId, ask.path));
+  // Asked again before the last was kept or undone: the file without either is what Undo goes back to.
+  const base = !earlier || (earlier.state === "queued" && !watches.get(earlier.n)?.shared) ? null : earlier.state === "done" ? without(earlier, content) : earlier.before;
+  const others = new Set(earlier ? watches.get(earlier.n)?.others : []);
   const r: EditRequest = {
     ...rest,
     n: ++count,
     state: outcome === "queued" ? "queued" : "working",
-    // Asked again before the first is done, both are one change to take back.
-    before: earlier?.state === "working" ? earlier.before : content,
+    before: base ?? content,
     after: null,
     cut: null,
     others: 0,
   };
   if (earlier) dropRequest(controller, earlier);
   requests.set(keyOf(r.workspaceId, r.path), r);
-  watches.set(r.n, { text, message: outcome === "queued" ? null : id, begun: outcome === "steered", others: new Set() });
+  watches.set(r.n, { text, message: outcome === "queued" ? null : id, begun: outcome === "steered", others, shared: base !== null });
   asked.stop ??= controller.store.subscribe(() => watch(controller));
   tell(asked);
   watch(controller);
@@ -141,33 +145,41 @@ function watch(controller: HostController): void {
 function waitInQueue(controller: HostController, r: EditRequest, w: Watch): void {
   const asked = askedOf(controller);
   const { sessions, sessionsByWorkspace } = controller.store.getState();
+  const view = sessions[r.sessionId];
   const queue = sessionsByWorkspace[r.workspaceId]?.find((s) => s.session_id === r.sessionId)?.follow_ups ?? [];
   // The Host sends it under its place in the queue, not under the id we gave.
   w.message ??= queue.filter((f) => f.text === w.text).at(-1)?.follow_up_id ?? null;
-  const sent = sessions[r.sessionId]?.live.userMessage;
+  const sent = view?.live.userMessage;
   if (!w.message) {
     // It may have gone out before the queue was seen.
     if (sent?.blocks.some((b) => b.type === "text" && b.text === w.text)) w.message = sent.message_id;
     else return;
   }
-  if (sent?.message_id === w.message) {
+  const queued = queue.some((f) => f.follow_up_id === w.message);
+  // With its session not on screen, leaving the queue is all that is seen of it going out.
+  if (sent?.message_id === w.message || (!view && !queued)) {
     if (w.gone) clearTimeout(w.gone);
     w.begun = true;
     put(asked, r, { state: "working" });
+    if (w.shared) return;
     // The file as it is now that the agent sets out: what waited before it may have changed it.
     void read(controller, r).then(
       (file) => put(asked, r, { before: file.content }),
       () => put(asked, r, { before: null }),
     );
-  } else if (!queue.some((f) => f.follow_up_id === w.message)) w.gone ??= setTimeout(() => dropRequest(controller, r), LEFT_QUEUE_MS);
+  } else if (!queued && view?.attach === "live") w.gone ??= setTimeout(() => dropRequest(controller, r), LEFT_QUEUE_MS);
 }
 
 function untilDone(controller: HostController, r: EditRequest, w: Watch): void {
   const state = controller.store.getState();
   const view = state.sessions[r.sessionId];
-  if (!view || view.attach !== "live") return;
+  const summary = state.sessionsByWorkspace[r.workspaceId]?.find((s) => s.session_id === r.sessionId);
+  // On its way back to the Host: it says how things are once it is.
+  if (view?.attach === "attaching" || view?.attach === "idle") return;
+  // Not on screen, or its agent gone, the session's summary is what there is to go by.
+  const running = view?.attach === "live" ? view.agentStatus === "prompting" : !!summary && isSessionWorking(summary);
   const workspace = state.workspaces?.find((x) => x.workspace_id === r.workspaceId);
-  if (view.agentStatus === "prompting") {
+  if (running) {
     w.begun = true;
     if (workspace) for (const path of editedFiles(view, workspace)) w.others.add(path);
     return;
@@ -175,7 +187,7 @@ function untilDone(controller: HostController, r: EditRequest, w: Watch): void {
   if (!w.begun) return;
   askedOf(controller).watches.delete(r.n);
   w.others.delete(r.path);
-  const cut = view.lastError ? "failed" : view.lastStopReason === "cancelled" ? "stopped" : null;
+  const cut = view?.lastError ? "failed" : view?.lastStopReason === "cancelled" || view?.attach === "detached" ? "stopped" : null;
   const done = { state: "done" as const, cut: cut as EditRequest["cut"], others: w.others.size };
   void read(controller, r).then(
     (file) => put(askedOf(controller), r, { ...done, after: file.content }),
@@ -187,7 +199,8 @@ function untilDone(controller: HostController, r: EditRequest, w: Watch): void {
 export function savedMeanwhile(controller: HostController, workspaceId: string, path: string, from: string, to: string): void {
   const asked = askedOf(controller);
   const r = asked.requests.get(keyOf(workspaceId, path));
-  if (r?.state === "working" && r.before !== null) put(asked, r, { before: rebase(from, to, r.before) });
+  const w = r && asked.watches.get(r.n);
+  if (r && (r.state === "working" || w?.shared) && r.before !== null) put(asked, r, { before: rebase(from, to, r.before) });
 }
 
 /** `file` without the agent's lines; null when they changed again since, or were never told apart. */
@@ -210,4 +223,16 @@ export async function undoRequest(controller: HostController, r: EditRequest): P
       if (again || !(e instanceof ZwiimClientError) || e.code !== "file_changed") throw e;
     }
   }
+}
+
+/** A file, or a folder, was renamed: the requests on it follow. */
+export function moveRequests(controller: HostController, workspaceId: string, moved: (path: string) => string | null): void {
+  const asked = askedOf(controller);
+  for (const [key, r] of [...asked.requests]) {
+    const path = r.workspaceId === workspaceId ? moved(r.path) : null;
+    if (path === null) continue;
+    asked.requests.delete(key);
+    asked.requests.set(keyOf(workspaceId, path), { ...r, path });
+  }
+  tell(asked);
 }

@@ -155,6 +155,8 @@ function useAnswerKeys({
       if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
       // Only from the session the card asks in (or nothing focused): never from another panel.
       if (target && target !== document.body && !target.closest("[data-answer-keys]")) return;
+      // In the Editor nothing focused is most often code that just went from under the caret: a key meant for it is no answer.
+      if ((!target || target === document.body) && document.querySelector("[data-editor-area]")) return;
       const { count, pick, enter, escape } = latest.current;
       const at = buttons.current.findIndex((b) => b !== null && b === target);
       const n = Number(e.key);

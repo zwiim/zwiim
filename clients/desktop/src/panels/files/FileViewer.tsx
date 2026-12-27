@@ -31,9 +31,11 @@ import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
+import { toDoc } from "../editor/code/text";
 import { focusOn } from "../editor/code/focus";
 import { hasSides, sameLines } from "../editor/code/rows";
-import { fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
+import { movedLine } from "../editor/drive/merge";
+import { besides, fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
 import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
@@ -374,10 +376,11 @@ export function FileView({
   // An Edit asked for from these lines: once its turn is over, what it did shows in place of the file.
   const asked = useEditRequest(controller, workspaceId, path);
   const request = code && !conflict ? asked : null;
+  const [settledFor, setSettledFor] = useState(0);
   const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
   const undoLines = useMemo(
-    () => (undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
-    [undone, read],
+    () => (settledFor === asked?.n && undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
+    [undone, read, settledFor, asked],
   );
   const [undoing, setUndoing] = useState(false);
   // An edit the agent asks leave to make here, drawn on the file as it is on disk.
@@ -393,6 +396,7 @@ export function FileView({
     const diffs = proposing.tool!.diffs.filter((d) => fileOf(d, workspace) === path);
     const placed = unread ? ({ kind: "apart", diffs } as const) : proposalFor(proposalOver, diffs);
     return {
+      testId: "file-proposal",
       lines: proposalLines(proposalOver, placed),
       note: placed.kind === "apart" ? "Shown apart: these lines were not found once in the file" : undefined,
     };
@@ -415,7 +419,37 @@ export function FileView({
           },
         }
       : null;
-  const over = !looking ? null : (proposal ?? { lines: undoLines!, note: undefined });
+  // Another reading place than the file's own: closing it leaves the person where they were.
+  const overPlace = useRef<Place | null>(null);
+  const drawnFor = useRef<string | null>(null);
+  if (looking && drawnFor.current !== arrived) overPlace.current = null;
+  drawnFor.current = looking ? arrived : null;
+  const showAsked = driveTo?.showAsked ?? 0;
+  const shownAsked = useRef(showAsked);
+  useEffect(() => {
+    if (shownAsked.current === showAsked) return;
+    shownAsked.current = showAsked;
+    if (active && proposal && !looking) looks?.onShow(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAsked]);
+  const drawnProposal = active && looking && proposal ? proposing!.request_id : null;
+  useEffect(() => {
+    if (!drawnProposal || !driveTo) return;
+    driveTo.onProposal(drawnProposal);
+    return () => driveTo.onProposal(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawnProposal]);
+  // The turn ended, maybe before the file was read again: what is said of it waits for that.
+  const doneN = asked?.state === "done" ? asked.n : 0;
+  useEffect(() => {
+    if (!doneN) return;
+    let live = true;
+    void refresh().then(() => live && setSettledFor(doneN));
+    return () => {
+      live = false;
+    };
+  }, [doneN, refresh]);
+  const over = !looking ? null : (proposal ?? { testId: "file-result", lines: undoLines!, note: undefined });
 
   const { comparing } = conflictActions;
   const compareLines = useMemo(
@@ -618,6 +652,8 @@ export function FileView({
     open: ask,
     setOpen: setAsk,
     save: dirty && !sheetEdit ? save : null,
+    // Changes shows the file as it is on disk; the typing about to be saved moves its lines.
+    moved: (line) => (comparison && !compareLines && textEdit ? movedLine(toDoc(textEdit.source), toDoc(textEdit.text), line) : line),
     focusCode,
   });
 
@@ -663,7 +699,8 @@ export function FileView({
   const [changedTo, setChangedTo] = useState<{ line: number; n: number; openAt?: number } | null>(null);
   const caughtUp = !isGitRepo || inStep;
   useEffect(() => {
-    if (!follow || !active || !flash || !caughtUp) return;
+    // Someone asking about lines, or typing, is not moved off them.
+    if (!follow || !active || !flash || !caughtUp || ask || dirty) return;
     setChangedTo({ line: Math.min(...flash.lines) + 1, n: goToOf(`flash-${++flashes}`), openAt: openAt?.n });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flash, caughtUp]);
@@ -688,7 +725,7 @@ export function FileView({
           book={false}
           lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
           editable={null}
-          place={place}
+          place={overPlace}
           code={codeBody}
           drive={proposal ? null : drive}
         />
@@ -897,10 +934,11 @@ export function FileView({
           files={toChange}
           path={path}
           look={looks}
+          besides={workspace ? besides(proposing, workspace) : 0}
           onNext={(next) => driveTo!.onOpen(next)}
         />
       )}
-      {request && !proposing && <RequestStrip look={looks} request={request} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
+      {request && !proposing && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}
@@ -959,7 +997,7 @@ export function FileView({
           {openError}
         </p>
       )}
-      <div ref={content} className="flex min-h-0 flex-1 flex-col">
+      <div ref={content} data-file-body="" className="flex min-h-0 flex-1 flex-col">
         {body()}
         {lineBox}
       </div>
