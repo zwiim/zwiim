@@ -32,11 +32,12 @@ import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
 import { hasSides, sameLines } from "../editor/code/rows";
-import { LINE_BOX, useSelectionBox, type DriveTo } from "../editor/drive/SelectionBox";
+import { fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
+import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
-import { RequestStrip } from "../editor/drive/DriveStrip";
+import { ProposalStrip, RequestStrip, type Look } from "../editor/drive/DriveStrip";
 import { dropRequest, savedMeanwhile, undoRequest, useEditRequest, without } from "../editor/drive/requests";
 import { ConflictBanner, useConflict } from "./conflict";
 import type { Place } from "./place";
@@ -60,6 +61,14 @@ export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
 
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+
+/** Numbers for what takes a file's place, a line to go to each: below any `OpenAt`'s. */
+const goTos = new Map<string, number>();
+function goToOf(key: string): number {
+  let n = goTos.get(key);
+  if (n === undefined) goTos.set(key, (n = -1 - goTos.size));
+  return n;
+}
 
 /** The line that is now where lines were only taken out. */
 function firstAfter(lines: readonly FileLine[]): number {
@@ -355,23 +364,59 @@ export function FileView({
     }
   }
 
+  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
+  const onDisk = conflict?.theirs ?? read;
   // An Edit asked for from these lines: once its turn is over, what it did shows in place of the file.
   const asked = useEditRequest(controller, workspaceId, path);
-  const request = code && !dirty && !conflict ? asked : null;
+  const request = code && !conflict ? asked : null;
   const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
-  const resultLines = useMemo(
+  const undoLines = useMemo(
     () => (undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
     [undone, read],
   );
   const [undoing, setUndoing] = useState(false);
+  // An edit the agent asks leave to make here, drawn on the file as it is on disk.
+  const pending = useHost((s) => (code && driveTo?.sessionId ? s.sessions[driveTo.sessionId]?.pendingRequest : null));
+  const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId));
+  const toChange = useMemo(() => (workspace ? proposedFiles(pending, workspace) : []), [pending, workspace]);
+  const proposing = pending?.kind === "permission" && toChange.includes(path) ? pending : null;
+  // Not text, or too large to be read whole, its place cannot be found.
+  const unread = kind !== "text" || !!partial;
+  const proposalOver = onDisk ? onDisk.content : failure || unread ? null : undefined;
+  const proposal = useMemo(() => {
+    if (!proposing || proposalOver === undefined || !workspace) return null;
+    const diffs = proposing.tool!.diffs.filter((d) => fileOf(d, workspace) === path);
+    const placed = unread ? ({ kind: "apart", diffs } as const) : proposalFor(proposalOver, diffs);
+    return {
+      lines: proposalLines(proposalOver, placed),
+      note: placed.kind === "apart" ? "Shown apart: these lines were not found once in the file" : undefined,
+    };
+  }, [proposing, proposalOver, workspace, path, unread]);
+
+  // It takes the file's place as it comes, unless the person is typing or asking there: then they say when.
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const arrived = proposal ? proposing!.request_id : undoLines ? `edit-${asked!.n}` : null;
+  const [look, setLook] = useState<{ at: string; shown: boolean; waited: boolean } | null>(null);
+  const calm = !dirty && !ask;
+  if (arrived && look?.at !== arrived) setLook({ at: arrived, shown: calm, waited: !calm });
+  const looking = !!arrived && look?.at === arrived && look.shown;
+  const looks: Look | null =
+    arrived && look?.at === arrived && look.waited
+      ? {
+          shown: look.shown,
+          onShow: (shown) => {
+            if (shown) setAsk(null);
+            setLook({ at: arrived, shown, waited: true });
+          },
+        }
+      : null;
+  const over = !looking ? null : (proposal ?? { lines: undoLines!, note: undefined });
 
   const { comparing } = conflictActions;
   const compareLines = useMemo(
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
-  const onDisk = conflict?.theirs ?? read;
   const changesRead = useMemo(() => {
     if (gone) return fullFile(gone.patch, null);
     return view === "changes" && diff?.file && onDisk
@@ -386,7 +431,7 @@ export function FileView({
     code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
   reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
-  const comparison = code ? (resultLines ?? compareLines ?? changesLines) : null;
+  const comparison = code ? (over?.lines ?? compareLines ?? changesLines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
@@ -559,11 +604,14 @@ export function FileView({
   const { drive, ui: lineBox } = useSelectionBox({
     code,
     to: driveTo,
-    on: active && (!!comparison || (text !== null && !preview)),
+    // Lines that are not written yet are answered, not asked about.
+    on: active && !(looking && proposal) && (!!comparison || (text !== null && !preview)),
     workspaceId,
     path,
     // Your typing is what Compare draws; the file's changes are of what is on disk.
-    saved: comparison ? !compareLines : !dirty,
+    saved: comparison ? !!over || !compareLines : !dirty,
+    open: ask,
+    setOpen: setAsk,
     save: dirty && !sheetEdit ? save : null,
     focusCode,
   });
@@ -607,10 +655,10 @@ export function FileView({
   }, [beyond]);
   const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
   const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
-  const shownResult = resultLines && {
-    lines: resultLines,
+  const shownResult = over && {
+    ...over,
     // It opens on the first line that changed; its number is unlike any `OpenAt`'s.
-    goTo: { line: resultLines.find((l) => l.kind !== "ctx")?.new ?? firstAfter(resultLines), n: -asked!.n },
+    goTo: { line: over.lines.find((l) => l.kind !== "ctx")?.new ?? firstAfter(over.lines), n: goToOf(arrived!) },
   };
   const body = () => {
     if (shownResult)
@@ -619,7 +667,7 @@ export function FileView({
           path={path}
           text=""
           layout={shownLayout}
-          result={shownResult.lines}
+          result={shownResult}
           compare={null}
           changes={null}
           markdown={null}
@@ -628,7 +676,7 @@ export function FileView({
           editable={null}
           place={place}
           code={codeBody}
-          drive={drive}
+          drive={proposal ? null : drive}
         />
       );
     if (gone && changesLines?.length)
@@ -827,7 +875,17 @@ export function FileView({
           }}
         />
       </div>
-      {request && <RequestStrip request={request} lines={resultLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
+      {proposing && (
+        <ProposalStrip
+          sessionId={driveTo!.sessionId!}
+          request={proposing}
+          files={toChange}
+          path={path}
+          look={looks}
+          onNext={(next) => driveTo!.onOpen(next)}
+        />
+      )}
+      {request && !proposing && <RequestStrip look={looks} request={request} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}

@@ -4,6 +4,7 @@ import type { AgentRequest, ConnectorApprovalDecision, PermissionTool, RequestAn
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { SHOW_THE_CHANGE } from "@/constants";
 import { errorMessage } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
 
@@ -16,6 +17,7 @@ export function RequestCard({
   onAnswer,
   disabled = false,
   handOff = false,
+  onShowChange,
 }: {
   request: AgentRequest;
   onAnswer(answer: RequestAnswer): Promise<void>;
@@ -23,6 +25,8 @@ export function RequestCard({
   disabled?: boolean;
   /** The Host can continue a plan in a new session (`session.plan_hand_off`). */
   handOff?: boolean;
+  /** Shows the files it would change on the code itself (the Editor); absent where that cannot be. */
+  onShowChange?(): void;
 }) {
   /** The answer being sent: its button shows a spinner. */
   const [sending, setSending] = useState<string | null>(null);
@@ -87,6 +91,11 @@ export function RequestCard({
                 {o.name}
               </Button>
             ))}
+            {onShowChange && (
+              <Button size="sm" variant="ghost" onClick={onShowChange}>
+                {SHOW_THE_CHANGE}
+              </Button>
+            )}
           </div>
         </>
       )}

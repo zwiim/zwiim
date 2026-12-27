@@ -6,6 +6,8 @@ import type { Lines } from "./lines";
 const selected = new Map<string, Lines>();
 /** The lines last sent, or taken out of the message, by worktree: they are not offered again while they stay selected. */
 const letGo = new Map<string, string>();
+/** The worktrees whose Editor has a box open under its lines. */
+const asking = new Set<string>();
 const listeners = new Set<() => void>();
 const keys = new WeakMap<Lines, string>();
 /** The same for the same lines, wherever they moved to in the file. */
@@ -43,4 +45,11 @@ export function useSelected(workspaceId: string | null | undefined): Lines | nul
       return lines && letGo.get(workspaceId!) !== key(lines) ? lines : null;
     },
   );
+}
+
+/** A box is open under the lines: what is on screen stays there. */
+export const isAsking = (workspaceId: string): boolean => asking.has(workspaceId);
+export function setAsking(workspaceId: string, on: boolean): void {
+  if (on) asking.add(workspaceId);
+  else asking.delete(workspaceId);
 }

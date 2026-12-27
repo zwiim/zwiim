@@ -532,3 +532,183 @@ describe("editing lines", () => {
     c.dispose();
   });
 });
+
+describe("approving an edit on the code", () => {
+  const PROPOSED = "Changes to a.txt";
+  const region = () => screen.queryByRole("region", { name: "Approval" });
+  const inRegion = (name: string | RegExp) => within(region()!).getByRole("button", { name });
+  const answers = (t: FakeTransport) => t.calls.filter((c) => c.op === "session.respond").map((c) => c.params.answer);
+  const request = (diffs = [{ path: "a.txt", old_text: "two" as string | null, new_text: "2" }], request_id = "r1") => ({
+    kind: "permission",
+    request_id,
+    title: "Edit a.txt",
+    tool: { tool_call_id: "1", kind: "edit", text: null, diffs, command: null },
+    plan_markdown: null,
+    options: [
+      { option_id: "once", name: "Allow", kind: "allow_once" },
+      { option_id: "all", name: "Always allow", kind: "allow_always" },
+      { option_id: "no", name: "Reject", kind: "reject_once" },
+    ],
+  });
+  const respond = { prepare: (t: FakeTransport) => void (t.handlers["session.respond"] = () => ({})) };
+
+  it("opens the file with the change drawn, and says nothing is written yet", async () => {
+    const { t, c, turn, event } = await drive({ prepare: (t) => (t.handlers["session.respond"] = () => ({})) });
+    await turn.starts();
+    await click(button("Close a.txt"));
+    await event("agent.request", request());
+    expect(region()!.textContent).toContain("Claude Code wants to change this file. Nothing is written yet.");
+    expect(within(region()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow", "Always allow", "Reject"]);
+    expect(codeView(PROPOSED).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    expect(screen.getByTestId("request-card")).toBeTruthy();
+    await click(inRegion("Allow"));
+    expect(answers(t)).toEqual([{ option_id: "once" }]);
+    c.dispose();
+  });
+
+  it("answers once, from the strip or the card", async () => {
+    let done = () => {};
+    const { t, c, turn, event } = await drive({
+      prepare: (t) => (t.handlers["session.respond"] = () => new Promise((ok) => (done = () => ok({})))),
+    });
+    await turn.starts();
+    await event("agent.request", request());
+    await click(inRegion("Allow"));
+    await click(within(screen.getByTestId("request-card")).getByRole("button", { name: "Reject" }));
+    await click(inRegion("Reject"));
+    expect(answers(t)).toEqual([{ option_id: "once" }]);
+    await act(async () => done());
+    await tick();
+    expect(screen.getByTestId("approval-receipt").textContent).toContain("Allowed");
+    c.dispose();
+  });
+
+  it("says why when an answer fails, and takes another", async () => {
+    const { t, c, turn, event } = await drive({
+      prepare: (t) => {
+        t.handlers["session.respond"] = () => {
+          throw new Error("gone");
+        };
+      },
+    });
+    await turn.starts();
+    await event("agent.request", request());
+    await click(inRegion("Allow"));
+    expect(within(region()!).getByRole("alert").textContent).toContain("gone");
+    await click(inRegion("Reject"));
+    expect(answers(t)).toHaveLength(2);
+    c.dispose();
+  });
+
+  it("goes back to the file when it is answered elsewhere", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await event("agent.request", request());
+    await event("agent.request_resolved", { request_id: "r1" });
+    expect(region()).toBeNull();
+    expect(codeText(CODE)).toBe("one\ntwo\nthree\nfour\n");
+    c.dispose();
+  });
+
+  it("draws one that cannot be placed as its own lines", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await event("agent.request", request([{ path: "a.txt", old_text: "t", new_text: "T" }]));
+    expect(codeView(PROPOSED).state.doc.toString()).toBe("t\nT");
+    expect(screen.getByText("Shown apart: these lines were not found once in the file")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("shows a new file that is not on disk yet", async () => {
+    const { c, t, turn, event } = await drive(respond);
+    const read = t.handlers["files.read"]!;
+    t.handlers["files.read"] = (p) => {
+      if (p.path === "new.txt") throw new ZwiimClientError("not_found", "no such file");
+      return read(p);
+    };
+    await turn.starts();
+    await event("agent.request", request([{ path: "new.txt", old_text: null, new_text: "hi\n" }]));
+    expect(codeView("Changes to new.txt").state.doc.toString()).toBe("hi");
+    c.dispose();
+  });
+
+  it("steps through an approval of several files", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await event("agent.request", request([{ path: "a.txt", old_text: "two", new_text: "2" }, { path: "b.txt", old_text: "one", new_text: "1" }]));
+    expect(region()!.textContent).toContain("File 1 of 2");
+    await click(inRegion("Next file"));
+    expect(region()!.textContent).toContain("File 2 of 2");
+    expect(codeView("Changes to b.txt").state.doc.toString()).toBe("one\n1\ntwo\nthree\nfour");
+    c.dispose();
+  });
+
+  it("leaves unsaved typing on screen, and shows the change when asked", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    typeCode(CODE, "!", 3);
+    await event("agent.request", request());
+    expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
+    await click(inRegion("Show the change"));
+    expect(codeView(PROPOSED).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    await click(inRegion("Back to your typing"));
+    expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
+    c.dispose();
+  });
+
+  it("leaves another file with unsaved typing on screen; the card shows the change", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    typeCode(CODE, "!", 3);
+    await event("agent.request", request([{ path: "b.txt", old_text: "two", new_text: "2" }]));
+    expect(region()).toBeNull();
+    expect(codeText(CODE)).toContain("one!");
+    await click(within(screen.getByTestId("request-card")).getByRole("button", { name: "Show the change" }));
+    expect(codeView("Changes to b.txt").state.doc.toString()).toContain("2");
+    c.dispose();
+  });
+
+  it("does not take away an open box", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await askKey();
+    await event("agent.request", request());
+    expect(box()).toBeTruthy();
+    expect(document.activeElement).toBe(asked());
+    expect(inRegion("Show the change")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("leaves the browser tab showing", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await press({ key: "b", shiftKey: true, ...MOD });
+    await event("agent.request", request());
+    expect(region()).toBeNull();
+    await click(within(screen.getByTestId("request-card")).getByRole("button", { name: "Show the change" }));
+    expect(region()).toBeTruthy();
+    c.dispose();
+  });
+
+  it("does nothing for a command, or a file outside the worktree", async () => {
+    const { c, turn, event } = await drive(respond);
+    await turn.starts();
+    await event("agent.request", request([], "r1"));
+    expect(region()).toBeNull();
+    await event("agent.request", request([{ path: "<path>", old_text: "a", new_text: "b" }], "r2"));
+    expect(region()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show the change" })).toBeNull();
+    c.dispose();
+  });
+
+  it("does not take number keys in the code as an answer", async () => {
+    const { t, c, turn, event } = await drive(respond);
+    await turn.starts();
+    await event("agent.request", request());
+    act(() => codeView(PROPOSED).focus());
+    await press({ key: "1" });
+    await press({ key: "Enter" });
+    expect(answers(t)).toEqual([]);
+    c.dispose();
+  });
+});

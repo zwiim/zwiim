@@ -10,11 +10,11 @@ import { handToChat } from "@/lib/page-handoff";
 import { shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { Drive, Picked } from "./attach";
 import { linesName, linesText, reference, type Lines } from "./lines";
-import { letLinesGo, setSelected } from "./selection";
+import { letLinesGo, setAsking, setSelected } from "./selection";
 import { requestEdit } from "./requests";
 import { sendFromCode } from "./send";
 
-type Ask = "edit" | "ask" | "note";
+export type Ask = "edit" | "ask" | "note";
 const ASKS: Record<Ask, { label: string; go: string; hint: string; placeholder: string; keys: ShortcutId; icon: ReactNode }> = {
   edit: {
     label: "Edit",
@@ -52,6 +52,8 @@ export interface DriveTo {
   sessionId: string | null;
   /** A question went to it: its conversation shows. */
   onAsked(): void;
+  /** Show another file of the worktree, in its changes. */
+  onOpen(path: string): void;
 }
 
 /**
@@ -66,6 +68,8 @@ export function useSelectionBox({
   path,
   saved,
   save,
+  open,
+  setOpen,
   focusCode,
 }: {
   /** The file is in the Editor; else there is nothing of this. */
@@ -78,6 +82,9 @@ export function useSelectionBox({
   saved: boolean;
   /** Saves typing the file does not have yet, for the agent to find; false when it could not. Null with none. */
   save: (() => Promise<boolean>) | null;
+  /** What the box asks, while it is open. */
+  open: Ask | null;
+  setOpen(ask: Ask | null): void;
   focusCode(): void;
 }): { drive: Drive | null; ui: ReactNode } {
   const controller = useController();
@@ -85,7 +92,6 @@ export function useSelectionBox({
   const [bar] = useState(() => document.createElement("div"));
   const [box] = useState(() => document.createElement("div"));
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [open, setOpen] = useState<Ask | null>(null);
   // Kept when the box closes: Esc is not a way to lose what was typed.
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -115,10 +121,16 @@ export function useSelectionBox({
     setOpen(null);
     focusCode();
   };
+  const asking = on && has && !!open;
+  useEffect(() => {
+    if (!asking) return;
+    setAsking(workspaceId, true);
+    return () => setAsking(workspaceId, false);
+  }, [asking, workspaceId]);
   // Out of sight, it is not what the keys go to.
   useEffect(() => {
     if (!on || !has) setOpen(null);
-  }, [on, has]);
+  }, [on, has, setOpen]);
 
   async function go() {
     const say = text.trim();

@@ -120,6 +120,8 @@ import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { ColumnEdge } from "@/panels/editor/ColumnEdge";
+import { proposedFiles } from "@/panels/editor/drive/proposal";
+import { isAsking } from "@/panels/editor/drive/selection";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
@@ -821,6 +823,19 @@ export function Workbench({
     center.current?.focus();
     setExplorerDrawer(false);
   }
+
+  // An approval of an edit shows on the code it would change, unless the person is typing or asking about lines there.
+  const pending = useHost((s) => (editing && sessionId ? (s.sessions[sessionId]?.pendingRequest ?? null) : null));
+  const toChange = workspace ? proposedFiles(pending, workspace) : [];
+  const showProposal = () => openInEditor(toChange[0]!);
+  const shownFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending || !toChange.length || shownFor.current === pending.request_id) return;
+    shownFor.current = pending.request_id;
+    const busy = showingBrowser || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
+    if (!busy && !(current && toChange.includes(current.path))) showProposal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
 
   /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
   function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
@@ -1556,6 +1571,7 @@ export function Workbench({
                           setSessionId(id);
                         }}
                   onOpenSession={openChatIn}
+                        onShowChange={toChange.length ? showProposal : undefined}
                         onNewChat={(agent, request) => {
                           selectSession(null);
                           setNewChat({ workspaceId, agent, request });
@@ -1617,7 +1633,7 @@ export function Workbench({
                         active={current === d}
                         code={inEditorView}
                         onDirty={onDirty}
-                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside) } : null}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => openInEditor(path) } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;

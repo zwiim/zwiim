@@ -492,6 +492,8 @@ export function SessionPanel(props: {
   newChat?: NewChatSeed | null;
   /** In the Editor with no column for the conversation: only the composer shows, under a line that opens the rest. */
   dock?: ConvoDock | null;
+  /** Shows what an approval would change on the code (the Editor), when it changes files there. */
+  onShowChange?(): void;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -543,6 +545,7 @@ export function SessionPanel(props: {
       onOpenSession={props.onOpenSession}
       onNewChat={props.onNewChat}
       dock={props.dock}
+      onShowChange={props.onShowChange}
     />
   );
 }
@@ -712,6 +715,7 @@ function OpenSession({
   onOpenSession,
   onNewChat,
   dock = null,
+  onShowChange,
 }: {
   /** Null: a free session, which has no workspace. */
   workspaceId: string | null;
@@ -729,6 +733,7 @@ function OpenSession({
   onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
   dock?: ConvoDock | null;
+  onShowChange?(): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
@@ -995,6 +1000,7 @@ function OpenSession({
         request={view.pendingRequest}
         disabled={!online || answered === view.pendingRequest.request_id}
         handOff={handOff}
+        onShowChange={onShowChange}
         onAnswer={async (answer) => {
           const started = await answerRequest(controller, sessionId, view.pendingRequest!, answer);
           if (started) onSessionStarted(started);

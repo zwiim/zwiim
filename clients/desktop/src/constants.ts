@@ -113,5 +113,8 @@ export const unmodifiedLines = (n: number) => `${n} unmodified ${n === 1 ? "line
 /** The width from which old and new lines fit side by side, and the review's header has its switch for it (`@xl`, 36rem). */
 export const SPLIT_ROOM = 576;
 
+/** Opens what the agent asks to change, on the code. */
+export const SHOW_THE_CHANGE = "Show the change";
+
 /** The most characters of selected lines a message quotes; past it the agent is told where to read them. */
 export const QUOTED_CHARS = 20_000;

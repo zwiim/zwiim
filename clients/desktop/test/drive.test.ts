@@ -1,6 +1,8 @@
 // Driving the agent from the code: what it is told about selected lines.
+import type { AgentRequest } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import { QUOTED_CHARS } from "@/constants";
+import { proposalFor, proposalLines, proposedFiles } from "@/panels/editor/drive/proposal";
 import { rebase } from "@/panels/editor/drive/merge";
 import { linesText, reference, type Lines } from "@/panels/editor/drive/lines";
 
@@ -52,4 +54,49 @@ describe("a change moved onto a newer text", () => {
     ["Windows line endings", "a\r\nb\r\nc\r\n", "A\r\nb\r\nc\r\n", "a\r\nb\r\nC\r\n", "A\r\nb\r\nC\r\n"],
     ["an emptied file", "", "a\n", "", "a\n"],
   ])("%s", (_, base, mine, theirs, out) => expect(rebase(base, mine, theirs)).toBe(out));
+});
+
+describe("an edit the agent proposes", () => {
+  const edit = (old_text: string | null, new_text: string | null) => ({ path: "a.ts", old_text, new_text });
+
+  it("is placed where its old text is, several in order", () => {
+    expect(proposalFor("a\nb\nc\n", [edit("b", "B"), edit("B\nc", "B\nC")])).toEqual({ kind: "placed", text: "a\nB\nC\n" });
+  });
+
+  it.each([
+    ["is there twice", "b\nb\n", edit("b", "B")],
+    ["is not there", "a\n", edit("b", "B")],
+    ["was cut short", "a\n", edit("a\n…", "B")],
+    ["becomes a text cut short", "a\n", edit("a", "B\n…")],
+    ["is in a file that is not there", null, edit("a", "B")],
+    ["names no place", "a\n", edit("", "B")],
+  ])("is set apart when its old text %s", (_, file, diff) => {
+    expect(proposalFor(file, [diff])).toEqual({ kind: "apart", diffs: [diff] });
+  });
+
+  it("takes no old text as the whole file, new or written over", () => {
+    expect(proposalFor(null, [edit(null, "x\n")])).toEqual({ kind: "placed", text: "x\n" });
+    expect(proposalFor("a\n", [edit(null, "x\n")])).toEqual({ kind: "placed", text: "x\n" });
+  });
+
+  it("matches a Windows file by its lines, and tints only what changes", () => {
+    const proposal = proposalFor("a\r\nb\r\nc\r\n", [edit("a\nb", "a\nB")]);
+    expect(proposalLines("a\r\nb\r\nc\r\n", proposal).map((l) => l.kind + l.text)).toEqual(["ctxa", "delb", "addB", "ctxc"]);
+  });
+
+  it("gives lines set apart no numbers", () => {
+    expect(proposalLines("a\n", proposalFor("a\n", [edit("b", "B")]))).toEqual([
+      { kind: "del", text: "b", old: null, new: null },
+      { kind: "add", text: "B", old: null, new: null },
+    ]);
+  });
+
+  it("names the worktree's files once each, and none outside it", () => {
+    const request = (diffs: { path: string | null; old_text: null; new_text: string }[]) =>
+      ({ kind: "permission", request_id: "r", title: null, plan_markdown: null, options: [], tool: { tool_call_id: null, kind: "edit", text: null, command: null, diffs } }) as AgentRequest;
+    const to = (path: string | null) => ({ path, old_text: null, new_text: "x" });
+    const at = { name: "w", display_path: "~/w" };
+    expect(proposedFiles(request([to("a.ts"), to("src/b.ts"), to("a.ts"), to("<path>"), to(null), to("../c.ts")]), at)).toEqual(["a.ts", "src/b.ts"]);
+    expect(proposedFiles(null, at)).toEqual([]);
+  });
 });
