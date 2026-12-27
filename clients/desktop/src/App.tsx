@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Code,
   Loader2,
   Menu,
   PanelLeftClose,
@@ -39,11 +40,15 @@ import { draggedFile } from "@/lib/file-drag";
 import { errorMessage, HostProvider, RemoteHostContext, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
+  editorLayout,
   hostChoice,
+  inEditor,
   lastSelection,
   panelLayout,
   rememberConnectionMode,
+  rememberEditorLayout,
   rememberHostChoice,
+  rememberInEditor,
   rememberPanel,
   rememberSelection,
   rememberSidebar,
@@ -63,7 +68,7 @@ import {
 } from "@/lib/prefs";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
-import { PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { editorMode, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
@@ -110,6 +115,9 @@ import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
 import { MoveDialog } from "@/panels/chats/MoveDialog";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
+import { ChatHead } from "@/panels/editor/ChatHead";
+import { EditorTabs } from "@/panels/editor/EditorTabs";
+import { SwitchView } from "@/panels/editor/SwitchView";
 
 const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
@@ -523,6 +531,46 @@ export function Workbench({
   // On a current Host the repository folder's own sessions are read-only history too (§5.3, D8).
   const readOnlyRoot = publishable && workspace?.parent_workspace_id === null;
   const readOnly = removed || readOnlyRoot;
+  /** The shown worktree can be read and written here, so it has an Editor. */
+  const editable = !!workspace && !readOnly && !firstRun && pane === "workspace" && listing === "workspaces";
+  /** The worktrees whose view is the Editor, for this host (a client preference). */
+  const [editors, setEditors] = useState<{ host: string | null; ids: string[] }>({ host: null, ids: [] });
+  if (editors.host !== hostId) setEditors({ host: hostId, ids: hostId ? inEditor(hostId) : [] });
+  /** The shown worktree is in the Editor: the same chat and files, laid out around the code. */
+  const editing = editable && editors.ids.includes(workspace.workspace_id);
+  const [editorSize, setEditorSize] = useState(editorLayout);
+  useEffect(() => rememberEditorLayout(editorSize), [editorSize]);
+  const editor = editorMode({ window: windowWidth, ...editorSize });
+  const beside = editing && editor.chat === "side";
+  /** How the view was just switched, until focus has followed. */
+  const switched = useRef<"click" | "key" | null>(null);
+  function setEditing(on: boolean, how: "click" | "key" = "click") {
+    if (!workspace || !hostId) return;
+    const id = workspace.workspace_id;
+    const others = editors.ids.filter((x) => x !== id && workspaces?.some((w) => w.workspace_id === x));
+    const ids = on ? [...others, id] : others;
+    rememberInEditor(hostId, ids);
+    setEditors({ host: hostId, ids });
+    // What one view was asked to show is not asked of the other.
+    setReveal(null);
+    setShowChange(null);
+    setShowReview(null);
+    setSideDrawer(false);
+    setPanelDrawer(false);
+    // Back to chat shows the chat; the Editor remembers its file.
+    if (!on) setActiveDoc(null);
+    switched.current = how;
+  }
+  useShortcut("toggle-editor", () => setEditing(!editing, "key"), editable);
+  // Focus goes to the button that leads back. A key pressed while typing in what stays on screen leaves it there.
+  useLayoutEffect(() => {
+    const how = switched.current;
+    switched.current = null;
+    if (!how) return;
+    const at = document.activeElement;
+    if (how === "key" && at && center.current?.contains(at) && at.closest('[data-active="true"]')) return;
+    document.querySelector<HTMLElement>("[data-view-switch]")?.focus();
+  }, [editing]);
   // Nothing open: the task composer starts in a repository's new worktree (a Host with worktrees only).
   const homeRepo = publishable
     ? (workspaces?.find((w) => w.parent_workspace_id === null && w.is_git_repo && !w.removed) ?? null)
@@ -547,10 +595,18 @@ export function Workbench({
   const online = useOnline();
   const continues = useRef(0);
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
-  const current = shownDocs.find((d) => docKey(d) === activeDoc) ?? null;
+  /** Each worktree's file last shown in its Editor, where a file shows whenever one is open. */
+  const editorDoc = useRef<Record<string, string>>({});
+  const docAt = (key: string | null | undefined) => (key ? shownDocs.find((d) => docKey(d) === key) : undefined);
+  const current =
+    docAt(activeDoc) ?? (editing ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
+  const currentKey = current && docKey(current);
+  useEffect(() => {
+    if (editing && workspaceId && currentKey) editorDoc.current[workspaceId] = currentKey;
+  }, [editing, workspaceId, currentKey]);
   const terminalTab = !!workspaceId && !readOnly && terminalTabs.has(workspaceId);
   /** The center shows the worktree's terminals. */
-  const showingTerminal = terminalTab && activeDoc === TERMINAL_TAB;
+  const showingTerminal = !editing && terminalTab && activeDoc === TERMINAL_TAB;
   const terminalActions = useMemo<TerminalActions>(
     () => ({
       openUrl: (text) => {
@@ -700,7 +756,7 @@ export function Workbench({
     }
     const at = shownDocs.findIndex((d) => docKey(d) === key);
     setDocs((all) => all.filter((d) => docKey(d) !== key));
-    if (activeDoc === key) {
+    if (currentKey === key) {
       const next = shownDocs[at + 1] ?? shownDocs[at - 1];
       setActiveDoc(next ? docKey(next) : null);
     }
@@ -735,7 +791,7 @@ export function Workbench({
   }
 
   /** ⌘J: the next chat that waits on the person, this worktree's first, after the one on screen. */
-  const shownChat = listing === "chats" ? chatId : pane === "workspace" && activeDoc === null ? sessionId : null;
+  const shownChat = listing === "chats" ? chatId : pane === "workspace" && (editing || activeDoc === null) ? sessionId : null;
   const anyWaiting = useHost(
     (s) =>
       Object.values(s.sessionsByWorkspace).some((list) => list?.some((x) => x.attention === "needs_you")) ||
@@ -817,7 +873,8 @@ export function Workbench({
   }, [hostId, workspaceId, sessionId]);
 
   // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
-  const menu = mode.sidebar === "overlay" && (
+  const sidebarMode: SideMode = editing ? "overlay" : mode.sidebar;
+  const menu = sidebarMode === "overlay" && (
     <Button
       className="text-muted-foreground my-auto shrink-0"
       size="icon-sm"
@@ -852,6 +909,9 @@ export function Workbench({
     selectSession(null);
   }
 
+  useShortcut("new-session", newSession, editing);
+  useShortcut("new-chat", newSession, editing);
+
   /** A worktree's +: a new session there; from the overlay sidebar, the drawer goes so the composer shows. */
   function newSessionIn(id: string) {
     selectWorkspace(id);
@@ -864,7 +924,7 @@ export function Workbench({
         layout={sideLayout}
         onLayout={setSideLayout}
         maxWidth={sidebarMax}
-        mode={mode.sidebar}
+        mode={sidebarMode}
         drawer={sideDrawer}
         onDrawer={openSideDrawer}
         // A Continue shows the sidebar, where its dialog or "Preparing workspace…" appears.
@@ -1185,38 +1245,79 @@ export function Workbench({
                   These sessions ran in the repository folder — they're read-only.
                 </p>
               )}
-              <CenterTabs
-                workspaceId={workspaceId}
-                sessionId={sessionId}
-                removed={readOnly}
-                docs={shownDocs}
-                active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
-                terminal={terminalTab}
-                onSelectSession={selectSession}
-                onSelectDoc={setActiveDoc}
-                onCloseDoc={closeDoc}
-                leading={menu}
-                trailing={
-                  workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
-                    <PrPill
-                      workspaceId={workspace.workspace_id}
-                      sessionId={sessionId}
-                      onOpen={() =>
-                        mode.panel === "docked"
-                          ? setPanelSize((l) => ({ ...l, collapsed: false }))
-                          : openPanelDrawer(true)
-                      }
-                    />
-                  ) : null
-                }
-                // Behind the Automations canvas, or the chats, the tabs are out of view: their keys are left alone.
-                shortcuts={pane === "workspace" && listing === "workspaces"}
-              />
-              {pane === "workspace" && strip}
+              {/* One tree in two layouts: in the Editor the same chat and files are a grid around the code, in Chat a stack
+                  under the tabs. Nothing here remounts, so typing, scroll and framed pages survive the switch. */}
               <div
-                className={cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")}
+                className={editing ? "grid min-h-0 flex-1" : "contents"}
+                style={editing ? editorGrid(beside ? editor.chatWidth : null) : undefined}
+                data-testid="center-layout"
               >
-                <TabPane active={current === null && !showingTerminal}>
+              {editing ? (
+                <EditorTabs
+                  docs={shownDocs}
+                  active={currentKey}
+                  unsaved={unsaved}
+                  onSelect={setActiveDoc}
+                  onClose={closeDoc}
+                  leading={menu}
+                  trailing={beside ? null : <SwitchView to="chat" onClick={() => setEditing(false)} />}
+                  shortcuts
+                />
+              ) : (
+                <CenterTabs
+                  workspaceId={workspaceId}
+                  sessionId={sessionId}
+                  removed={readOnly}
+                  docs={shownDocs}
+                  active={showingTerminal ? TERMINAL_TAB : current && docKey(current)}
+                  terminal={terminalTab}
+                  onSelectSession={selectSession}
+                  onSelectDoc={setActiveDoc}
+                  onCloseDoc={closeDoc}
+                  leading={menu}
+                  trailing={
+                    workspace && !readOnly && !(mode.panel === "docked" ? !panelSize.collapsed : panelDrawer) ? (
+                      <>
+                        <PrPill
+                          workspaceId={workspace.workspace_id}
+                          sessionId={sessionId}
+                          onOpen={() =>
+                            mode.panel === "docked"
+                              ? setPanelSize((l) => ({ ...l, collapsed: false }))
+                              : openPanelDrawer(true)
+                          }
+                        />
+                        <SwitchView to="editor" className="ml-1" onClick={() => setEditing(true)} />
+                      </>
+                    ) : null
+                  }
+                  // Behind the Automations canvas, or the chats, the tabs are out of view: their keys are left alone.
+                  shortcuts={pane === "workspace" && listing === "workspaces"}
+                />
+              )}
+              {beside && (
+                <ChatHead
+                  workspaceId={workspaceId}
+                  sessionId={sessionId}
+                  place="beside"
+                  onSelectSession={selectSession}
+                  onHide={() => setEditorSize((l) => ({ ...l, chatHidden: true }))}
+                  onBackToChat={() => setEditing(false)}
+                />
+              )}
+              <div className={editing ? "min-w-0" : "contents"} style={{ gridArea: "strip" }}>
+                {pane === "workspace" && strip}
+              </div>
+              <div
+                className={
+                  editing ? "contents" : cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")
+                }
+              >
+                <TabPane
+                  active={editing || (current === null && !showingTerminal)}
+                  area={editing ? "chat" : undefined}
+                  dim={editing && reconnecting}
+                >
                   {/* A removed worktree has no files to open, nor does a read-only root. */}
                   <FileLinksContext.Provider
                     value={
@@ -1226,7 +1327,7 @@ export function Workbench({
                             open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
                             // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
                             openDiff: (path) =>
-                              workspace.is_git_repo
+                              workspace.is_git_repo && !editing
                                 ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
                                 : openDoc({ workspaceId: workspace.workspace_id, path }),
                           }
@@ -1270,7 +1371,12 @@ export function Workbench({
                   const key = docKey(d);
                   const onDirty = (dirty: boolean) => markUnsaved(key, dirty);
                   return (
-                    <TabPane key={key} active={current === d}>
+                    <TabPane
+                      key={key}
+                      active={current === d}
+                      area={editing ? "code" : undefined}
+                      dim={editing && reconnecting}
+                    >
                       <FileView
                         workspaceId={d.workspaceId}
                         path={d.path}
@@ -1285,7 +1391,16 @@ export function Workbench({
                     </TabPane>
                   );
                 })}
-                {terminalTab && workspaceId && (
+                {editing && !current && (
+                  <div className="grid min-h-0 place-items-center overflow-y-auto" style={{ gridArea: "code" }}>
+                    <EmptyState
+                      icon={<Code />}
+                      title="No file open"
+                      body={`Pick one from the list, or press ${hint("open-file")}.`}
+                    />
+                  </div>
+                )}
+                {terminalTab && !editing && workspaceId && (
                   <TabPane active={showingTerminal}>
                     <TerminalPanel
                       key={workspaceId}
@@ -1297,6 +1412,7 @@ export function Workbench({
                     />
                   </TabPane>
                 )}
+              </div>
               </div>
             </>
           ) : homeRepo ? (
@@ -1337,9 +1453,15 @@ export function Workbench({
         </div>
       </main>
       {workspace && !readOnly && (
-        <div className={pane === "automations" || listing === "chats" ? "hidden" : "contents"}>
-          <ShortcutsOn.Provider value={listing === "workspaces"}>
+        // Mounted but parked in the Editor, whose own parts stand in for it: its lists and open terminals keep their state.
+        <div
+          className={pane === "automations" || listing === "chats" || editing ? "hidden" : "contents"}
+          aria-hidden={editing || undefined}
+        >
+          <ShortcutsOn.Provider value={listing === "workspaces" && !editing}>
           <WorkspacePanel
+            parked={editing}
+            onEditor={() => setEditing(true)}
             workspace={workspace}
             sessionId={sessionId}
             hiddenTerminals={agentTerminals.ids}
@@ -1397,6 +1519,8 @@ export function Workbench({
  * from a rail, and the stored collapse does not apply.
  */
 function WorkspacePanel({
+  parked,
+  onEditor,
   workspace,
   sessionId,
   hiddenTerminals,
@@ -1463,6 +1587,10 @@ function WorkspacePanel({
   onDrawer(open: boolean): void;
   /** The panel's shortcuts run (it is on screen, not behind the Automations canvas). */
   shortcuts: boolean;
+  /** Out of view while the worktree is in the Editor: nothing brings it forward. */
+  parked: boolean;
+  /** Switch the worktree to the Editor. */
+  onEditor(): void;
 }) {
   const [tab, setTab] = useState<Tab>("files");
   // Views mount on first visit and then stay mounted, so switching tabs
@@ -1487,7 +1615,7 @@ function WorkspacePanel({
   // mounted, so open files and terminals survive. A closed drawer keeps them mounted too.
   const collapsed = layout.collapsed;
   /** Its contents are in view: docked and not collapsed, or the drawer open. */
-  const shown = docked ? !collapsed : drawer;
+  const shown = !parked && (docked ? !collapsed : drawer);
   function setShown(open: boolean) {
     if (!docked) return onDrawer(open);
     setLayout((l) => (l.collapsed === !open ? l : { ...l, collapsed: !open }));
@@ -1629,7 +1757,7 @@ function WorkspacePanel({
         <MergeCard workspaceId={workspaceId} sessionId={sessionId} />
       </div>
       {/* Mockup v24 `.ptabs`: words on the 44px line, the one shown medium over a 2px underline. */}
-      <nav className="flex h-11 shrink-0 items-stretch gap-4 border-b px-3.5" aria-label="Views">
+      <nav className="@container/switch flex h-11 shrink-0 items-stretch gap-4 border-b px-3.5" aria-label="Views">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -1663,8 +1791,9 @@ function WorkspacePanel({
             )}
           </button>
         ))}
+        {!parked && <SwitchView to="editor" className="mr-1 ml-auto self-center" onClick={onEditor} />}
         <Button
-          className="-mr-1.5 ml-auto self-center"
+          className={cn("-mr-1.5 -ml-3 self-center", parked && "ml-auto")}
           size="icon-sm"
           variant="ghost"
           title={`Hide panel (${hint("toggle-panel")})`}
@@ -1917,17 +2046,52 @@ function UnsavedDialog({ name, onDiscard, onClose }: { name: string; onDiscard()
   );
 }
 
-/** A mounted panel; hidden ones keep their state. */
-function TabPane({ active, children }: { active: boolean; children: React.ReactNode }) {
+/** A mounted panel; hidden ones keep their state. With an `area` it is a cell of the Editor's grid, not a layer. */
+function TabPane({
+  active,
+  area,
+  dim = false,
+  children,
+}: {
+  active: boolean;
+  area?: "code" | "chat";
+  /** On the way back to the host: the content stays, dimmed. */
+  dim?: boolean;
+  children: React.ReactNode;
+}) {
   return (
     <div
-      className={cn("absolute inset-0", active ? "animate-fade-in" : "invisible")}
+      className={cn(
+        area ? "relative min-h-0 min-w-0 transition-opacity duration-200" : "absolute inset-0",
+        area === "chat" && "border-l",
+        dim && "opacity-60",
+        active ? "animate-fade-in" : "invisible",
+      )}
+      style={area ? { gridArea: area } : undefined}
       aria-hidden={!active}
       data-active={active}
     >
       {children}
     </div>
   );
+}
+
+/**
+ * The Editor's grid: the files' bar over the code, and the conversation beside them at `chat` pixels, or (null) only its
+ * composer docked under the code.
+ */
+function editorGrid(chat: number | null): React.CSSProperties {
+  return chat === null
+    ? {
+        gridTemplateAreas: '"bar" "strip" "code" "chat" "term"',
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gridTemplateRows: "2.75rem auto minmax(0, 1fr) minmax(0, 45%) auto",
+      }
+    : {
+        gridTemplateAreas: '"bar head" "strip strip" "code chat" "term chat"',
+        gridTemplateColumns: `minmax(0, 1fr) ${chat}px`,
+        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto",
+      };
 }
 
 /** The collapsed sidebar's width: a ghost icon button (28px), its padding and the border. */

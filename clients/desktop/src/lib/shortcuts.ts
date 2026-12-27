@@ -6,7 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { NEW_CHAT } from "@/constants";
+import { EDITOR_LABEL, NEW_CHAT } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
@@ -40,6 +40,7 @@ export type ShortcutId =
   | "jump"
   | "toggle-sidebar"
   | "toggle-panel"
+  | "toggle-editor"
   | "show-files"
   | "show-review"
   | "show-git"
@@ -241,6 +242,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "toggle-panel",
     combo: "Mod+Alt+B",
     label: "Show or hide right panel",
+    group: "Panels",
+    scope: "app",
+  },
+  {
+    id: "toggle-editor",
+    combo: "Mod+Alt+E",
+    label: `${EDITOR_LABEL} or chat`,
     group: "Panels",
     scope: "app",
   },
@@ -654,6 +662,7 @@ export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "
       "show-chats",
       "toggle-sidebar",
       "toggle-panel",
+      "toggle-editor",
       "show-files",
       "show-review",
       "show-git",

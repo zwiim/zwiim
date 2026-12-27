@@ -78,3 +78,10 @@ export const CONNECTORS_NOT_ALLOWED_ANYWHERE = "Not allowed anywhere yet";
 export const CONNECTORS_EVERY_WORKSPACE_AND_CHATS = "All workspaces and chats";
 export const CONNECTORS_CHATS_RULE = "Chats use the connectors that are on for every workspace.";
 export const CONNECTORS_AGENTS_IN_CHATS = "Agents in chats and every workspace";
+
+/** The Editor view of a worktree, and the way back to its Chat view: the buttons that take each other's corner. */
+export const EDITOR_LABEL = "Editor";
+export const BACK_TO_CHAT = "Back to chat";
+/** The Editor's strip of open files, and its strip of the worktree's sessions. */
+export const OPEN_FILES = "Open files";
+export const SESSIONS_LABEL = "Sessions";
