@@ -1,9 +1,10 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
 import { basename } from "@/lib/diff";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
+import { START, type Place } from "./place";
 
 /**
  * The one line ending `text` can be typed in with: "\n", or "\r\n" when every
@@ -87,7 +88,12 @@ export interface FileTextProps {
   /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
   goTo?: { line: number; n: number };
   onDoubleClick?(): void;
+  /** Where the person is in the file, shared with the Editor's code: opened there, and kept up to date. */
+  place?: RefObject<Place | null>;
 }
+
+/** The height of a line, in pixels (`leading-5`). */
+const LINE = 20;
 
 /**
  * Text in numbered lines, colored by its language, with find's `matches`
@@ -108,6 +114,7 @@ export function FileText({
   onCaret,
   goTo,
   onDoubleClick,
+  place,
 }: FileTextProps) {
   const box = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => {
@@ -143,8 +150,13 @@ export function FileText({
   useEffect(() => {
     box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [matches, current]);
+  useLayoutEffect(() => {
+    if (box.current && place?.current) box.current.scrollTop = (place.current.top - 1) * LINE;
+  }, [place]);
   useEffect(() => {
-    if (goTo) box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    if (!goTo || (place && place.current?.went === goTo.n)) return;
+    if (place) place.current = { ...START, ...place.current, went: goTo.n };
+    box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goTo?.n, goTo?.line]);
   // Set through the element, not as a child, so the text is in the page once.
@@ -161,7 +173,9 @@ export function FileText({
     if (!el || !onCaret) return;
     const before = el.value.slice(0, el.selectionStart);
     const line = before.split("\n").length;
-    onCaret(line, before.length - before.lastIndexOf("\n"));
+    const column = before.length - before.lastIndexOf("\n");
+    if (place) place.current = { ...START, ...place.current, line, column };
+    onCaret(line, column);
   };
   useLayoutEffect(() => {
     const el = area.current;
@@ -170,6 +184,11 @@ export function FileText({
     if (!filled.current) {
       el.value = typed;
       filled.current = true;
+      if (place?.current) {
+        const { line, column } = place.current;
+        const at = typed.split("\n").slice(0, line - 1).reduce((n, l) => n + l.length + 1, column - 1);
+        el.setSelectionRange(at, at);
+      }
       return;
     }
     replaceOutside(el, typed);
@@ -189,6 +208,9 @@ export function FileText({
       aria-label={path ? `Lines of ${basename(path)}` : "Lines"}
       tabIndex={onChange ? undefined : 0}
       onDoubleClick={onDoubleClick}
+      onScroll={(e) => {
+        if (place) place.current = { ...START, ...place.current, top: Math.floor(e.currentTarget.scrollTop / LINE) + 1 };
+      }}
     >
       <div className="flex min-w-max font-mono text-xs leading-5">
         <div className="text-muted-foreground border-r text-right select-none" aria-hidden>

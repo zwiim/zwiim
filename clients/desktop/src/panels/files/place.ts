@@ -7,6 +7,11 @@ export interface Place {
   column: number;
   /** The first line shown. */
   top: number;
+  /** The last ask to go to a line that was followed (`OpenAt.n`): it is not followed again. */
+  went?: number;
   /** What undo can take back, and the text it was left on. */
   undo?: { doc: string; state: unknown };
 }
+
+/** The top of a file, where one opens. */
+export const START: Place = { line: 1, column: 1, top: 1 };

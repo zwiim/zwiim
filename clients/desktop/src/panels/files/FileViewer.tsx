@@ -22,6 +22,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
 import { diffLayout, markdownStyle } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
@@ -32,6 +33,7 @@ import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
 import { ConflictBanner, useConflict } from "./conflict";
+import type { Place } from "./place";
 import { carryChanges, lineEnding, type LineChanges } from "./FileText";
 import { lineDiff } from "./line-diff";
 import {
@@ -76,6 +78,7 @@ export function FileView({
   changes: given,
   actions,
   startEditing = false,
+  code = false,
   changesFrom,
   at: openAt,
   onStopEditing,
@@ -92,6 +95,8 @@ export function FileView({
   actions?: React.ReactNode;
   /** Opens editing, for a view that only shows the file to edit it. */
   startEditing?: boolean;
+  /** In the Editor: a file that can be typed into is, at once, in the code surface. */
+  code?: boolean;
   /** The comparison its changes come from (the Diff list's scope); the branch's by default. */
   changesFrom?: DiffRequest;
   /** Where to open it. Typing under way stays as it is. */
@@ -128,6 +133,14 @@ export function FileView({
   const [view, setView] = useState<"file" | "changes">(openAt?.view ?? "file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
+  // Where the person is in the file, kept from the Chat view to the Editor and from its text to its changes.
+  const place = useRef<Place | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  /** What was typed is gone, so there is nothing to undo. */
+  const dropUndo = () => {
+    if (place.current) place.current = { ...place.current, undo: undefined };
+    setEpoch((n) => n + 1);
+  };
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   // A page renders only in the app, where it gets its own origin.
   const isPage = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
@@ -247,7 +260,7 @@ export function FileView({
   // line ending is edited and saved back with that ending, mixed ones only by replace.
   const eol = replaceable ? lineEnding(read.content) : null;
   const canType = !!eol;
-  const typing = editing && canType;
+  const typing = (editing || code) && canType;
   // Text that can't be typed into here (replace may still change it).
   const readOnly = (!!read && !canType) || !!partial;
   const preview = markdown && md === "preview";
@@ -256,12 +269,12 @@ export function FileView({
 
   function startEdit() {
     if (sheetEditable && !sheetEdit) return void startSheetEdit();
-    if (!canType || editing) return;
-    setEditing(true);
+    if (!canType || (editing && !code)) return;
+    if (!code) setEditing(true);
     if (markdown && md === "preview") setMd("split");
     setView("file");
-    // The textarea mounts with editing; put the caret in it.
-    requestAnimationFrame(() => root.current?.querySelector<HTMLTextAreaElement>('textarea[aria-label="File text"]')?.focus());
+    // The text mounts with editing; put the caret in it.
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[${FILE_EDITOR}]`)?.focus());
   }
 
   function stopEdit() {
@@ -272,6 +285,7 @@ export function FileView({
     setEditError(null);
     // During a conflict the file is what the agent left, not what was read.
     conflictActions.revert();
+    dropUndo();
     setEditing(false);
     if (onStopEditing) onStopEditing();
   }
@@ -291,6 +305,7 @@ export function FileView({
         setShown((s) => (s && "text" in s ? { text: { ...s.text, ...saved, content: body } } : s));
         if (lastRead.current) lastRead.current = { ...lastRead.current, ...saved, content: body };
         setTextEdit((e) => (e && e.text !== body ? { ...e, source: body, etag: saved.etag } : null));
+        if (code && typedRef.current?.text === body) setEditing(false);
       }
       void refresh();
     } catch (e) {
@@ -361,8 +376,9 @@ export function FileView({
   useEffect(() => {
     if (!find.replacing || !replaceable) return;
     if (markdown && md === "preview") setMd("source");
-    if (canType && !editing) setEditing(true);
-  }, [find.replacing, replaceable, markdown, md, canType, editing]);
+    if (canType && !typing) setEditing(true);
+    if (code) setView("file");
+  }, [find.replacing, replaceable, markdown, md, canType, typing, code]);
   const starting = useRef(false);
   useEffect(() => {
     if (!find.replacing || !sheetEditable || sheetEdit || starting.current) return;
@@ -391,6 +407,8 @@ export function FileView({
   /** Makes `next` the text; back to what was read, nothing is edited. */
   function edit(next: string) {
     if (!read) return;
+    // The Chat view opens on typing that is not saved.
+    if (code) setEditing(next !== (textEdit?.source ?? read.content));
     setTextEdit((e) => {
       const source = e?.source ?? read.content;
       return next === source ? null : { source, etag: e?.etag ?? read.etag, text: next };
@@ -419,14 +437,18 @@ export function FileView({
       return;
     }
     // ⌘E edits here; in a text field elsewhere it dictates.
-    if (matchesKey(e, shortcut("dictate").combo) && !(editing || sheetEdit)) {
+    if (matchesKey(e, shortcut("dictate").combo) && !sheetEdit && (code || !editing)) {
       e.preventDefault();
-      startEdit();
+      // In the Editor it goes back too: between a file's text and its changes.
+      if (code && view === "file" && changed) setView("changes");
+      else startEdit();
     }
   }
 
   const editable = (canType && canWrite) || sheetEditable;
-  const inEdit = typing || !!sheetEdit;
+  // In the Editor typing is no mode to enter or leave: there is Save while there is something to save.
+  const inEdit = (typing && !code) || !!sheetEdit;
+  const canSave = inEdit || (code && dirty);
   const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
   const language = languageFor(path);
   const facts: string[] = [];
@@ -467,7 +489,7 @@ export function FileView({
 
   const body = () => {
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} />;
+      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
@@ -515,6 +537,8 @@ export function FileView({
           goTo: openAt?.line ? { line: openAt.line, n: openAt.n } : undefined,
         }}
         editable={editable && !inEdit ? startEdit : null}
+        place={place}
+        code={code ? { wrap: false, epoch, mine: !!textEdit } : null}
       />
     );
   };
@@ -534,10 +558,17 @@ export function FileView({
                 label="Show"
                 value={view}
                 onChange={(v) => setView(v)}
-                options={[
-                  { value: "file" as const, label: "File" },
-                  { value: "changes" as const, label: "Changes" },
-                ]}
+                options={
+                  code
+                    ? [
+                        { value: "changes" as const, label: "Changes" },
+                        { value: "file" as const, label: canType ? "Edit" : "File" },
+                      ]
+                    : [
+                        { value: "file" as const, label: "File" },
+                        { value: "changes" as const, label: "Changes" },
+                      ]
+                }
               />
             )}
           </>
@@ -583,7 +614,7 @@ export function FileView({
             </Button>
           </Tooltip>
         )}
-        {inEdit ? (
+        {canSave ? (
           <>
             <Button size="xs" variant="ghost" onClick={stopEdit} disabled={saving}>
               {dirty ? "Revert" : "Done"}
@@ -593,7 +624,8 @@ export function FileView({
             </Button>
           </>
         ) : (
-          editable && (
+          editable &&
+          !typing && (
             <Tooltip content="Edit (double-click the text, or ⌘E)">
               <Button size="xs" variant="ghost" onClick={startEdit} disabled={loading}>
                 <Pencil /> Edit
@@ -616,7 +648,11 @@ export function FileView({
           comparing={comparing}
           onCompare={() => conflictActions.setComparing((c) => !c)}
           onKeepMine={conflictActions.keepMine}
-          onUseTheirs={conflictActions.useTheirs}
+          onUseTheirs={() => {
+            conflictActions.useTheirs();
+            dropUndo();
+            if (code) setEditing(false);
+          }}
         />
       )}
       {(large || partial) && (

@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberPanel, rememberWelcomed } from "@/lib/prefs";
+import { undo } from "@codemirror/commands";
+import { caretOf, codeText, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -147,10 +149,15 @@ describe("switching a worktree between Chat and Editor", () => {
     const text = () => screen.getByLabelText("File text") as HTMLTextAreaElement;
     fireEvent.change(text(), { target: { value: "hello from me" } });
     await openEditor();
-    expect(text().value).toBe("hello from me");
+    expect(codeText("Code of a.txt")).toBe("hello from me");
+    typeCode("Code of a.txt", "!", 13);
     await backToChat();
-    expect(text().value).toBe("hello from me");
+    expect(text().value).toBe("hello from me!");
+    // The caret came along, and so does undo on the way back.
+    expect(text().selectionStart).toBe(14);
     await openEditor();
+    act(() => void undo(codeView("Code of a.txt")));
+    expect(codeText("Code of a.txt")).toBe("hello from me");
     await click(button("Close a.txt"));
     expect(screen.getByRole("dialog", { name: "Discard unsaved edits?" })).toBeTruthy();
     c.dispose();
@@ -404,7 +411,7 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith();
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.rs");
-    await click(screen.getByRole("radio", { name: "File" }));
+    await click(screen.getByRole("radio", { name: "Edit" }));
     // Chosen again, its changes show again.
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
@@ -463,8 +470,8 @@ describe("the Editor's rail and Explorer", () => {
     await act(() => new Promise((done) => setTimeout(done, 200)));
     expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
     await click(button("a.txt line 12: line 12"));
-    const lines = screen.getByTestId("file-content").querySelectorAll("[data-line]");
-    expect(lines[11]!.getAttribute("aria-current")).toBe("true");
+    expect(caretOf("Code of a.txt").line).toBe(12);
+    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')!.textContent).toBe("line 12");
     c.dispose();
   });
 
@@ -583,8 +590,7 @@ describe("the Editor's tabs", () => {
 
   it("marks a file with typing not saved", async () => {
     const { c } = await withFiles("a.txt");
-    await click(button("Edit"));
-    fireEvent.change(screen.getByLabelText("File text"), { target: { value: "mine" } });
+    typeCode("Code of a.txt", "mine", 0);
     expect(files().getByRole("button", { name: "a.txt, Unsaved" })).toBeTruthy();
     c.dispose();
   });
@@ -900,6 +906,106 @@ describe("the Editor's edges", () => {
     expect(JSON.parse(localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
     await press({ key: "1", code: "Digit1", altKey: true, ...MOD });
     expect(rail().getByRole("button", { name: "Browser, an agent opened a page" })).toBeTruthy();
+    c.dispose();
+  });
+});
+
+describe("a file in the Editor", () => {
+  const CODE = "Code of a.txt";
+  /** a.txt open in the Editor, on a Host that keeps what is written; `agent` writes as an agent would. */
+  async function withCode(content: string, over: { readonly?: boolean } = {}) {
+    const t = workbenchHost();
+    const file = { content, etag: 1 };
+    const read = () => ({ path: "a.txt", content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: !!over.readonly, line_ending: "lf" });
+    t.handlers["files.read"] = read;
+    t.handlers["files.write"] = (p) => {
+      if (p.etag !== `e${file.etag}`) throw new ZwiimClientError("file_changed", "File has changed on disk.", 409);
+      file.content = p.content;
+      file.etag++;
+      return read();
+    };
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openFile("a.txt");
+    await openEditor();
+    const agent = async (next: string) => {
+      file.content = next;
+      file.etag++;
+      await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
+      await tick();
+    };
+    return { c, file, agent };
+  }
+
+  it("is typed in without pressing Edit, and saved with ⌘S", async () => {
+    const { c, file } = await withCode("one\n");
+    for (const name of ["Edit", "Done", "Save", "Revert"]) expect(noButton(name)).toBeNull();
+    typeCode(CODE, "!", 3);
+    expect(screen.queryByTestId("editing-pill")).toBeNull();
+    expect(button("Save")).toBeTruthy();
+    expect(button("Revert")).toBeTruthy();
+    act(() => codeView(CODE).focus());
+    await press({ key: "s", ...MOD });
+    expect(file.content).toBe("one!\n");
+    expect(noButton("Save")).toBeNull();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Saved");
+    await backToChat();
+    // Nothing unsaved: the Chat view reads it.
+    expect(screen.queryByLabelText("File text")).toBeNull();
+    c.dispose();
+  });
+
+  it("goes back to the file with Revert, with nothing left to undo", async () => {
+    const { c } = await withCode("one\n");
+    typeCode(CODE, "!", 3);
+    await click(button("Revert"));
+    expect(codeText(CODE)).toBe("one\n");
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("one\n");
+    c.dispose();
+  });
+
+  it("asks what to keep when the agent writes under unsaved typing", async () => {
+    const { c, agent } = await withCode("one\n");
+    typeCode(CODE, "!", 3);
+    await agent("agent\n");
+    expect(codeText(CODE)).toBe("one!\n");
+    await click(within(screen.getByTestId("agent-edit-banner")).getByRole("button", { name: "Use agent's version" }));
+    expect(codeText(CODE)).toBe("agent\n");
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("agent\n");
+    c.dispose();
+  });
+
+  it("shows what the agent writes, keeping the caret and what was typed before undoable", async () => {
+    const { c, agent, file } = await withCode("one\ntwo\n");
+    typeCode(CODE, "!", 7);
+    act(() => codeView(CODE).focus());
+    await press({ key: "s", ...MOD });
+    await agent(`zero\n${file.content}`);
+    expect(codeText(CODE)).toBe("zero\none\ntwo!\n");
+    expect(caretOf(CODE)).toEqual({ line: 3, column: 5 });
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("zero\none\ntwo\n");
+    c.dispose();
+  });
+
+  it("opens on the line that was at the top in the Chat view", async () => {
+    const t = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join("\n");
+    const { c } = await withCode(t);
+    await backToChat();
+    const lines = () => screen.getByTestId("file-content");
+    lines().scrollTop = 1580;
+    fireEvent.scroll(lines());
+    await openEditor();
+    await backToChat();
+    expect(lines().scrollTop).toBe(1580);
+    c.dispose();
+  });
+
+  it("is read with a caret when it cannot be written", async () => {
+    const { c } = await withCode("one\n", { readonly: true });
+    expect(codeView(CODE).contentDOM.getAttribute("aria-readonly")).toBe("true");
+    expect(screen.getByText("Read only")).toBeTruthy();
     c.dispose();
   });
 });

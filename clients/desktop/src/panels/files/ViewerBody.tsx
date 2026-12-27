@@ -2,16 +2,18 @@
 // text, or text as lines, a Markdown page, both, a comparison, or the
 // branch's changes.
 
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import type { DelimitedTable, FindMatch } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
 import type { FileLine } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { CODE_LABEL } from "@/constants";
 import { basename } from "@/lib/diff";
 import type { DiffLayout } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
+import { CodeText } from "../editor/code/CodeText";
 import { FileChanges } from "../FileChanges";
 import { HtmlView } from "../preview/HtmlView";
 import { PdfView } from "../preview/PdfView";
@@ -20,6 +22,7 @@ import { SheetEditor } from "../preview/SheetEditor";
 import { SheetView } from "../preview/SheetView";
 import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
+import type { Place } from "./place";
 import type { Shown } from "./use-file-load";
 
 /**
@@ -124,6 +127,8 @@ export function TextBody({
   book,
   lines,
   editable,
+  place,
+  code = null,
 }: {
   path: string;
   text: string;
@@ -147,6 +152,10 @@ export function TextBody({
   };
   /** Double-click starts editing; null while editing or when it can't be edited. */
   editable: (() => void) | null;
+  /** Where the person is in the file, whichever way it is drawn. */
+  place: RefObject<Place | null>;
+  /** Drawn by the Editor's code surface (`CodeText`), rather than as the viewer's lines. */
+  code?: { wrap: boolean; epoch: number; mine: boolean } | null;
 }) {
   if (compare)
     return <Changes path={path} lines={compare} layout={layout} testId="file-compare" note="Your edits, against the file as the agent left it" />;
@@ -166,7 +175,11 @@ export function TextBody({
     </div>
   );
   if (markdown === "preview") return rendered;
-  const source = <FileText text={text} path={path} {...lines} onDoubleClick={editable ?? undefined} />;
+  const source = code ? (
+    <CodeText text={text} path={path} {...lines} {...code} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
+  ) : (
+    <FileText text={text} path={path} {...lines} place={place} onDoubleClick={editable ?? undefined} />
+  );
   if (markdown === "split")
     return (
       <div className="grid min-h-0 flex-1 grid-cols-2">

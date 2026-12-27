@@ -6,7 +6,7 @@ import { EditorView } from "@codemirror/view";
 import { languageFor, useHighlighted } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { COLOR_SETTLE_MS, lineColorer, textChange, useSettled, type FileTextProps } from "@/panels/files/FileText";
-import type { Place } from "@/panels/files/place";
+import { START, type Place } from "@/panels/files/place";
 import { setColors } from "./colors";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
 import { indentOf, toDoc, toDocOffsets } from "./text";
@@ -79,7 +79,7 @@ export function CodeText({
         const line = u.state.doc.lineAt(head);
         if (u.docChanged || u.selectionSet) {
           const column = head - line.from + 1;
-          place.current = { top: 1, ...place.current, line: line.number, column };
+          place.current = { ...START, ...place.current, line: line.number, column };
           calls.current.onCaret?.(line.number, column);
         }
         if (u.docChanged && !u.transactions.every((t) => t.annotation(Transaction.remote))) calls.current.onChange?.(u.state.doc.toString());
@@ -112,13 +112,13 @@ export function CodeText({
       });
     }
     const scrolled = () => {
-      if (place.current) place.current = { ...place.current, top: topLine(v) };
+      place.current = { ...START, ...place.current, top: topLine(v) };
     };
     v.scrollDOM.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       v.scrollDOM.removeEventListener("scroll", scrolled);
       const undo = { doc: v.state.doc.toString(), state: v.state.toJSON(withHistory) };
-      place.current = { line: 1, column: 1, top: 1, ...place.current, undo };
+      place.current = { ...START, ...place.current, undo };
       v.destroy();
       view.current = null;
     };
@@ -163,7 +163,9 @@ export function CodeText({
   }, [marks, current, epoch]);
 
   useEffect(() => {
-    if (goTo) goToLine(view.current!, goTo.line);
+    if (!goTo || place.current?.went === goTo.n) return;
+    place.current = { ...START, ...place.current, went: goTo.n };
+    goToLine(view.current!, goTo.line);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goTo?.n, goTo?.line]);
 

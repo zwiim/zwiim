@@ -1601,6 +1601,7 @@ export function Workbench({
                         changesFrom={d.diff}
                         at={d.at}
                         active={current === d}
+                        code={inEditorView}
                         onDirty={onDirty}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
