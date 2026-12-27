@@ -552,8 +552,13 @@ function terminalKeeps(s: Shortcut): boolean {
  * is no app shortcut: typing, Tab, Esc, ⌘A, ⌘C and the like.
  */
 export function appTakesFromPage(e: KeyLike): boolean {
-  const s = SHORTCUTS.find((x) => x.scope === "app" && matchesShortcut(e, x));
+  const s = appShortcut(e);
   return !!s && !!handlerFor(s.id);
+}
+
+/** The app shortcut this key is, whether or not something handles it now. */
+export function appShortcut(e: KeyLike): Shortcut | undefined {
+  return SHORTCUTS.find((x) => x.scope === "app" && matchesShortcut(e, x));
 }
 
 interface Subscription {

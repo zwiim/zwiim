@@ -70,6 +70,25 @@ export function carryChanges(changes: LineChanges, from: string, to: string): Li
   return { added, removedBefore };
 }
 
+export interface FileTextProps {
+  text: string;
+  /** The file's path, which names its language. */
+  path?: string;
+  matches?: FindMatch[];
+  current?: number;
+  changes?: LineChanges;
+  /** Changed lines get a bar beside their numbers rather than a tint. */
+  bars?: boolean;
+  /** Lines (by index) that just changed; bumping the set's identity flashes them again. */
+  flash?: ReadonlySet<number>;
+  onChange?(text: string): void;
+  /** Where the caret is, 1-based, as it moves. */
+  onCaret?(line: number, column: number): void;
+  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
+  goTo?: { line: number; n: number };
+  onDoubleClick?(): void;
+}
+
 /**
  * Text in numbered lines, colored by its language, with find's `matches`
  * marked and the `current` one scrolled to; `changes` tint changed lines (or,
@@ -89,24 +108,7 @@ export function FileText({
   onCaret,
   goTo,
   onDoubleClick,
-}: {
-  text: string;
-  /** The file's path, which names its language. */
-  path?: string;
-  matches?: FindMatch[];
-  current?: number;
-  changes?: LineChanges;
-  /** Changed lines get a bar beside their numbers rather than a tint. */
-  bars?: boolean;
-  /** Lines (by index) that just changed; bumping the set's identity flashes them again. */
-  flash?: ReadonlySet<number>;
-  onChange?(text: string): void;
-  /** Where the caret is, 1-based, as it moves. */
-  onCaret?(line: number, column: number): void;
-  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
-  goTo?: { line: number; n: number };
-  onDoubleClick?(): void;
-}) {
+}: FileTextProps) {
   const box = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => {
     const out: { start: number; text: string }[] = [];
@@ -267,7 +269,7 @@ function useFlashKey(flash: ReadonlySet<number> | undefined): number {
 }
 
 /** How long typing pauses before the file is colored again. */
-const COLOR_SETTLE_MS = 300;
+export const COLOR_SETTLE_MS = 300;
 
 /** `value` once it has stayed the same for `ms`; the first value at once. */
 export function useSettled<T>(value: T, ms: number): T {

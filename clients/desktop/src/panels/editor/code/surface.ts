@@ -1,0 +1,180 @@
+// What the typed file and its changes share on the code surface: numbered lines that can carry a look, find's matches, the
+// line that was gone to, and where the caret is.
+
+import { bracketMatching } from "@codemirror/language";
+import { EditorState, Facet, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
+import {
+  crosshairCursor,
+  Decoration,
+  drawSelection,
+  dropCursor,
+  EditorView,
+  gutter,
+  GutterMarker,
+  highlightActiveLine,
+  rectangularSelection,
+  type DecorationSet,
+} from "@codemirror/view";
+import type { FindMatch } from "@zwiim/preview";
+import { cn } from "@/lib/utils";
+import type { Place } from "@/panels/files/place";
+import { codeColors } from "./colors";
+import { codeKeys } from "./keys";
+import { codeLook } from "./theme";
+
+/** How the line at an index looks: classes for its text and its number. */
+export interface LineLook {
+  text?: string;
+  number?: string;
+  /** Marked as changed beside its number. */
+  changed?: boolean;
+}
+export const lineLook = Facet.define<(i: number) => LineLook, (i: number) => LineLook>({
+  combine: (all) => all[0] ?? (() => ({})),
+});
+
+class NumberMarker extends GutterMarker {
+  constructor(
+    readonly label: string,
+    readonly look: string,
+    readonly changed: boolean,
+  ) {
+    super();
+    this.elementClass = look;
+  }
+  override elementClass: string;
+  override eq(other: NumberMarker) {
+    return this.label === other.label && this.look === other.look && this.changed === other.changed;
+  }
+  override toDOM() {
+    const el = document.createElement("span");
+    el.textContent = this.label;
+    if (this.changed) el.dataset.changed = "";
+    return el;
+  }
+}
+
+/** A column beside the lines; `label` says what each shows. */
+export function lineColumn(label: (i: number) => string, widest: (state: EditorState) => string): Extension {
+  return gutter({
+    renderEmptyElements: true,
+    lineMarker: (view, block) => {
+      const i = view.state.doc.lineAt(block.from).number - 1;
+      const look = view.state.facet(lineLook)(i);
+      return new NumberMarker(label(i), look.number ?? "", !!look.changed);
+    },
+    lineMarkerChange: (u) => u.docChanged || u.startState.facet(lineLook) !== u.state.facet(lineLook),
+    initialSpacer: (view) => new NumberMarker(widest(view.state), "", false),
+    updateSpacer: (spacer, u) => {
+      const label = widest(u.state);
+      return (spacer as NumberMarker).label === label ? spacer : new NumberMarker(label, "", false);
+    },
+  });
+}
+
+/** Line decorations for what is on screen, from the look of each line. */
+const looks = EditorView.decorations.of((view) => {
+  const look = view.state.facet(lineLook);
+  const out: Range<Decoration>[] = [];
+  let last = 0;
+  for (const { from, to } of view.visibleRanges) {
+    for (let at = from; at <= to; ) {
+      const line = view.state.doc.lineAt(at);
+      at = line.to + 1;
+      if (line.number <= last) continue;
+      last = line.number;
+      const text = look(line.number - 1).text;
+      if (text) out.push(Decoration.line({ class: text }).range(line.from));
+    }
+  }
+  return Decoration.set(out);
+});
+
+/** Find's matches (offsets in the document), and which is the current one. */
+export const setMatches = StateEffect.define<{ matches: readonly FindMatch[]; current: number }>();
+const matchesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const e of tr.effects) {
+      if (!e.is(setMatches)) continue;
+      const { matches, current } = e.value;
+      next = Decoration.set(
+        matches
+          .filter((m) => m.start < m.end && m.end <= tr.state.doc.length)
+          .map((m) => {
+            const here = matches[current] === m;
+            return Decoration.mark({
+              class: cn("rounded-xs", here ? "bg-brand/40" : "bg-brand-halo"),
+              attributes: { "data-match": "", ...(here && { "data-current": "" }) },
+            }).range(m.start, m.end);
+          }),
+        true,
+      );
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/** The line that was gone to, at this offset, marked until the caret moves on. */
+export const setHere = StateEffect.define<number>();
+const hereField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setHere)) return Decoration.set([Decoration.line({ class: "bg-accent", attributes: { "aria-current": "true" } }).range(e.value)]);
+    }
+    return tr.selection ? Decoration.none : value.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+/** Put the caret on `line` (1-based; past the end, the last) and show it. */
+export function goToLine(view: EditorView, line: number): void {
+  const { from } = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+  view.dispatch({ selection: { anchor: from }, effects: [setHere.of(from), EditorView.scrollIntoView(from, { y: "center" })] });
+}
+
+/** The first line on screen, 1-based. */
+export function topLine(view: EditorView): number {
+  return view.state.doc.lineAt(view.lineBlockAtHeight(view.scrollDOM.scrollTop).from).number;
+}
+
+/** What every code surface has. */
+export const surface: Extension = [
+  // Only "\n" ends a line: a lone "\r" is a character of its line.
+  EditorState.lineSeparator.of("\n"),
+  EditorState.allowMultipleSelections.of(true),
+  codeLook,
+  codeColors(),
+  looks,
+  matchesField,
+  hereField,
+  drawSelection(),
+  dropCursor(),
+  rectangularSelection(),
+  crosshairCursor(),
+  bracketMatching(),
+  highlightActiveLine(),
+];
+
+/** What depends on whether it is typed in. `data-*` marks are where F6, Esc and the panel's busy check look. */
+export function access(label: string, typed: boolean, wrap: boolean): Extension {
+  return [
+    codeKeys(typed),
+    EditorState.readOnly.of(!typed),
+    EditorView.contentAttributes.of({
+      "aria-label": label,
+      "aria-readonly": String(!typed),
+      ...(typed ? { "data-file-editor": "" } : { "data-code-scroll": "" }),
+    }),
+    wrap ? EditorView.lineWrapping : [],
+  ];
+}
+
+/** Where `place` says, in a text of these lines. */
+export function offsetOf(state: EditorState, place: Pick<Place, "line" | "column">): number {
+  const line = state.doc.line(Math.max(1, Math.min(place.line, state.doc.lines)));
+  return Math.min(line.from + place.column - 1, line.to);
+}

@@ -83,3 +83,9 @@ if (typeof window !== "undefined") {
   globalThis.ResizeObserver ??= Quiet as unknown as typeof ResizeObserver;
   globalThis.IntersectionObserver ??= Quiet as unknown as typeof IntersectionObserver;
 }
+
+// jsdom measures no text; the Editor's code surface (CodeMirror) asks a Range for its boxes.
+if (typeof window !== "undefined") {
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+}

@@ -1,0 +1,184 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { history, historyField } from "@codemirror/commands";
+import { indentUnit } from "@codemirror/language";
+import { Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { languageFor, useHighlighted } from "@/lib/highlight";
+import { cn } from "@/lib/utils";
+import { COLOR_SETTLE_MS, lineColorer, textChange, useSettled, type FileTextProps } from "@/panels/files/FileText";
+import type { Place } from "@/panels/files/place";
+import { setColors } from "./colors";
+import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
+import { indentOf, toDoc, toDocOffsets } from "./text";
+
+const withHistory = { history: historyField };
+
+/**
+ * A file in the Editor: `FileText`'s job, done by a code editor. With `onChange` it is typed in, with undo, several
+ * carets and the file's own indent; without, it is read with a caret. It is one view for as long as it is mounted:
+ * props reach it as changes, so the caret and undo stay.
+ */
+export function CodeText({
+  text,
+  path,
+  matches,
+  current = 0,
+  changes,
+  bars = false,
+  flash,
+  onChange,
+  onCaret,
+  goTo,
+  label,
+  wrap,
+  place,
+  epoch,
+  mine,
+}: FileTextProps & {
+  /** What a screen reader calls it. */
+  label: string;
+  /** Long lines wrap. */
+  wrap: boolean;
+  /** Where the person is in the file: read when this mounts, kept up to date after. */
+  place: RefObject<Place | null>;
+  /** A new number starts undo afresh: what was typed was dropped. */
+  epoch: number;
+  /** A new `text` is the person's doing (Replace), so undo takes it back; else it came from disk. */
+  mine: boolean;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const calls = useRef({ onChange, onCaret });
+  calls.current = { onChange, onCaret };
+  const typed = !!onChange;
+  const doc = useMemo(() => toDoc(text), [text]);
+  const lang = path ? languageFor(path) : null;
+  // The file's own, as it was opened: typing does not change it.
+  const indent = useMemo(() => indentOf(doc, lang), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const how = useMemo(() => access(label, typed, wrap), [label, typed, wrap]);
+  const look = useMemo(() => lineLook.of(looksOf(changes, bars, flash)), [changes, bars, flash]);
+  const parts = useRef({ how: new Compartment(), look: new Compartment() });
+  const latest = useRef({ how, look });
+  latest.current = { how, look };
+
+  const make = (start: string, undo?: Place["undo"]): EditorState => {
+    const extensions: Extension = [
+      surface,
+      history(),
+      indentUnit.of(indent),
+      EditorState.tabSize.of(indent === "\t" ? 4 : indent.length),
+      lineColumn(
+        (i) => String(i + 1),
+        (s) => String(s.doc.lines),
+      ),
+      parts.current.how.of(latest.current.how),
+      parts.current.look.of(latest.current.look),
+      EditorView.updateListener.of((u) => {
+        const { head } = u.state.selection.main;
+        const line = u.state.doc.lineAt(head);
+        if (u.docChanged || u.selectionSet) {
+          const column = head - line.from + 1;
+          place.current = { top: 1, ...place.current, line: line.number, column };
+          calls.current.onCaret?.(line.number, column);
+        }
+        if (u.docChanged && !u.transactions.every((t) => t.annotation(Transaction.remote))) calls.current.onChange?.(u.state.doc.toString());
+      }),
+    ];
+    return undo ? EditorState.fromJSON(undo.state, { extensions }, withHistory) : EditorState.create({ doc: start, extensions });
+  };
+
+  /** Make `next` the text with the one span that differs, so the caret, undo and scroll stay. */
+  const put = (v: EditorView, next: string, undoable: boolean) => {
+    const change = textChange(v.state.doc.toString(), next);
+    if (!change) return;
+    v.dispatch({
+      changes: { from: change.start, to: change.end, insert: change.text },
+      annotations: [Transaction.addToHistory.of(undoable), Transaction.remote.of(true)],
+    });
+  };
+
+  const seen = useRef(epoch);
+  useLayoutEffect(() => {
+    const at = place.current;
+    const v = new EditorView({ state: make(doc, at?.undo), parent: box.current! });
+    view.current = v;
+    put(v, doc, false);
+    if (at) {
+      const top = offsetOf(v.state, { line: at.top, column: 1 });
+      v.dispatch({
+        selection: { anchor: offsetOf(v.state, at) },
+        effects: at.top > 1 ? EditorView.scrollIntoView(top, { y: "start" }) : [],
+      });
+    }
+    const scrolled = () => {
+      if (place.current) place.current = { ...place.current, top: topLine(v) };
+    };
+    v.scrollDOM.addEventListener("scroll", scrolled, { passive: true });
+    return () => {
+      v.scrollDOM.removeEventListener("scroll", scrolled);
+      const undo = { doc: v.state.doc.toString(), state: v.state.toJSON(withHistory) };
+      place.current = { line: 1, column: 1, top: 1, ...place.current, undo };
+      v.destroy();
+      view.current = null;
+    };
+    // One view for as long as it is mounted; every prop has its own effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useLayoutEffect(() => {
+    const v = view.current!;
+    if (seen.current !== epoch) {
+      seen.current = epoch;
+      put(v, doc, false);
+      const { selection } = v.state;
+      v.setState(make(doc));
+      v.dispatch({ selection });
+    } else put(v, doc, mine);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, epoch]);
+
+  useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.how.reconfigure(how) }), [how]);
+  useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.look.reconfigure(look) }), [look]);
+
+  // Colored once typing settles, the whole file at once.
+  const settled = useSettled(doc, COLOR_SETTLE_MS);
+  const [tokens] = useHighlighted(
+    useMemo(() => [settled], [settled]),
+    lang,
+  );
+  useLayoutEffect(() => view.current!.dispatch({ effects: setColors.of(lineColorer(tokens)) }), [tokens, epoch]);
+
+  const marks = useMemo(() => toDocOffsets(text, matches ?? []), [text, matches]);
+  useEffect(() => {
+    const v = view.current!;
+    const at = marks[current];
+    v.dispatch({
+      effects: [
+        setMatches.of({ matches: marks, current }),
+        // Typing with find open stays where it is.
+        ...(at && !v.hasFocus && at.end <= v.state.doc.length ? [EditorView.scrollIntoView(at.start, { y: "center" })] : []),
+      ],
+    });
+  }, [marks, current, epoch]);
+
+  useEffect(() => {
+    if (goTo) goToLine(view.current!, goTo.line);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo?.n, goTo?.line]);
+
+  return <div ref={box} className="min-h-0 min-w-0 flex-1 font-mono text-xs leading-5" data-testid="file-content" />;
+}
+
+/** Changed lines get a bar beside their numbers (or a tint), removals a red rule, and lines that just changed glow once. */
+function looksOf(changes: FileTextProps["changes"], bars: boolean, flash: FileTextProps["flash"]): (i: number) => LineLook {
+  return (i) => {
+    const added = !!changes?.added.has(i);
+    const removed = changes?.removedBefore.has(i) && "shadow-[inset_0_2px_0_var(--destructive)]";
+    return {
+      text: cn(!bars && added && "bg-add", removed, flash?.has(i) && "motion-safe:animate-line-flash"),
+      number: cn(added && (bars ? "shadow-[inset_-3px_0_0_var(--done)]" : "bg-add text-done"), removed),
+      changed: bars && added,
+    };
+  };
+}
