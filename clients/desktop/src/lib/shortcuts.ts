@@ -6,7 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { EDITOR_LABEL, NEW_CHAT, SEARCH_IN_FILES } from "@/constants";
+import { EDITOR_LABEL, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
@@ -152,7 +152,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: "new-session",
     combo: "Mod+N",
-    label: "New session",
+    label: NEW_SESSION,
     group: "Sessions and worktrees",
     scope: "app",
   },

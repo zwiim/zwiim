@@ -21,8 +21,8 @@ const onScreen = (el: Element) => !el.closest('[hidden], [inert], [aria-hidden="
 const find = (root: ParentNode, selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].find(onScreen);
 
 /** Put focus in `area`; false when it is not on screen. */
-export function focusArea(area: Area, root: ParentNode = document): boolean {
-  const part = find(root, `[data-editor-area="${area}"]`);
+export function focusArea(area: Area): boolean {
+  const part = find(document, `[data-editor-area="${area}"]`);
   if (!part) return false;
   for (const selector of TARGETS[area]) {
     const target = find(part, selector);
@@ -35,11 +35,11 @@ export function focusArea(area: Area, root: ParentNode = document): boolean {
 }
 
 /** Go to the next part on screen after the one with focus, or (-1) the one before. */
-export function nextArea(by: 1 | -1, root: ParentNode = document): void {
+export function nextArea(by: 1 | -1): void {
   const from = document.activeElement?.closest<HTMLElement>("[data-editor-area]")?.dataset.editorArea as Area | undefined;
   let at = from ? AREAS.indexOf(from) : by === 1 ? -1 : 0;
   for (let i = 0; i < AREAS.length; i++) {
     at = (at + by + AREAS.length) % AREAS.length;
-    if (focusArea(AREAS[at]!, root)) return;
+    if (focusArea(AREAS[at]!)) return;
   }
 }

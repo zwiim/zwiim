@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { MessageSquare, PanelRightClose, Plus, X } from "lucide-react";
 import type { SessionSummary } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { SESSIONS_LABEL } from "@/constants";
+import { Tooltip } from "@/components/ui/tooltip";
+import { NEW_SESSION, SESSIONS_LABEL } from "@/constants";
 import { useHost } from "@/lib/host-context";
 import { hint } from "@/lib/shortcuts";
 import { SessionTab, tabClass, useDeleteSession } from "@/panels/center/tabs";
@@ -60,30 +61,26 @@ export function ChatHead({
           {sessionId === null && (
             <button className={tabClass(true)} aria-current="page" onClick={() => onSelectSession(null)}>
               <MessageSquare className="size-3.5 shrink-0" />
-              <span className="truncate">New session</span>
+              <span className="truncate">{NEW_SESSION}</span>
             </button>
           )}
         </nav>
-        <Button
-          className="text-muted-foreground"
-          size="icon-sm"
-          variant="ghost"
-          title={`New session (${hint("new-session")})`}
-          aria-label="New session"
-          onClick={() => onSelectSession(null)}
-        >
-          <Plus />
-        </Button>
-        <Button
-          className="text-muted-foreground"
-          size="icon-sm"
-          variant="ghost"
-          title="Hide conversation"
-          aria-label="Hide conversation"
-          onClick={onHide}
-        >
-          {place === "beside" ? <PanelRightClose /> : <X />}
-        </Button>
+        <Tooltip content={`${NEW_SESSION} (${hint("new-session")})`}>
+          <Button
+            className="text-muted-foreground"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={NEW_SESSION}
+            onClick={() => onSelectSession(null)}
+          >
+            <Plus />
+          </Button>
+        </Tooltip>
+        <Tooltip content="Hide conversation">
+          <Button className="text-muted-foreground" size="icon-sm" variant="ghost" aria-label="Hide conversation" onClick={onHide}>
+            {place === "beside" ? <PanelRightClose /> : <X />}
+          </Button>
+        </Tooltip>
         {onBackToChat && <SwitchView to="chat" onClick={onBackToChat} />}
       </div>
       {deleting.confirm}

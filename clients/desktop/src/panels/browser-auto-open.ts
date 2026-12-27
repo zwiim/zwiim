@@ -103,7 +103,7 @@ export function useBrowserAutoOpen({
   docked,
   onShow,
   parked = false,
-  elsewhere = false,
+  browserShown = false,
 }: {
   workspaceId: string;
   sessionId: string | null;
@@ -117,7 +117,7 @@ export function useBrowserAutoOpen({
   /** The Editor has the panel's place: a new page only sets the dot, and shows no picture over the code. */
   parked?: boolean;
   /** Parked, the browser is on screen as the Editor's tab. */
-  elsewhere?: boolean;
+  browserShown?: boolean;
 }) {
   const controller = useController();
   useEffect(() => controller.watchBrowser(), [controller]);
@@ -131,7 +131,7 @@ export function useBrowserAutoOpen({
     const t = setTimeout(() => setNote(false), NOTE_MS);
     return () => clearTimeout(t);
   }, [note]);
-  const onScreen = parked ? elsewhere : shown && onBrowser;
+  const onScreen = parked ? browserShown : shown && onBrowser;
   useEffect(() => {
     if (onScreen) setDot(false);
   }, [onScreen]);
@@ -144,7 +144,7 @@ export function useBrowserAutoOpen({
     if (parked) setPip(null);
   }, [parked]);
   useAgentNewTab(workspaceId, sessionId, (tabId) => {
-    if (parked) return void (!elsewhere && browserAutoOpen() !== "off" && setDot(true));
+    if (parked) return void (!browserShown && browserAutoOpen() !== "off" && setDot(true));
     const action = autoOpenAction({ setting: browserAutoOpen(), shown, onBrowser, busy: busy(), docked });
     if (action === "none") return;
     if (sessionId) setPip({ workspaceId, sessionId, tabId, small: false, done: false });

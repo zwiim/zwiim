@@ -1,6 +1,6 @@
 import { Code, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { BACK_TO_CHAT, EDITOR_LABEL } from "@/constants";
+import { EDITOR_LABEL } from "@/constants";
 import { hint } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * (`data-view-switch`, where focus goes after a switch). In a container too narrow for it the text goes; the name stays.
  */
 export function SwitchView({ to, className, onClick }: { to: "editor" | "chat"; className?: string; onClick(): void }) {
-  const label = to === "editor" ? EDITOR_LABEL : BACK_TO_CHAT;
+  const label = to === "editor" ? EDITOR_LABEL : "Back to chat";
   const Icon = to === "editor" ? Code : MessageSquare;
   return (
     <Button

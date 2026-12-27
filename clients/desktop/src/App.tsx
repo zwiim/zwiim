@@ -24,7 +24,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { EDITOR_LABEL, NEW_CHAT, WIDE_CHAT } from "@/constants";
+import { CODE_LABEL, DRAG_TO_RESIZE, EDITOR_LABEL, NEW_CHAT, NEW_SESSION, TERMINAL_BAR, TERMINAL_STEP, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -72,6 +72,7 @@ import { CENTER_MIN, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, pane
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
+import { basename } from "@/lib/diff";
 import { cn } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
@@ -541,16 +542,20 @@ export function Workbench({
   const readOnlyRoot = publishable && workspace?.parent_workspace_id === null;
   const readOnly = removed || readOnlyRoot;
   /** The shown worktree can be read and written here, so it has an Editor. */
-  const editable = !!workspace && !readOnly && !firstRun && pane === "workspace" && listing === "workspaces";
+  const hasEditor = !!workspace && !readOnly && !firstRun;
+  /** The worktree is what the window shows, not the chats or the Automations canvas in front of it. */
+  const onStage = pane === "workspace" && listing === "workspaces";
   /** The worktrees whose view is the Editor, for this host (a client preference). */
   const [editors, setEditors] = useState<{ host: string | null; ids: string[] }>({ host: null, ids: [] });
   if (editors.host !== hostId) setEditors({ host: hostId, ids: hostId ? inEditor(hostId) : [] });
-  /** The shown worktree is in the Editor: the same chat and files, laid out around the code. */
-  const editing = editable && editors.ids.includes(workspace.workspace_id);
+  /** The worktree is in the Editor: the same chat and files, laid out around the code. So it stays behind the chats. */
+  const inEditorView = hasEditor && editors.ids.includes(workspace.workspace_id);
+  /** And it is on screen. */
+  const editing = inEditorView && onStage;
   const [editorSize, setEditorSize] = useState(editorLayout);
   useEffect(() => rememberEditorLayout(editorSize), [editorSize]);
   const editor = editorMode({ window: windowWidth, ...editorSize });
-  const beside = editing && editor.chat === "side";
+  const beside = inEditorView && editor.chat === "side";
   /** What the Explorer shows, and whether it is open as a drawer (in a window with no column for it). */
   const [tool, setTool] = useState<Tool>("changes");
   const [explorerDrawer, setExplorerDrawer] = useState(false);
@@ -594,7 +599,6 @@ export function Workbench({
   const [unviewed, setUnviewed] = useState<number | null>(null);
   /** The conversation is open over the code (it has no column beside it). */
   const [convoOpen, setConvoOpen] = useState(false);
-  useEffect(() => setConvoOpen(false), [workspaceId, editing, beside]);
   const composerNext = useRef(false);
   /** Gives the conversation its column beside the code, or takes it away; focus goes to the composer, which never goes. */
   function showChatBeside(on: boolean) {
@@ -609,7 +613,7 @@ export function Workbench({
   // How far each column's edge goes: the code keeps its room, and the Explorer never pushes the conversation out.
   const editorRoom = windowWidth - EDITOR_RAIL - CENTER_MIN;
   const explorerMax = Math.max(EXPLORER.min, Math.min(EXPLORER.max, editorRoom - (beside ? EDITOR_CHAT.min : 0)));
-  const chatMax = Math.min(EDITOR_CHAT.max, editorRoom - (explorerDocked && explorerShown ? editorSize.explorer : 0));
+  const chatMax = Math.min(EDITOR_CHAT.max, editorRoom - (explorerDocked && explorerShown ? editor.explorerWidth : 0));
   // An open drawer keeps the keyboard inside it.
   const roaming = editing && !explorerDrawer && !sideDrawer;
   useShortcut("next-area", () => nextArea(1), roaming);
@@ -635,7 +639,7 @@ export function Workbench({
     if (!on) setActiveDoc(null);
     switched.current = how;
   }
-  useShortcut("toggle-editor", () => setEditing(!editing, "key"), editable);
+  useShortcut("toggle-editor", () => setEditing(!editing, "key"), hasEditor && onStage);
   // Focus goes to the button that leads back. A key pressed while typing in what stays on screen leaves it there.
   useLayoutEffect(() => {
     const how = switched.current;
@@ -673,7 +677,7 @@ export function Workbench({
   const editorDoc = useRef<Record<string, string>>({});
   /** The worktrees whose Editor has the browser open as a tab. */
   const [browserTabs, setBrowserTabs] = useState<ReadonlySet<string>>(() => new Set());
-  const browserTab = editing && browserTabs.has(workspace.workspace_id);
+  const browserTab = inEditorView && browserTabs.has(workspace.workspace_id);
   /** The code area shows the browser. */
   const showingBrowser = browserTab && activeDoc === BROWSER_TAB;
   function openBrowserTab() {
@@ -687,24 +691,26 @@ export function Workbench({
   const canBrowse = useHost((s) => hasCapability(s.connection.compat, "browser"));
   const docAt = (key: string | null | undefined) => (key ? shownDocs.find((d) => docKey(d) === key) : undefined);
   const current =
-    docAt(activeDoc) ?? (editing && !showingBrowser ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
+    docAt(activeDoc) ?? (inEditorView && !showingBrowser ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
   /** The tab showing in the code area. */
   const currentKey = showingBrowser ? BROWSER_TAB : current && docKey(current);
   useEffect(() => {
-    if (editing && workspaceId && currentKey && !showingBrowser) editorDoc.current[workspaceId] = currentKey;
-  }, [editing, workspaceId, currentKey, showingBrowser]);
+    if (inEditorView && workspaceId && currentKey && !showingBrowser) editorDoc.current[workspaceId] = currentKey;
+  }, [inEditorView, workspaceId, currentKey, showingBrowser]);
+  // The conversation over the code makes way for what is asked for there.
+  useEffect(() => setConvoOpen(false), [workspaceId, inEditorView, beside, currentKey, current?.at?.n]);
   const seen = useDocHistory(
-    editing ? workspaceId : null,
+    inEditorView ? workspaceId : null,
     currentKey,
     (key) => (key === BROWSER_TAB ? browserTab : !!docAt(key)),
     setActiveDoc,
   );
   // A terminal's link opened a page: in the Editor its tab comes forward.
-  useSignal(editing && browserAsk?.workspaceId === workspaceId ? browserAsk : null, openBrowserTab);
+  useSignal(inEditorView && browserAsk?.workspaceId === workspaceId ? browserAsk : null, openBrowserTab);
   const hasTerminal = useHasTerminal(workspaceId, agentTerminals.ids);
   const terminalTab = !!workspaceId && !readOnly && terminalTabs.has(workspaceId);
   /** The center shows the worktree's terminals. */
-  const showingTerminal = !editing && terminalTab && activeDoc === TERMINAL_TAB;
+  const showingTerminal = !inEditorView && terminalTab && activeDoc === TERMINAL_TAB;
   const terminalActions = useMemo<TerminalActions>(
     () => ({
       openUrl: (text) => {
@@ -741,10 +747,11 @@ export function Workbench({
     else if (activeDoc === TERMINAL_TAB) setActiveDoc(null);
   }
 
-  function selectSession(id: string | null) {
+  function selectSession(id: string | null, wid = workspaceId) {
     setPane("workspace");
     setSessionId(id);
-    setActiveDoc(null);
+    // The Editor shows the session beside the code, which stays as it is.
+    if (!inEditorView || wid !== workspaceId) setActiveDoc(null);
     setNewChat(null);
   }
 
@@ -918,7 +925,7 @@ export function Workbench({
     } else {
       setView("workspaces");
       setWorkspaceId(wid);
-      selectSession(id);
+      selectSession(id, wid);
     }
   }
   useShortcut(
@@ -1029,7 +1036,7 @@ export function Workbench({
   /** A worktree's +: a new session there; from the overlay sidebar, the drawer goes so the composer shows. */
   function newSessionIn(id: string) {
     selectWorkspace(id);
-    selectSession(null);
+    selectSession(null, id);
   }
 
   const view = (
@@ -1049,8 +1056,8 @@ export function Workbench({
           <Button
             size="icon-sm"
             variant="ghost"
-            title={`${listing === "chats" ? NEW_CHAT : "New session"} (${hint("new-session")})`}
-            aria-label={listing === "chats" ? NEW_CHAT : "New session"}
+            title={`${listing === "chats" ? NEW_CHAT : NEW_SESSION} (${hint("new-session")})`}
+            aria-label={listing === "chats" ? NEW_CHAT : NEW_SESSION}
             disabled={listing === "workspaces" && (!workspace || readOnly)}
             onClick={listing === "chats" ? () => selectChat(null) : newSession}
           >
@@ -1169,7 +1176,7 @@ export function Workbench({
           onSessionStarted={(wid, id) => {
             leaveSideDrawer();
             setWorkspaceId(wid);
-            selectSession(id);
+            selectSession(id, wid);
           }}
           pickFolder={() =>
             remote ? new Promise<string | null>((resolve) => setAskPath(() => resolve)) : bridge.pickFolder()
@@ -1337,7 +1344,7 @@ export function Workbench({
           tool={tool}
           mode={editor.explorer}
           shown={explorerShown}
-          width={editorSize.explorer}
+          width={editor.explorerWidth}
           maxWidth={explorerMax}
           onWidth={(explorer) => setEditorSize((l) => ({ ...l, explorer }))}
           searchAsk={searchAsk}
@@ -1369,7 +1376,7 @@ export function Workbench({
               // A worktree picked before the first message made it a regular session: it shows with the workspaces.
               setView("workspaces");
               setWorkspaceId(wid);
-              selectSession(id);
+              selectSession(id, wid);
             }}
             seed={newChat?.workspaceId === null ? newChat : null}
             arrived={arrived}
@@ -1417,12 +1424,12 @@ export function Workbench({
               {/* One tree in two layouts: in the Editor the same chat and files are a grid around the code, in Chat a stack
                   under the tabs. Nothing here remounts, so typing, scroll and framed pages survive the switch. */}
               <div
-                className={editing ? "grid min-h-0 flex-1" : "contents"}
-                style={editing ? editorGrid(beside ? editor.chatWidth : null) : undefined}
+                className={inEditorView ? "grid min-h-0 flex-1" : "contents"}
+                style={inEditorView ? editorGrid(beside ? editor.chatWidth : null) : undefined}
                 data-testid="center-layout"
               >
-              {editing && <h1 className="sr-only">{showingBrowser ? "Browser" : (current?.path.split("/").pop() ?? EDITOR_LABEL)}</h1>}
-              {editing ? (
+              {inEditorView && <h1 className="sr-only">{showingBrowser ? "Browser" : current ? basename(current.path) : EDITOR_LABEL}</h1>}
+              {inEditorView ? (
                 <EditorTabs
                   docs={shownDocs}
                   active={currentKey}
@@ -1432,7 +1439,7 @@ export function Workbench({
                   onSelect={setActiveDoc}
                   onClose={closeDoc}
                   trailing={beside ? null : <SwitchView to="chat" onClick={() => setEditing(false)} />}
-                  shortcuts
+                  shortcuts={editing}
                 />
               ) : (
                 <CenterTabs
@@ -1488,22 +1495,22 @@ export function Workbench({
                   onChange={(chat) => setEditorSize((l) => ({ ...l, chat }))}
                 />
               )}
-              <div className={editing ? "min-w-0" : "contents"} style={{ gridArea: "strip" }}>
+              <div className={inEditorView ? "min-w-0" : "contents"} style={{ gridArea: "strip" }}>
                 {pane === "workspace" && strip}
               </div>
               <div
                 className={
-                  editing ? "contents" : cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")
+                  inEditorView ? "contents" : cn("relative min-h-0 flex-1 transition-opacity duration-200", reconnecting && "opacity-60")
                 }
               >
                 <TabPane
-                  active={editing || (current === null && !showingTerminal)}
-                  area={editing ? "chat" : undefined}
-                  dim={editing && reconnecting}
+                  active={inEditorView || (current === null && !showingTerminal)}
+                  area={inEditorView ? "chat" : undefined}
+                  dim={inEditorView && reconnecting}
                   // Over the files' cells: the conversation opens, and the composer's menus reach, over the code.
-                  className={editing ? cn("z-10", beside ? "border-l" : "border-t") : undefined}
+                  className={inEditorView ? cn("z-10", beside ? "border-l" : "border-t") : undefined}
                   // With nothing to stop, Esc in the composer goes back to the code.
-                  onEscape={editing ? (from) => from.closest('[data-testid="composer"]') !== null && focusArea("code") : undefined}
+                  onEscape={inEditorView ? (from) => from.closest('[data-testid="composer"]') !== null && focusArea("code") : undefined}
                 >
                   {/* A removed worktree has no files to open, nor does a read-only root. */}
                   <FileLinksContext.Provider
@@ -1541,7 +1548,7 @@ export function Workbench({
                         }}
                         newChat={newChat?.workspaceId === workspaceId ? newChat : null}
                         dock={
-                          editing && !beside
+                          inEditorView && !beside
                             ? {
                                 open: convoOpen,
                                 onOpen: setConvoOpen,
@@ -1584,9 +1591,9 @@ export function Workbench({
                     <TabPane
                       key={key}
                       active={current === d}
-                      area={editing ? "code" : undefined}
-                      dim={editing && reconnecting}
-                      onPress={editing ? () => setConvoOpen(false) : undefined}
+                      area={inEditorView ? "code" : undefined}
+                      dim={inEditorView && reconnecting}
+                      onPress={inEditorView ? () => setConvoOpen(false) : undefined}
                     >
                       <FileView
                         workspaceId={d.workspaceId}
@@ -1613,27 +1620,28 @@ export function Workbench({
                     <BrowserPanel
                       workspaceId={workspaceId}
                       sessionId={sessionId}
-                      active={showingBrowser}
+                      active={showingBrowser && editing}
                       reveal={browserAsk?.workspaceId === workspaceId ? browserAsk : null}
                     />
                   </TabPane>
                 )}
-                {editing && (
+                {inEditorView && (
                   <EditorTerminal
                     key={`terminal-${workspaceId}`}
                     workspaceId={workspaceId}
                     hidden={agentTerminals.ids}
                     remote={remote}
                     layout={panelSize}
+                    shortcuts={editing}
                     onLayout={setPanelSize}
                   />
                 )}
-                {editing && !currentKey && (
+                {inEditorView && !currentKey && (
                   <div
                     className={cn(AREA_FOCUS, "grid min-h-0 place-items-center overflow-y-auto")}
                     style={{ gridArea: "code" }}
                     role="region"
-                    aria-label="Code"
+                    aria-label={CODE_LABEL}
                     data-editor-area="code"
                     tabIndex={-1}
                   >
@@ -1644,7 +1652,7 @@ export function Workbench({
                     />
                   </div>
                 )}
-                {terminalTab && !editing && workspaceId && (
+                {terminalTab && !inEditorView && workspaceId && (
                   <TabPane active={showingTerminal}>
                     <TerminalPanel
                       key={workspaceId}
@@ -1665,11 +1673,11 @@ export function Workbench({
               onCreated={selectWorkspace}
               onStarted={(wid, id) => {
                 setWorkspaceId(wid);
-                selectSession(id);
+                selectSession(id, wid);
               }}
               onOpenChat={(wid, id) => {
                 setWorkspaceId(wid);
-                selectSession(id);
+                selectSession(id, wid);
               }}
             />
           ) : (
@@ -1699,27 +1707,27 @@ export function Workbench({
       {workspace && !readOnly && (
         // Mounted but parked in the Editor, whose own parts stand in for it: its lists and open terminals keep their state.
         <div
-          className={pane === "automations" || listing === "chats" || editing ? "hidden" : "contents"}
-          aria-hidden={editing || undefined}
+          className={pane === "automations" || listing === "chats" || inEditorView ? "hidden" : "contents"}
+          aria-hidden={inEditorView || undefined}
         >
-          <ShortcutsOn.Provider value={listing === "workspaces" && !editing}>
+          <ShortcutsOn.Provider value={listing === "workspaces" && !inEditorView}>
           <WorkspacePanel
-            parked={editing}
+            parked={inEditorView}
             onEditor={() => setEditing(true)}
             workspace={workspace}
             sessionId={sessionId}
             hiddenTerminals={agentTerminals.ids}
-            terminalInTab={editing || terminalTabs.has(workspace.workspace_id)}
+            terminalInTab={inEditorView || terminalTabs.has(workspace.workspace_id)}
             browserShown={showingBrowser}
             onBrowserDot={setBrowserDot}
             onPlaceTerminal={(place) => placeTerminal(workspace.workspace_id, place)}
-            browserTab={!editing && browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
+            browserTab={!inEditorView && browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
             showing={current}
             remote={remote}
             onOpen={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, diff })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
-            reveal={!editing && reveal?.workspaceId === workspace.workspace_id ? reveal : null}
+            reveal={!inEditorView && reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
             showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
             showGit={showGit?.workspaceId === workspace.workspace_id ? showGit : null}
@@ -1748,7 +1756,7 @@ export function Workbench({
           canShowBrowser={!!workspace && !readOnly}
           onShowBrowser={() => {
             setPane("workspace");
-            if (workspaceId && editors.ids.includes(workspaceId)) openBrowserTab();
+            if (inEditorView) openBrowserTab();
           }}
           onReview={() => setPane("automations")}
         >
@@ -1905,7 +1913,7 @@ function WorkspacePanel({
     docked,
     onShow: showBrowserTab,
     parked,
-    elsewhere: browserShown,
+    browserShown,
   });
   useEffect(() => onBrowserDot(autoOpen.dot), [onBrowserDot, autoOpen.dot]);
 
@@ -2142,9 +2150,9 @@ function WorkspacePanel({
             aria-valuemin={Math.round(TERMINAL_MIN * 100)}
             aria-valuemax={Math.round(TERMINAL_MAX * 100)}
             tabIndex={0}
-            title="Drag to resize"
+            title={DRAG_TO_RESIZE}
             onKeyDown={(e) => {
-              const step = e.key === "ArrowUp" ? 0.05 : e.key === "ArrowDown" ? -0.05 : 0;
+              const step = e.key === "ArrowUp" ? TERMINAL_STEP : e.key === "ArrowDown" ? -TERMINAL_STEP : 0;
               if (!step) return;
               e.preventDefault();
               setLayout((l) => ({
@@ -2176,9 +2184,9 @@ function WorkspacePanel({
           ref={dock}
           // Not clipped: a folded dock's menu opens upward over the views. The panel clips the body itself.
           className={cn("min-h-0 shrink-0", !splitDrag && "ease-std transition-[height] duration-200")}
-          // Both heights inline (the tab strip's 2.25rem, or a share of the split) so the change animates.
+          // Both heights inline (the folded bar's, or a share of the split) so the change animates.
           style={{
-            height: terminalBar ? "2.25rem" : `${layout.terminal * 100}%`,
+            height: terminalBar ? TERMINAL_BAR : `${layout.terminal * 100}%`,
           }}
           aria-label="Terminal"
         >
@@ -2238,7 +2246,7 @@ function WorkspacePanel({
             aria-valuemin={PANEL.min}
             aria-valuemax={maxWidth}
             tabIndex={0}
-            title="Drag to resize"
+            title={DRAG_TO_RESIZE}
             onKeyDown={(e) => {
               // The panel sits on the right: Left widens it.
               const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
@@ -2356,7 +2364,7 @@ function TabPane({
       style={area ? { gridArea: area } : undefined}
       {...(area && {
         role: "region",
-        "aria-label": area === "code" ? "Code" : "Conversation",
+        "aria-label": area === "code" ? CODE_LABEL : "Conversation",
         "data-editor-area": area === "code" ? "code" : "composer",
         tabIndex: -1,
       })}
@@ -2582,7 +2590,7 @@ function SidebarFrame({
             aria-valuemin={SIDEBAR.min}
             aria-valuemax={maxWidth}
             tabIndex={0}
-            title="Drag to resize"
+            title={DRAG_TO_RESIZE}
             onKeyDown={(e) => {
               const step = e.key === "ArrowRight" ? 16 : e.key === "ArrowLeft" ? -16 : 0;
               if (!step) return;

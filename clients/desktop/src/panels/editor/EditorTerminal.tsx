@@ -1,3 +1,4 @@
+import { DRAG_TO_RESIZE, TERMINAL_BAR, TERMINAL_STEP } from "@/constants";
 import { useEffect, useRef, useState } from "react";
 import { useHost } from "@/lib/host-context";
 import { TERMINAL_MAX, TERMINAL_MIN, type PanelLayout } from "@/lib/prefs";
@@ -7,7 +8,6 @@ import { TerminalPanel } from "../TerminalPanel";
 
 /** How much of the window's height the terminals take at their largest. */
 const MOST_VH = 60;
-const STEP = 0.05;
 
 const clamp = (share: number) => Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, share));
 
@@ -21,6 +21,7 @@ export function EditorTerminal({
   hidden,
   remote,
   layout,
+  shortcuts,
   onLayout,
 }: {
   workspaceId: string;
@@ -28,6 +29,8 @@ export function EditorTerminal({
   remote: boolean;
   /** Shared with the panel's dock: folded in one view, folded in the other. */
   layout: PanelLayout;
+  /** Its key runs (the Editor is on screen). */
+  shortcuts: boolean;
   onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
 }) {
   const root = useRef<HTMLElement>(null);
@@ -40,7 +43,11 @@ export function EditorTerminal({
   useEffect(() => {
     if (asked) root.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
   }, [asked]);
-  useShortcut("toggle-terminal", () => (hasTerminal ? fold(!layout.terminalCollapsed) : setAsked((n) => n + 1)));
+  useShortcut(
+    "toggle-terminal",
+    () => (hasTerminal ? fold(!layout.terminalCollapsed) : setAsked((n) => n + 1)),
+    shortcuts,
+  );
   return (
     <div className="flex min-h-0 min-w-0 flex-col" style={{ gridArea: "term" }} data-editor-area="terminal">
       {bar ? (
@@ -55,9 +62,9 @@ export function EditorTerminal({
           aria-valuemin={Math.round(TERMINAL_MIN * 100)}
           aria-valuemax={Math.round(TERMINAL_MAX * 100)}
           tabIndex={0}
-          title="Drag to resize"
+          title={DRAG_TO_RESIZE}
           onKeyDown={(e) => {
-            const step = e.key === "ArrowUp" ? STEP : e.key === "ArrowDown" ? -STEP : 0;
+            const step = e.key === "ArrowUp" ? TERMINAL_STEP : e.key === "ArrowDown" ? -TERMINAL_STEP : 0;
             if (!step) return;
             e.preventDefault();
             onLayout((l) => ({ ...l, terminal: clamp(l.terminal + step) }));
@@ -78,7 +85,7 @@ export function EditorTerminal({
       <section
         ref={root}
         className={cn("min-h-0 shrink-0", !dragging && "ease-std transition-[height] duration-200")}
-        style={{ height: bar ? "2.25rem" : `${layout.terminal * MOST_VH}vh` }}
+        style={{ height: bar ? TERMINAL_BAR : `${layout.terminal * MOST_VH}vh` }}
         aria-label="Terminal"
       >
         <TerminalPanel

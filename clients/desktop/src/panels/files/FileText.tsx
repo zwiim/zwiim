@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
+import { basename } from "@/lib/diff";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 
@@ -183,7 +184,7 @@ export function FileText({
       // Read, it scrolls with the arrow keys once focused; typed in, the textarea has the focus.
       data-code-scroll=""
       role="group"
-      aria-label={path ? `Lines of ${path.slice(path.lastIndexOf("/") + 1)}` : "Lines"}
+      aria-label={path ? `Lines of ${basename(path)}` : "Lines"}
       tabIndex={onChange ? undefined : 0}
       onDoubleClick={onDoubleClick}
     >

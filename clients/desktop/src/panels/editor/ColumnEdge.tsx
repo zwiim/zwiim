@@ -1,3 +1,4 @@
+import { DRAG_TO_RESIZE } from "@/constants";
 import { useRef } from "react";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +39,7 @@ export function ColumnEdge({
       aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
-      title="Drag to resize"
+      title={DRAG_TO_RESIZE}
       onKeyDown={(e) => {
         const step = e.key === "ArrowRight" ? STEP : e.key === "ArrowLeft" ? -STEP : 0;
         if (!step) return;

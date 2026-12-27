@@ -5,7 +5,7 @@ import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwii
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
-import { rememberWelcomed } from "@/lib/prefs";
+import { rememberPanel, rememberWelcomed } from "@/lib/prefs";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -83,6 +83,9 @@ const permission: AgentRequest = {
     { option_id: "no", name: "Reject", kind: "reject_once" },
   ],
 };
+
+/** The line over the docked composer, which opens the conversation. */
+const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
 
 describe("switching a worktree between Chat and Editor", () => {
   it("opens from the panel's tab row and comes back from the same corner", async () => {
@@ -184,8 +187,6 @@ describe("switching a worktree between Chat and Editor", () => {
 });
 
 describe("the composer in the Editor", () => {
-  const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
-
   it.each([720, 900, 1127, 1128, 1440])("shows at %ipx", async (width) => {
     await resize(width);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
@@ -783,6 +784,122 @@ describe("the Editor from the keyboard", () => {
     // 1200 − 64 − 480 − the conversation's 320.
     expect(edge.getAttribute("aria-valuenow")).toBe("336");
     expect(screen.getByRole("separator", { name: "Resize conversation" })).toBeTruthy();
+    c.dispose();
+  });
+});
+
+// Found in review: each of these went wrong once.
+describe("the Editor's edges", () => {
+  const rail = () => within(screen.getByRole("navigation", { name: "Tools" }));
+  const files = () => within(screen.getByRole("navigation", { name: "Open files" }));
+  const showFiles = () => press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+  const transcript = () => screen.getByTestId("transcript");
+  const responded = (t: FakeTransport) => t.calls.some((x) => x.op === "session.respond");
+  async function docked(patch: Partial<SessionSnapshot> = {}) {
+    await resize(1000);
+    const t = workbenchHost();
+    t.handlers["session.respond"] = () => ({});
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t, patch);
+    await openEditor();
+    return { t, c };
+  }
+
+  it("closes the conversation with Esc from the line that opened it, never answering the card", async () => {
+    const { t, c } = await docked({ status: "prompting", pending_request: permission });
+    act(() => strip().focus());
+    await click(strip());
+    await press({ key: "Escape" });
+    expect(inView(transcript())).toBe(false);
+    expect(responded(t)).toBe(false);
+    c.dispose();
+  });
+
+  it("closes the conversation with Esc from an idle composer before it leaves for the code", async () => {
+    const { c } = await docked();
+    await click(strip());
+    act(() => composer().focus());
+    await press({ key: "Escape" });
+    expect(inView(transcript())).toBe(false);
+    expect(document.activeElement).toBe(composer());
+    c.dispose();
+  });
+
+  it("closes only the delete question with Esc, and answers nothing", async () => {
+    const { t, c } = await docked({ status: "prompting", pending_request: permission });
+    await click(strip());
+    await click(button("Delete old task"));
+    await press({ key: "Escape" });
+    expect(inView(transcript())).toBe(true);
+    expect(responded(t)).toBe(false);
+    c.dispose();
+  });
+
+  it("shows the file that was asked for, not the conversation over it", async () => {
+    const { c } = await docked();
+    await showFiles();
+    await click(strip());
+    await openFile("a.txt");
+    expect(inView(transcript())).toBe(false);
+    c.dispose();
+  });
+
+  it("keeps the browser tab showing when a session is picked or started", async () => {
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    await press({ key: "B", code: "KeyB", shiftKey: true, ...MOD });
+    const shown = () => files().getByRole("button", { name: "Browser" }).getAttribute("aria-current");
+    await press({ key: "n", ...MOD });
+    expect(shown()).toBe("page");
+    await click(button("old task"));
+    expect(shown()).toBe("page");
+    c.dispose();
+  });
+
+  it("gives focus to the rail when the Explorer folds or loses its column under it", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await showFiles();
+    const filter = () => screen.getAllByRole("textbox", { name: "Filter files" }).find(inView)!;
+    act(() => filter().focus());
+    await showFiles();
+    expect(document.activeElement).toBe(rail().getByRole("tab", { name: /^Files/ }));
+    await showFiles();
+    act(() => filter().focus());
+    await resize(850);
+    expect(document.activeElement).toBe(rail().getByRole("tab", { name: /^Files/ }));
+    c.dispose();
+  });
+
+  it("narrows a wide Explorer rather than the code", async () => {
+    localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 400 }));
+    await resize(950);
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    const edge = screen.getByRole("separator", { name: "Resize Explorer" });
+    // 950 − 64 − 480.
+    expect(edge.getAttribute("aria-valuenow")).toBe("406");
+    expect(edge.getAttribute("aria-valuemax")).toBe("406");
+    c.dispose();
+  });
+
+  it("stays as it was behind the chats, its panel still parked", async () => {
+    rememberPanel({ width: 360, collapsed: true, terminal: 0.4, terminalCollapsed: false });
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t, { status: "prompting" });
+    await openEditor();
+    await press({ key: "2", code: "Digit2", altKey: true, ...MOD });
+    const page = { tab_id: "p1", owner: { kind: "session", session_id: "s9" }, url: "http://localhost:3000/", title: "App", position: 0, loading: false, discarded: false, crashed: false };
+    for (const tabs of [[], [page]]) {
+      await act(async () => t.frame({ type: "browser.snapshot", tabs, engine: { state: "running", version: "157" } } as never));
+      await tick();
+    }
+    expect(JSON.parse(localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
+    await press({ key: "1", code: "Digit1", altKey: true, ...MOD });
+    expect(rail().getByRole("button", { name: "Browser, an agent opened a page" })).toBeTruthy();
     c.dispose();
   });
 });

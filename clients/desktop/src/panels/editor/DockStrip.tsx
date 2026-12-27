@@ -2,6 +2,9 @@ import { useLayoutEffect, useRef } from "react";
 import { ChevronUp, PanelRightOpen } from "lucide-react";
 import type { AgentRequest, SessionView } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
+import { popupOpen } from "@/components/ui/drawer";
+import { Tooltip } from "@/components/ui/tooltip";
+import { NEW_SESSION, UNTITLED_SESSION } from "@/constants";
 import { useHost } from "@/lib/host-context";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
@@ -24,12 +27,18 @@ export const convoLayer = (open: boolean) =>
     !open && "invisible",
   );
 
-/** Esc in the opened conversation closes it, before anything under it takes the key. */
+/**
+ * Esc anywhere in the session closes its opened conversation, once nothing in it wanted the key. It is always used up
+ * here: an approval card under the conversation reads Esc as its refusal.
+ */
 export const closeOnEscape = (dock: ConvoDock) => (e: React.KeyboardEvent) => {
-  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (e.key !== "Escape" || e.defaultPrevented || !dock.open) return;
   e.preventDefault();
-  dock.onOpen(false);
+  // A menu or the delete question over it closes by itself.
+  if (!popupOpen(e.currentTarget)) dock.onOpen(false);
 };
+
+const BESIDE = "Show conversation beside the code";
 
 /** What a waiting request asks, in a line. */
 function asked(request: AgentRequest): string {
@@ -88,7 +97,7 @@ export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: strin
   const state = sessionState(summary, view);
   const dot = sessionId ? STATE_DOT[state] : null;
   const { who, text } = ((): { who: string; text: string } => {
-    if (!sessionId) return { who: "New session", text: "" };
+    if (!sessionId) return { who: NEW_SESSION, text: "" };
     if (view?.pendingRequest) return { who: "Needs you", text: oneLine(asked(view.pendingRequest)) };
     if (state === "working") {
       const plan = currentPlan(view);
@@ -98,14 +107,14 @@ export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: strin
     if (view?.lastError) return { who: "Failed", text: oneLine(view.lastError.message) };
     const said = view && lastSaid(view);
     if (said) return { who: said.by === "agent" ? agent : "You", text: said.text };
-    return { who: summary?.title || "Untitled session", text: "" };
+    return { who: summary?.title || UNTITLED_SESSION, text: "" };
   })();
   return (
     <div ref={root} className="flex items-center gap-1 px-3 pt-1.5" data-testid="dock-strip">
       <button
         ref={toggle}
         type="button"
-        className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors"
+        className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left text-xs transition-colors"
         aria-expanded={dock.open}
         onClick={() => dock.onOpen(!dock.open)}
       >
@@ -118,16 +127,11 @@ export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: strin
         </span>
       </button>
       {dock.onShowBeside && (
-        <Button
-          className="text-muted-foreground"
-          size="icon-sm"
-          variant="ghost"
-          title="Show conversation beside the code"
-          aria-label="Show conversation beside the code"
-          onClick={dock.onShowBeside}
-        >
-          <PanelRightOpen />
-        </Button>
+        <Tooltip content={BESIDE}>
+          <Button className="text-muted-foreground" size="icon-sm" variant="ghost" aria-label={BESIDE} onClick={dock.onShowBeside}>
+            <PanelRightOpen />
+          </Button>
+        </Tooltip>
       )}
     </div>
   );

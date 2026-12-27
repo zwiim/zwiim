@@ -1241,8 +1241,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
    Browser and Terminal, with Keys and Settings at the foot. Changes carries the count of files not marked viewed, said
    in its name ("Changes, 3 files not viewed"); Browser a dot when an agent opened a page.
 5. **Explorer.** Changes is the Diff list with its scope, without a review of its own: a row opens the file in its
-   changes, and its round button marks it viewed (Space on the row). A file that changes again is no longer viewed. A
-   deleted file opens on its removed lines. Files is the Files list. Search lists matching lines by file; one opens the
+   changes, and its round button marks it viewed (Space on the row). A file whose lines
+   change is no longer viewed, even if as many did (one that cannot be compared, after any change). A deleted file opens on its removed lines. Files is the Files list. Search lists matching lines by file; one opens the
    file at that line, marked.
 6. **Files' bar**, 44px: back and forward through the files seen (⌘[ ⌘]), then a tab per open file and the browser's. A
    dot marks typing not saved. Under the code, the terminals: folded to their 36px bar or open to 60% of the window's
@@ -1250,7 +1250,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
 7. **The conversation** beside the code has its own bar: the worktree's sessions, New session, Hide conversation, Back
    to chat. Docked, the composer is one line tall to start with its controls on that line, under one line that says what
    the agent asks ("Needs you"), is doing ("Step 3 of 5"), or said last. That line opens the conversation over the code,
-   up to 420px; the composer does not move. Esc, or a press in the code, closes it. Approval cards show over the
+   up to 420px; the composer does not move. Esc, a press in the code,
+   or opening a file closes it; Esc never answers a card while the conversation is open. Approval cards show over the
    composer with the conversation closed.
 8. **Keyboard.** F6 and ⇧F6 go round the parts on screen; Esc in the Explorer or an idle composer goes back to the
    code. Skip to code and Skip to composer are the first two stops. Rail, Explorer, Code, Conversation and Terminal are

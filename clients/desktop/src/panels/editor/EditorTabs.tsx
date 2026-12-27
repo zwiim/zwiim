@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, FileText, Globe, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { OPEN_FILES } from "@/constants";
-import { hint, useShortcut } from "@/lib/shortcuts";
+import { Tooltip } from "@/components/ui/tooltip";
+import { basename } from "@/lib/diff";
+import { hint, shortcut, useShortcut } from "@/lib/shortcuts";
 import { BROWSER_TAB, docKey, TAB_SHORTCUTS, tabClass, tabClose, type OpenDoc } from "@/panels/center/tabs";
 
 interface Steps {
@@ -113,10 +114,10 @@ export function EditorTabs({
       style={{ gridArea: "bar" }}
       data-editor-area="tabs"
     >
-      <Step label="Go back" keys="go-back" icon={<ChevronLeft />} can={history.canBack} onStep={history.back} />
-      <Step label="Go forward" keys="go-forward" icon={<ChevronRight />} can={history.canForward} onStep={history.forward} />
-      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label={OPEN_FILES}>
-        {docs.map((d) => tab(docKey(d), d.path.split("/").pop() || d.path, <FileText className="size-3.5 shrink-0" />, d.path))}
+      <Step keys="go-back" icon={<ChevronLeft />} can={history.canBack} onStep={history.back} />
+      <Step keys="go-forward" icon={<ChevronRight />} can={history.canForward} onStep={history.forward} />
+      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label="Open files">
+        {docs.map((d) => tab(docKey(d), basename(d.path), <FileText className="size-3.5 shrink-0" />, d.path))}
         {browser && tab(BROWSER_TAB, "Browser", <Globe className="size-3.5 shrink-0" />, "Browser")}
       </nav>
       {trailing}
@@ -125,18 +126,20 @@ export function EditorTabs({
 }
 
 /** Back or forward: it keeps its place and its focus with nowhere to go, and says so. */
-function Step({ label, keys, icon, can, onStep }: { label: string; keys: "go-back" | "go-forward"; icon: ReactNode; can: boolean; onStep(): void }) {
+function Step({ keys, icon, can, onStep }: { keys: "go-back" | "go-forward"; icon: ReactNode; can: boolean; onStep(): void }) {
+  const { label } = shortcut(keys);
   return (
-    <Button
-      className={can ? "text-muted-foreground" : "text-muted-foreground cursor-default opacity-40"}
-      size="icon-sm"
-      variant="ghost"
-      aria-label={label}
-      aria-disabled={!can}
-      title={`${label} (${hint(keys)})`}
-      onClick={() => can && onStep()}
-    >
-      {icon}
-    </Button>
+    <Tooltip content={`${label} (${hint(keys)})`}>
+      <Button
+        className={can ? "text-muted-foreground" : "text-muted-foreground cursor-default opacity-40"}
+        size="icon-sm"
+        variant="ghost"
+        aria-label={label}
+        aria-disabled={!can}
+        onClick={() => can && onStep()}
+      >
+        {icon}
+      </Button>
+    </Tooltip>
   );
 }

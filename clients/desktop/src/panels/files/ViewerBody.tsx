@@ -9,6 +9,7 @@ import type { PdfHandle } from "@zwiim/preview/pdf";
 import type { FileLine } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { basename } from "@/lib/diff";
 import type { DiffLayout } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { FileChanges } from "../FileChanges";
@@ -96,7 +97,7 @@ function Changes({ path, lines, layout, testId, note }: { path: string; lines: F
       data-testid={testId}
       data-code-scroll=""
       role="group"
-      aria-label={`Changes to ${path.slice(path.lastIndexOf("/") + 1)}`}
+      aria-label={`Changes to ${basename(path)}`}
       tabIndex={0}
     >
       {note && <p className="text-muted-foreground border-b px-4 py-1.5 text-xs">{note}</p>}
@@ -156,7 +157,7 @@ export function TextBody({
       data-testid="file-markdown"
       data-code-scroll=""
       role="group"
-      aria-label={`Page of ${path.slice(path.lastIndexOf("/") + 1)}`}
+      aria-label={`Page of ${basename(path)}`}
       tabIndex={0}
       title={editable ? "Double-click to edit" : undefined}
       onDoubleClick={() => editable?.()}

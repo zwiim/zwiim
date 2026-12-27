@@ -360,6 +360,14 @@ describe("a file opened somewhere in particular", () => {
     c.dispose();
   });
 
+  it("loads a long file whole when the line asked for is past its start", async () => {
+    const { t } = textHost("a.txt", Array.from({ length: LARGE_TEXT_LINES + 50 }, (_, i) => `l${i + 1}`).join("\n"));
+    const line = LARGE_TEXT_LINES + 20;
+    const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ line, n: 1 }} />);
+    expect(lines()[line - 1]!.getAttribute("aria-current")).toBe("true");
+    c.dispose();
+  });
+
   it("shows a deleted file's removed lines, and no error", async () => {
     const { t } = textHost("a.txt", "");
     const gone = () => {

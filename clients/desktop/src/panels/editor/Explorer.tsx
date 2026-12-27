@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { DiffRequest, WorkspaceInfo } from "@zwiim/sdk";
 import { popupOpen, useDrawer } from "@/components/ui/drawer";
 import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
@@ -15,7 +15,7 @@ import { SearchPane } from "./SearchPane";
 /** How the Explorer asks for a file: in its changes, or at a line. */
 export interface OpenFrom {
   diff?: DiffRequest;
-  view?: "file" | "changes";
+  view?: "changes";
   line?: number;
 }
 
@@ -66,6 +66,10 @@ export function Explorer({
   const [visited, setVisited] = useState<ReadonlySet<Tool>>(() => new Set<Tool>(["changes", tool]));
   useEffect(() => setVisited((v) => (v.has(tool) ? v : new Set([...v, tool]))), [tool]);
   const sheet = useDrawer({ open: shown, enabled: !docked, side: "left", width, label: EXPLORER_LABEL, onClose });
+  // Folded, or left without its column, with focus in it: the rail that shows it again takes the focus.
+  useLayoutEffect(() => {
+    if (!shown && sheet.ref.current?.contains(document.activeElement)) focusArea("rail");
+  }, [shown, docked, sheet.ref]);
   const pane = (t: Tool, children: React.ReactNode) =>
     visited.has(t) && (
       <div className={cn("absolute inset-0", tool !== t && "invisible")} aria-hidden={tool !== t || undefined}>
@@ -97,34 +101,36 @@ export function Explorer({
           },
         })}
       >
-        {pane(
-          "changes",
-          <DiffPanel
-            workspace={workspace}
-            place="editor"
-            active={shown && tool === "changes"}
-            showing={showing?.path ?? null}
-            onUnviewed={onUnviewed}
-            onOpenFile={(path, diff) => onOpen(path, { diff, view: "changes" })}
-          />,
-        )}
-        {pane(
-          "files",
-          <FilesPanel
-            workspaceId={workspace.workspace_id}
-            isGitRepo={workspace.is_git_repo}
-            selected={showing?.path ?? null}
-            onOpen={(path) => onOpen(path)}
-            onAddToChat={onAddToChat}
-            onMoved={onMoved}
-            reveal={reveal}
-            active={shown && tool === "files"}
-          />,
-        )}
-        {pane(
-          "search",
-          <SearchPane workspaceId={workspace.workspace_id} ask={searchAsk} onOpen={(path, line) => onOpen(path, { line })} />,
-        )}
+        <div className={cn("absolute inset-0", docked && "animate-fade-in")}>
+          {pane(
+            "changes",
+            <DiffPanel
+              workspace={workspace}
+              place="editor"
+              active={shown && tool === "changes"}
+              showing={showing?.path ?? null}
+              onUnviewed={onUnviewed}
+              onOpenFile={(path, diff) => onOpen(path, { diff, view: "changes" })}
+            />,
+          )}
+          {pane(
+            "files",
+            <FilesPanel
+              workspaceId={workspace.workspace_id}
+              isGitRepo={workspace.is_git_repo}
+              selected={showing?.path ?? null}
+              onOpen={(path) => onOpen(path)}
+              onAddToChat={onAddToChat}
+              onMoved={onMoved}
+              reveal={reveal}
+              active={shown && tool === "files"}
+            />,
+          )}
+          {pane(
+            "search",
+            <SearchPane workspaceId={workspace.workspace_id} ask={searchAsk} onOpen={(path, line) => onOpen(path, { line })} />,
+          )}
+        </div>
         {docked && (
           <ColumnEdge
             label="Resize Explorer"

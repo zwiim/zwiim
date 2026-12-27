@@ -64,7 +64,8 @@ export const EXPLORER_DOCKS = 900;
  * code keeps `CENTER_MIN` next to a conversation of its minimum or more, at its
  * stored width or the room, whichever is less; otherwise only the composer
  * docks, under the code. `chatWidth` is the width it shows at (docked under
- * the code, the stored width, for a wider window).
+ * the code, the stored width, for a wider window), and `explorerWidth` the
+ * Explorer's: a wide one gives way before the code does.
  */
 export function editorMode({
   window,
@@ -78,14 +79,17 @@ export function editorMode({
   chat: number;
   explorerHidden: boolean;
   chatHidden: boolean;
-}): { explorer: "docked" | "drawer"; chat: "side" | "dock"; chatWidth: number } {
+}): { explorer: "docked" | "drawer"; chat: "side" | "dock"; chatWidth: number; explorerWidth: number } {
   const docks = window >= EXPLORER_DOCKS;
-  const room = window - EDITOR_RAIL - (docks && !explorerHidden ? explorer : 0) - CENTER_MIN;
+  const beyond = window - EDITOR_RAIL - CENTER_MIN;
+  const explorerWidth = docks ? Math.max(EXPLORER.min, Math.min(explorer, beyond)) : explorer;
+  const room = beyond - (docks && !explorerHidden ? explorerWidth : 0);
   const beside = !chatHidden && room >= EDITOR_CHAT.min;
   return {
     explorer: docks ? "docked" : "drawer",
     chat: beside ? "side" : "dock",
     chatWidth: beside ? Math.min(chat, room) : chat,
+    explorerWidth,
   };
 }
 

@@ -600,9 +600,10 @@ function NewSession({
         leaving && "pointer-events-none",
       )}
       data-testid="landing"
+      onKeyDown={dock ? closeOnEscape(dock) : undefined}
     >
       {dock ? (
-        <div className={convoLayer(dock.open)} aria-hidden={!dock.open} onKeyDown={closeOnEscape(dock)}>
+        <div className={convoLayer(dock.open)} aria-hidden={!dock.open}>
           {dock.head}
           <p className="text-muted-foreground text-ui m-auto px-6 text-center">Write below to start a session in this worktree.</p>
         </div>
@@ -983,7 +984,7 @@ function OpenSession({
   const newChatAgent = summary?.agent ?? null;
   // The agent waits on an answer: its card docks above the composer, in the composer's column.
   const requestCard = view?.pendingRequest && (
-    <div className={cn("overflow-y-auto", dock ? "max-h-[40vh]" : "max-h-[60vh]")}>
+    <div className={cn("overflow-y-auto", dock ? DOCKED_NOTICES : "max-h-[60vh]")}>
       <RequestCard
         key={view.pendingRequest.request_id}
         request={view.pendingRequest}
@@ -1157,7 +1158,11 @@ function OpenSession({
   const offered = useHost((s) => s.agents);
   const announcement = useStateAnnouncement(sessionState(summary, view), view?.attach === "live");
   return (
-    <div className={dock ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"} data-answer-keys>
+    <div
+      className={dock ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"}
+      data-answer-keys
+      onKeyDown={dock ? closeOnEscape(dock) : undefined}
+    >
       {/* The tab carries the state; this says its changes aloud, once. */}
       <p className="sr-only" aria-live="polite" aria-atomic data-testid="session-announcement">
         {announcement}
@@ -1166,7 +1171,6 @@ function OpenSession({
       <div
         className={dock ? convoLayer(dock.open) : "relative flex min-h-0 flex-1 flex-col"}
         aria-hidden={(dock && !dock.open) || undefined}
-        onKeyDown={dock ? closeOnEscape(dock) : undefined}
       >
         {dock?.head}
         <div
@@ -1673,6 +1677,9 @@ export function joinReplies(turns: readonly HistoryTurn[]): { turns: readonly Hi
   return { turns: out.length === turns.length ? turns : out, rowOf };
 }
 
+/** Docked, what stands over the composer (a card, notices) leaves the code most of the window. */
+const DOCKED_NOTICES = "max-h-[40vh]";
+
 const NO_FOLLOW_UPS: readonly QueuedFollowUp[] = [];
 
 /** A history row's height until it is measured, and the rows mounted past the view. Each row carries its own space above it (`rowGap`). */
@@ -2145,7 +2152,7 @@ function Composer(props: {
     <div className={cn("shrink-0", docked ? "px-3 pt-1 pb-3" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
       <div className={cn("mx-auto flex w-full flex-col gap-2", !docked && "max-w-chat")}>
         {/* Docked, what is said over the box scrolls rather than pushing the code out of view. */}
-        <div className={docked ? "flex max-h-[40vh] flex-col gap-2 overflow-y-auto empty:hidden" : "contents"}>
+        <div className={docked ? cn("flex flex-col gap-2 overflow-y-auto empty:hidden", DOCKED_NOTICES) : "contents"}>
         {props.top}
         <HostDownloads />
         {props.notice}

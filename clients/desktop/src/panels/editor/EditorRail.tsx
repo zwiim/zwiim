@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { FileDiff, Files, FolderGit2, Globe, Keyboard, Search, Settings, SquareTerminal } from "lucide-react";
 import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import { EDITOR_RAIL } from "@/lib/shell";
-import { hint, type ShortcutId } from "@/lib/shortcuts";
+import { hint, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
 
 /** What the Explorer shows. */
@@ -150,8 +150,8 @@ export function EditorRail({
       <button
         type="button"
         className={railButton()}
-        title={`Keyboard shortcuts (${hint("shortcut-sheet")})`}
-        aria-label="Keyboard shortcuts"
+        title={`${shortcut("shortcut-sheet").label} (${hint("shortcut-sheet")})`}
+        aria-label={shortcut("shortcut-sheet").label}
         onClick={onShortcuts}
       >
         <Keyboard aria-hidden />

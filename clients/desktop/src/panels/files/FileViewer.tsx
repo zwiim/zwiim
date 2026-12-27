@@ -110,7 +110,8 @@ export function FileView({
   const content = useRef<HTMLDivElement>(null);
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [mode, setMode] = useState<"rendered" | "source">("rendered");
+  // A line is a line of the text, not of the page made from it.
+  const [mode, setMode] = useState<"rendered" | "source">(openAt?.line ? "source" : "rendered");
   const markdownFile = isMarkdown(path);
   const [md, setMd] = useState<"preview" | "source" | "split">(openAt?.line ? "source" : "preview");
   // A CSV/TSV being edited: the table, and the text and etag it was read at.
@@ -123,7 +124,7 @@ export function FileView({
   const [saving, setSaving] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
-  const [wholeLarge, setWholeLarge] = useState(false);
+  const [wholeLarge, setWholeLarge] = useState((openAt?.line ?? 0) > LARGE_TEXT_LINES);
   const [view, setView] = useState<"file" | "changes">(openAt?.view ?? "file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
@@ -180,7 +181,10 @@ export function FileView({
     askedAt.current = openAt.n;
     if (editing || sheetEdit) return;
     setView(openAt.view ?? "file");
-    if (openAt.line) setMd("source");
+    if (!openAt.line) return;
+    setMd("source");
+    setMode("source");
+    if (openAt.line > LARGE_TEXT_LINES) setWholeLarge(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openAt]);
 
@@ -231,8 +235,8 @@ export function FileView({
   // Each line is a row on the page: past the caps only the start shows, read only.
   const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
   const tooBig = !!read && (read.content.length > LARGE_TEXT_CHARS || totalLines > LARGE_TEXT_LINES);
-  const large = tooBig && !wholeLarge;
   const canLoadAll = totalLines <= LOAD_ALL_LINES;
+  const large = tooBig && !(wholeLarge && canLoadAll);
   const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS, LARGE_TEXT_LINES) : read.content) : null;
   const text = read ? (textEdit?.text ?? readText) : partial ? partial.text : null;
   // Typing and replace save the whole text back, so only text the Host read
