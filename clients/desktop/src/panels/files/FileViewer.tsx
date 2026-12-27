@@ -63,6 +63,7 @@ const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 /** Numbers for what takes a file's place, a line to go to each: below any `OpenAt`'s. */
+let flashes = 0;
 const goTos = new Map<string, number>();
 function goToOf(key: string): number {
   let n = goTos.get(key);
@@ -107,6 +108,7 @@ export function FileView({
   onReveal,
   onAddToChat,
   driveTo = null,
+  follow = false,
 }: {
   workspaceId: string;
   path: string;
@@ -133,6 +135,8 @@ export function FileView({
   onAddToChat?(path: string): void;
   /** In the Editor, on screen: the session its lines can be asked about in. */
   driveTo?: DriveTo | null;
+  /** Goes to the lines the agent changes, as they change. */
+  follow?: boolean;
 }) {
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
@@ -654,7 +658,16 @@ export function FileView({
     if (beyond) setWholeLarge(true);
   }, [beyond]);
   const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
-  const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
+  // The lines that just changed, once what is drawn has them.
+  const [changedTo, setChangedTo] = useState<{ line: number; n: number; openAt?: number } | null>(null);
+  const caughtUp = !isGitRepo || inStep;
+  useEffect(() => {
+    if (!follow || !active || !flash || !caughtUp) return;
+    setChangedTo({ line: Math.min(...flash.lines) + 1, n: goToOf(`flash-${++flashes}`), openAt: openAt?.n });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flash, caughtUp]);
+  const asksLine = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
+  const goTo = changedTo && changedTo.openAt === openAt?.n ? changedTo : asksLine;
   const shownResult = over && {
     ...over,
     // It opens on the first line that changed; its number is unlike any `OpenAt`'s.

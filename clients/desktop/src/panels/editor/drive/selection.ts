@@ -52,4 +52,14 @@ export const isAsking = (workspaceId: string): boolean => asking.has(workspaceId
 export function setAsking(workspaceId: string, on: boolean): void {
   if (on) asking.add(workspaceId);
   else asking.delete(workspaceId);
+  tell();
+}
+export function useIsAsking(workspaceId: string | null | undefined): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => !!workspaceId && asking.has(workspaceId),
+  );
 }

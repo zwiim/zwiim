@@ -1,7 +1,8 @@
 // Driving the agent from the code: what it is told about selected lines.
-import type { AgentRequest } from "@zwiim/sdk";
+import type { AgentRequest, SessionView, ToolCall } from "@zwiim/sdk";
 import { describe, expect, it } from "vitest";
 import { QUOTED_CHARS } from "@/constants";
+import { editedFile, editedFiles } from "@/panels/editor/drive/follow";
 import { proposalFor, proposalLines, proposedFiles } from "@/panels/editor/drive/proposal";
 import { rebase } from "@/panels/editor/drive/merge";
 import { linesText, reference, type Lines } from "@/panels/editor/drive/lines";
@@ -98,5 +99,27 @@ describe("an edit the agent proposes", () => {
     const at = { name: "w", display_path: "~/w" };
     expect(proposedFiles(request([to("a.ts"), to("src/b.ts"), to("a.ts"), to("<path>"), to(null), to("../c.ts")]), at)).toEqual(["a.ts", "src/b.ts"]);
     expect(proposedFiles(null, at)).toEqual([]);
+  });
+});
+
+describe("the file the agent edits", () => {
+  const at = { name: "w", display_path: "~/w" };
+  const call = (id: string, title: string, kind: string, content: string | null = null): ToolCall => ({ tool_call_id: id, title, kind, status: "in_progress", content });
+  const view = (...calls: ToolCall[]) =>
+    ({ agentStatus: "prompting", live: { userMessage: null, message: null, toolCalls: Object.fromEntries(calls.map((c) => [c.tool_call_id, c])) } }) as unknown as SessionView;
+
+  it("is the newest edit's, from Claude's title or Codex's diff", () => {
+    expect(editedFile(view(call("1", "Edit src/a.ts", "edit"), call("2", "Write b.ts", "edit")), at)).toBe("b.ts");
+    expect(editedFile(view(call("1", "Editing files", "edit", "--- src/c.ts\n+++ src/c.ts\n-a\n+b")), at)).toBe("src/c.ts");
+  });
+
+  it("is not one only read, run or outside the worktree", () => {
+    const calls = [call("1", "Read a.ts", "read"), call("2", "`sed -i s/a/b/ a.ts`", "execute"), call("3", "Edit /etc/hosts", "edit"), call("4", "Editing files", "edit")];
+    expect(editedFile(view(...calls), at)).toBeNull();
+    expect(editedFiles(view(...calls), at)).toEqual([]);
+  });
+
+  it("is none once the turn is over", () => {
+    expect(editedFile({ ...view(call("1", "Edit a.ts", "edit")), agentStatus: "connected" }, at)).toBeNull();
   });
 });

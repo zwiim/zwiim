@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { ZwiimClientError, type SessionSnapshot } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
+import { FOLLOW_SETTLE_MS } from "@/constants";
 import { platform } from "@/lib/platform";
 import { rememberWelcomed } from "@/lib/prefs";
 import { caretTo, codeText, codeView, typeCode } from "./code";
@@ -709,6 +710,144 @@ describe("approving an edit on the code", () => {
     await press({ key: "1" });
     await press({ key: "Enter" });
     expect(answers(t)).toEqual([]);
+    c.dispose();
+  });
+});
+
+describe("following the agent", () => {
+  const follow = () => screen.queryByRole("button", { name: "Follow Claude Code" });
+  const on = () => follow()?.getAttribute("aria-pressed") === "true";
+  const tabs = () => within(screen.getByRole("navigation", { name: "Open files" })).getAllByRole("button", { name: /\.txt$/ }).filter((b) => !b.getAttribute("aria-label")).map((b) => b.textContent);
+  const shown = () => screen.getByRole("navigation", { name: "Open files" }).querySelector('[aria-current="page"]')?.textContent;
+  let calls = 0;
+  type Event = Awaited<ReturnType<typeof drive>>["event"];
+  const edits = (event: Event, path: string) =>
+    event("agent.tool_call", { tool_call_id: `c${++calls}`, title: `Edit ${path}`, kind: "edit", status: "in_progress", content: null });
+  const settle = () => act(() => new Promise((done) => setTimeout(done, FOLLOW_SETTLE_MS + 50)));
+  async function message(text = "Go on") {
+    fireEvent.change(composer(), { target: { value: text } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await tick();
+  }
+  /** Following, a.txt open by hand and a turn running. */
+  async function working(more: Parameters<typeof drive>[0] = {}) {
+    const d = await drive(more);
+    await message();
+    await d.turn.starts();
+    return d;
+  }
+
+  it("opens the file the agent edits, and shows its button only while the agent works", async () => {
+    const { c, turn, event } = await drive();
+    expect(follow()).toBeNull();
+    await message();
+    await turn.starts();
+    expect(on()).toBe(true);
+    composer().focus();
+    await edits(event, "b.txt");
+    expect(shown()).toBe("b.txt");
+    expect(document.activeElement).toBe(composer());
+    await turn.ends();
+    expect(follow()).toBeNull();
+    c.dispose();
+  });
+
+  it("shows the lines that changed as they are written", async () => {
+    const many = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`);
+    const { c, event, write } = await working({ content: many.join("\n") + "\n" });
+    await edits(event, "a.txt");
+    many[59] = "sixty";
+    await write(many.join("\n") + "\n");
+    expect(codeView(CODE).state.doc.lineAt(codeView(CODE).state.selection.main.head).text).toBe("sixty");
+    c.dispose();
+  });
+
+  it.each<[string, () => void]>([
+    ["a press", () => fireEvent.pointerDown(codeView(CODE).contentDOM)],
+    ["a scroll", () => fireEvent.wheel(codeView(CODE).contentDOM)],
+    ["a key", () => fireEvent.keyDown(codeView(CODE).contentDOM, { key: "ArrowDown" })],
+  ])("stops with %s in the code", async (_, act_) => {
+    const { c, event } = await working();
+    act_();
+    await tick();
+    expect(on()).toBe(false);
+    await edits(event, "b.txt");
+    expect(shown()).toBe("a.txt");
+    await click(follow()!);
+    expect(shown()).toBe("b.txt");
+    c.dispose();
+  });
+
+  it("stops when a file is opened by hand, and comes back with a message", async () => {
+    const { c, turn, event } = await working();
+    await edits(event, "b.txt");
+    await click(within(screen.getByRole("navigation", { name: "Open files" })).getByText("a.txt"));
+    expect(on()).toBe(false);
+    await turn.ends();
+    await message("More");
+    await turn.starts("m2");
+    expect(on()).toBe(true);
+    c.dispose();
+  });
+
+  it("does not come back with an Edit from the code", async () => {
+    const { c, turn } = await drive();
+    selectLines(CODE, 2, 2);
+    fireEvent.pointerDown(codeView(CODE).contentDOM);
+    await press({ key: "i", ...MOD });
+    await say("Make it 2");
+    await turn.starts();
+    expect(on()).toBe(false);
+    c.dispose();
+  });
+
+  it("holds while a box is open", async () => {
+    const { c, event } = await working();
+    await askKey();
+    await edits(event, "b.txt");
+    expect(shown()).toBe("a.txt");
+    c.dispose();
+  });
+
+  it("holds while the file has unsaved typing", async () => {
+    const { c, event } = await working();
+    typeCode(CODE, "!", 3);
+    await edits(event, "b.txt");
+    expect(shown()).toContain("a.txt");
+    c.dispose();
+  });
+
+  it("leaves the browser tab showing", async () => {
+    const { c, event } = await working();
+    await press({ key: "b", shiftKey: true, ...MOD });
+    await edits(event, "b.txt");
+    expect(shown()).toBe("Browser");
+    c.dispose();
+  });
+
+  it("changes file at most once in a while, and ends on the last", async () => {
+    const { c, event } = await working();
+    await edits(event, "b.txt");
+    await edits(event, "c.txt");
+    await edits(event, "d.txt");
+    expect(shown()).toBe("b.txt");
+    await settle();
+    expect(shown()).toBe("d.txt");
+    c.dispose();
+  });
+
+  it("closes what it opened as it goes on, and keeps what the person opened or stopped at", async () => {
+    const { c, event } = await working();
+    await edits(event, "b.txt");
+    await settle();
+    await edits(event, "c.txt");
+    expect(tabs()).toEqual(["a.txt", "c.txt"]);
+    fireEvent.wheel(codeView("Code of c.txt").contentDOM);
+    await tick();
+    await edits(event, "d.txt");
+    await settle();
+    await click(follow()!);
+    expect(tabs()).toEqual(["a.txt", "c.txt", "d.txt"]);
     c.dispose();
   });
 });

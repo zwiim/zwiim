@@ -494,6 +494,8 @@ export function SessionPanel(props: {
   dock?: ConvoDock | null;
   /** Shows what an approval would change on the code (the Editor), when it changes files there. */
   onShowChange?(): void;
+  /** A message went from the composer. */
+  onSent?(): void;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -546,6 +548,7 @@ export function SessionPanel(props: {
       onNewChat={props.onNewChat}
       dock={props.dock}
       onShowChange={props.onShowChange}
+      onSent={props.onSent}
     />
   );
 }
@@ -716,6 +719,7 @@ function OpenSession({
   onNewChat,
   dock = null,
   onShowChange,
+  onSent,
 }: {
   /** Null: a free session, which has no workspace. */
   workspaceId: string | null;
@@ -734,6 +738,7 @@ function OpenSession({
   onNewChat?(agent: string, request: OptionsRequest): void;
   dock?: ConvoDock | null;
   onShowChange?(): void;
+  onSent?(): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
@@ -1528,8 +1533,12 @@ function OpenSession({
             setSteerQueued(false);
             const params = { session_id: sessionId, blocks, client_message_id };
             // No blocks: a fork's transcript alone, to an agent that is idle.
-            if (!canFollowUp || blocks.length === 0) return controller.sendMessage(params);
+            if (!canFollowUp || blocks.length === 0) {
+              await controller.sendMessage(params);
+              return onSent?.();
+            }
             const outcome = await controller.sendFollowUp(steer ? { ...params, steer } : params);
+            onSent?.();
             setSteerQueued(steer && outcome === "queued");
           }}
         />

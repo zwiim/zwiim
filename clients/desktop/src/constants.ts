@@ -118,3 +118,6 @@ export const SHOW_THE_CHANGE = "Show the change";
 
 /** The most characters of selected lines a message quotes; past it the agent is told where to read them. */
 export const QUOTED_CHARS = 20_000;
+
+/** The least time Follow shows a file before it goes to another: several agents may write at once. */
+export const FOLLOW_SETTLE_MS = 1_500;
