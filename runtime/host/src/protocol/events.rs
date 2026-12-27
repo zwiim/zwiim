@@ -229,6 +229,29 @@ fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, 
                 json!({ "message_id": item.id, "blocks": user_blocks(blocks, root) }),
             )
         }
+        // Of a file in the workspace, by its path in it; any other is not told.
+        AcpEvent::Writing {
+            tool_call_id,
+            path,
+            start,
+            old_text,
+            append,
+        } => {
+            let path = relativize(path, root);
+            if std::path::Path::new(&path).is_absolute() || path.starts_with("..") {
+                return None;
+            }
+            (
+                "agent.writing",
+                json!({
+                    "tool_call_id": tool_call_id,
+                    "path": path,
+                    "start": start,
+                    "old_text": old_text,
+                    "append": append,
+                }),
+            )
+        }
         AcpEvent::ToolCall {
             tool_call_id,
             title,
@@ -1603,6 +1626,29 @@ pub(crate) mod tests {
         assert_eq!(v[1]["blocks"][1]["tool_call_id"], "toolu_1");
         assert_eq!(v[1]["blocks"][2]["tool_call_id"], "toolu_1");
         assert_eq!(v[1]["usage"]["output_tokens"], 2);
+    }
+
+    #[test]
+    fn what_an_agent_writes_is_told_by_its_path_in_the_workspace() {
+        let writing = |path: &str| AcpEvent::Writing {
+            tool_call_id: "t1".into(),
+            path: path.into(),
+            start: true,
+            old_text: Some("a".into()),
+            append: "b".into(),
+        };
+        let root = Some("/ws/repo");
+        assert_eq!(
+            project_event(&writing("/ws/repo/src/a.rs"), root),
+            Some((
+                "agent.writing",
+                json!({ "tool_call_id": "t1", "path": "src/a.rs", "start": true, "old_text": "a", "append": "b" }),
+            ))
+        );
+        for outside in ["/etc/hosts", "/ws/repo-old/a.rs", "../a.rs"] {
+            assert_eq!(project_event(&writing(outside), root), None, "{outside}");
+        }
+        assert_eq!(project_event(&writing("/ws/repo/a.rs"), None), None);
     }
 
     #[test]

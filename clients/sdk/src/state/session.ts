@@ -54,6 +54,18 @@ export interface LiveSubagent {
   blocks: LiveBlock[];
 }
 
+/** An edit as the agent writes it: a preview of what its tool call will do. */
+export interface Writing {
+  tool_call_id: string;
+  path: string;
+  /** What `text` replaces; null for a whole file. */
+  old_text: string | null;
+  /** All that is written so far. */
+  text: string;
+  /** The tool call is done: the file on disk has it, or is about to. */
+  done: boolean;
+}
+
 export interface SessionView {
   session_id: string;
   attach: AttachState;
@@ -68,6 +80,8 @@ export interface SessionView {
   /** A completed live turn kept on screen until history includes it. */
   settled: LiveTurn | null;
   pendingRequest: AgentRequest | null;
+  /** What the agent is writing now; null when it is not, or does not send it. */
+  writing: Writing | null;
   lastError: SessionErrorInfo | null;
   /**
    * Counts the errors `lastError` has held: it moves on for each error event
@@ -260,6 +274,7 @@ export function initialSessionView(session_id: string): SessionView {
     live: emptyTurn(),
     settled: null,
     pendingRequest: null,
+    writing: null,
     lastError: null,
     errorSerial: 0,
     reconnecting: false,
@@ -378,6 +393,7 @@ function applySnapshot(
     // finished while we were away is in the transcript.
     settled: null,
     pendingRequest: s.pending_request,
+    writing: null,
     ...withError(view, s.last_error),
     reconnecting: s.reconnecting ?? false,
     usage: s.usage,
@@ -440,6 +456,7 @@ function applyDetached(view: SessionView, reason: DetachReason): SessionView {
     live: emptyTurn(),
     settled: turnIsEmpty(view.live) ? view.settled : view.live,
     pendingRequest: null,
+    writing: null,
     reconnecting: false,
     historyStale: true,
     // Its background work went with it.
@@ -568,6 +585,13 @@ export function applyEvent(view: SessionView, ev: SessionEvent): SessionView {
         live: { ...earlier, userMessage: ev.payload },
       };
     }
+    case "agent.writing": {
+      const { tool_call_id, path, start, old_text, append } = ev.payload;
+      if (start) return { ...next, writing: { tool_call_id, path, old_text, text: append, done: false } };
+      // Without its start there is nothing to add to.
+      if (view.writing?.tool_call_id !== tool_call_id) return next;
+      return { ...next, writing: { ...view.writing, text: view.writing.text + append } };
+    }
     case "agent.tool_call":
       return { ...next, live: placeToolCall(live, ev.payload) };
     case "agent.tool_call_update": {
@@ -586,6 +610,10 @@ export function applyEvent(view: SessionView, ev: SessionEvent): SessionView {
       if (parent_id !== undefined) merged.parent_id = parent_id;
       const subagent = mergeSubagent(prev?.subagent, ev.payload.subagent);
       if (subagent !== undefined) merged.subagent = subagent;
+      const { writing } = view;
+      const ended = writing?.tool_call_id === merged.tool_call_id ? merged.status : null;
+      if (ended === "completed") next.writing = { ...writing!, done: true };
+      if (ended === "failed") next.writing = null;
       return { ...next, live: placeToolCall(live, merged) };
     }
     case "agent.request":
@@ -601,6 +629,7 @@ export function applyEvent(view: SessionView, ev: SessionEvent): SessionView {
         live: earlier,
         settled: turnIsEmpty(own) ? view.settled : own,
         pendingRequest: null,
+        writing: null,
         reconnecting: false,
         agentStatus: view.agentStatus === null ? null : "connected",
         // The turn is over; what it left is the saved plan, read with history.

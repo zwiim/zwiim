@@ -1174,6 +1174,11 @@ use serde::{Deserialize, Serialize};
 /// is `workspace_busy` while an agent works. Each decision sends
 /// `workspace.diff_changed`. It starts with a workspace's next turn. Capability
 /// `workspace.review`.
+/// `agent.writing {tool_call_id, path, start, old_text, append}` carries the
+/// text of an edit while the agent still writes it, where the agent sends it
+/// (Claude Code): `start` begins it, `old_text` is what it replaces, null for
+/// a whole file. A preview only: it is in no snapshot, and a client that
+/// missed the start skips the rest. Older clients ignore it.
 pub const PROTOCOL_REVISION: u32 = 75;
 
 /// Oldest client revision this Host serves. Raise only after a release that

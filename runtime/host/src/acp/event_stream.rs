@@ -368,6 +368,18 @@ fn estimate_envelope_size(envelope: &EventEnvelope) -> usize {
             session_id,
             message,
         } => json_str_len(session_id) + json_value_size(message),
+        AcpEvent::Writing {
+            tool_call_id,
+            path,
+            start: _,
+            old_text,
+            append,
+        } => {
+            json_str_len(tool_call_id)
+                + json_str_len(path)
+                + opt_str_size(old_text)
+                + json_str_len(append)
+        }
         AcpEvent::ToolCall {
             tool_call_id,
             title,

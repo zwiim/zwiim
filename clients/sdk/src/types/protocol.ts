@@ -1159,6 +1159,18 @@ export interface ReviewChange {
   new: [start: number, count: number];
 }
 
+/** More of the text an agent is writing into `path`. */
+export interface WritingDelta {
+  tool_call_id: string;
+  /** Relative to the workspace. */
+  path: string;
+  /** The edit begins: without having seen this, the rest says nothing. */
+  start: boolean;
+  /** With `start`: what the text replaces; null for a whole file. */
+  old_text: string | null;
+  append: string;
+}
+
 /** A file an agent changed and the person has not decided on. */
 export interface ReviewFile extends DiffFile {
   /** How many changes it has; 0 when only the whole file can be decided on. */
@@ -2085,6 +2097,8 @@ export type SessionEvent =
   | EventBase<"agent.steered", PendingUserMessage>
   | EventBase<"agent.tool_call", ToolCall>
   | EventBase<"agent.tool_call_update", Omit<ToolCall, "kind">>
+  /** The text of an edit while the agent writes it, where it sends it (revision 75). A preview, in no snapshot. */
+  | EventBase<"agent.writing", WritingDelta>
   | EventBase<"agent.request", AgentRequest>
   | EventBase<"agent.request_resolved", { kind: RequestKind; request_id: string }>
   | EventBase<"agent.turn_complete", { stop_reason: string | null }>

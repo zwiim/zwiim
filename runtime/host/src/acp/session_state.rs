@@ -429,6 +429,8 @@ pub struct SessionState {
     /// as this session's — an epoch taken at the tick itself would classify
     /// them as copied history and drop them.
     pub external_id_changed_at: Option<std::time::SystemTime>,
+    /// The edits Claude is writing, read from its raw messages.
+    pub claude_writing: super::claude_writing::ClaudeWriting,
     pub agent_type: AgentType,
     pub working_dir: Option<PathBuf>,
     pub owner_window_label: String,
@@ -926,6 +928,7 @@ impl SessionState {
             conversation_id: None,
             external_id: None,
             external_id_changed_at: None,
+            claude_writing: Default::default(),
             agent_type,
             working_dir,
             owner_window_label,
@@ -2129,6 +2132,7 @@ impl SessionState {
                 self.reconnecting = *reconnecting;
             }
             AcpEvent::ClaudeSdkMessage { .. }
+            | AcpEvent::Writing { .. }
             | AcpEvent::ConfigOptionRejected { .. }
             | AcpEvent::SessionLoadFailed { .. }
             | AcpEvent::TurnRetrying { .. }

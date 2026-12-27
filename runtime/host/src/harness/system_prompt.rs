@@ -122,6 +122,7 @@ fn rules() -> String {
         "Rules",
         &[
             "Inspect before changing. Make the smallest correct change. Keep unrelated user changes.".into(),
+            "Change files with your file-editing tool when you have one, not with `sed`, a script or other terminal commands: the user watches each edit as you write it.".into(),
             "Ask before destructive or irreversible actions: discarding changes, reset --hard, force-push, deleting branches or data.".into(),
             "Commit, push, open a PR or merge only when asked. Never commit secrets.".into(),
             "Never expose, print, commit, or persist credentials, API keys, tokens, private keys, or other secrets.".into(),

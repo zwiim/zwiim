@@ -38,7 +38,7 @@ pub use user_instructions::InstructionTexts;
 
 /// The version of the instruction text. Bump it whenever the text rendered
 /// for the same facts changes.
-pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/7";
+pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/8";
 
 /// Git facts about a session's working directory. The current branch is
 /// left out on purpose, except the placeholder a Host-made worktree starts
@@ -735,7 +735,7 @@ mod tests {
                 instruct(&worktree()).version,
                 instruct(&worktree()).digest.as_str()
             ),
-            ("zwiim-instructions/7", "2aa654f7a4de")
+            ("zwiim-instructions/8", "4559abca0034")
         );
     }
 

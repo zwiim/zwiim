@@ -14880,6 +14880,16 @@ fn is_claude_api_retry_message(message: &serde_json::Value) -> bool {
 /// so `is_known_ext_method` and the mapper can't drift apart.
 const CLAUDE_SDK_EXT_METHOD: &str = "_claude/sdkMessage";
 
+/// The raw message in `notification`, when it carries a piece of a tool's
+/// input.
+fn claude_edit_input(notification: &UntypedMessage) -> Option<&serde_json::Value> {
+    if notification.method() != CLAUDE_SDK_EXT_METHOD {
+        return None;
+    }
+    let message = notification.params().get("message")?;
+    super::claude_writing::is_input(message).then_some(message)
+}
+
 fn map_claude_sdk_ext_notification(notification: &UntypedMessage) -> Option<AcpEvent> {
     if notification.method() != CLAUDE_SDK_EXT_METHOD {
         return None;
@@ -15509,6 +15519,14 @@ async fn maybe_emit_ext_notification(
         map_grok_subagent_notification(&notification, agent_type, turn_active, cb_state);
     if !grok_subagent_events.is_empty() {
         for event in grok_subagent_events {
+            emit_with_state(state, emitter, event).await;
+        }
+    } else if let Some(message) = claude_edit_input(&notification) {
+        let told = {
+            let mut s = state.write().await;
+            s.claude_writing.read(message, std::time::Instant::now())
+        };
+        if let Some(event) = told {
             emit_with_state(state, emitter, event).await;
         }
     } else if let Some(event) = map_claude_sdk_ext_notification(&notification)

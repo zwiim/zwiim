@@ -6,6 +6,7 @@ pub mod binary_cache;
 pub mod browser_tools;
 pub mod chat_authoring;
 pub mod claude_tool_frames;
+pub mod claude_writing;
 pub mod codex_catalog_source;
 pub mod codex_subagents;
 pub mod codex_goal;
