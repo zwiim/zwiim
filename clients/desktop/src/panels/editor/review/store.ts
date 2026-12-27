@@ -15,6 +15,8 @@ export interface Said {
 
 interface Place {
   files: ReviewFile[] | null;
+  /** Names the list the files are from. */
+  listId: string;
   truncated: boolean;
   said: Said | null;
   /** A decision is on its way. */
@@ -25,7 +27,7 @@ interface Place {
   asked: string;
 }
 
-const NONE: Place = { files: null, truncated: false, said: null, busy: false, decisions: 0, asked: "" };
+const NONE: Place = { files: null, listId: "", truncated: false, said: null, busy: false, decisions: 0, asked: "" };
 const hosts = new WeakMap<HostController, Map<string, Place>>();
 const listeners = new Set<() => void>();
 
@@ -47,6 +49,24 @@ export interface Review extends Omit<Place, "files" | "asked"> {
   files: readonly ReviewFile[] | null;
 }
 
+/** What is being read, and whether it is to be read again after: files change faster than a large repository is compared. */
+const reading = new WeakMap<HostController, Map<string, { again: (() => Promise<void>) | null }>>();
+async function once(c: HostController, what: string, read: () => Promise<void>): Promise<void> {
+  let all = reading.get(c);
+  if (!all) reading.set(c, (all = new Map()));
+  const now = all.get(what);
+  if (now) return void (now.again = read);
+  const mine: { again: (() => Promise<void>) | null } = { again: read };
+  all.set(what, mine);
+  while (mine.again) {
+    const next = mine.again;
+    mine.again = null;
+    // Mid-merge, say: what was known stays, and the next change asks again.
+    await next().catch(() => {});
+  }
+  all.delete(what);
+}
+
 /** The review of worktree `id`, kept up while used; null where the Host has none, and for no worktree. */
 export function useReview(id: string | null): Review | null {
   const controller = useController();
@@ -60,11 +80,12 @@ export function useReview(id: string | null): Review | null {
     const asked = `${revision} ${decisions}`;
     if (!has || placeOf(controller, id!).asked === asked) return;
     put(controller, id!, { asked });
-    controller.client.request("review.list", { workspace_id: id! }).then(
-      ({ files, truncated }) => placeOf(controller, id!).asked === asked && put(controller, id!, { files, truncated }),
-      // Mid-merge, say: what was known stays, and the next change asks again.
-      () => {},
-    );
+    void once(controller, `list ${id!}`, async () => {
+      const at = placeOf(controller, id!).asked;
+      const { list_id, files, truncated } = await controller.client.request("review.list", { workspace_id: id! });
+      // One asked for since a decision, or a change, is on its way.
+      if (placeOf(controller, id!).decisions === Number(at.split(" ")[1])) put(controller, id!, { listId: list_id, files, truncated });
+    });
   }, [controller, id, has, revision, decisions]);
   return has ? place : null;
 }
@@ -81,10 +102,11 @@ export function useReviewFile(id: string, path: string, review: Review | null, o
     const mine = ++n.current;
     if (!listed) return setRead({ detail: null, decisions });
     if (!on) return;
-    controller.client.request("review.file", { workspace_id: id, file: path }).then(
-      (d) => mine === n.current && setRead({ detail: d.kept_id === null && d.now_id === null ? null : d, decisions }),
-      () => {},
-    );
+    void once(controller, `file ${id} ${path}`, async () => {
+      if (mine !== n.current) return;
+      const d = await controller.client.request("review.file", { workspace_id: id, file: path });
+      if (decisions === placeOf(controller, id).decisions) setRead({ detail: d.kept_id === null && d.now_id === null ? null : d, decisions });
+    });
   }, [controller, id, path, listed, on, revision, decisions]);
   return { detail: listed ? read.detail : null, fresh: read.decisions === decisions };
 }

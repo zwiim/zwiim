@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuItem } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { ReviewTarget } from "@zwiim/sdk";
 import { useController, useOnline } from "@/lib/host-context";
 import { hint } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
@@ -17,6 +18,7 @@ export function ReviewBar({
   path,
   changes,
   at,
+  seen,
   unsaved,
   working,
   showAll,
@@ -31,6 +33,8 @@ export function ReviewBar({
   /** How many of its changes are drawn; 0 when it can only be decided on whole. */
   changes: number;
   at: number;
+  /** The file as it was read, which a decision on all of it is about; null until it is. */
+  seen: ReviewTarget["seen"] | null;
   unsaved: boolean;
   /** An agent works in the worktree. */
   working: boolean;
@@ -45,7 +49,8 @@ export function ReviewBar({
   const online = useOnline();
   const more = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
-  const [asking, setAsking] = useState<"file" | "all" | null>(null);
+  /** The undo that waits for a yes, about what was on screen then. */
+  const [asking, setAsking] = useState<{ what: "file" | "all"; target: ReviewTarget; files: number } | null>(null);
   const files = review.files ?? [];
   const { said, busy } = review;
   const n = files.findIndex((f) => f.path === path);
@@ -53,8 +58,10 @@ export function ReviewBar({
   if (!files.length && !said) return null;
 
   const cannot = online ? null : NOT_CONNECTED;
-  const undoFile = () => void decide(controller, workspaceId, "undo", { file: path }, "the file");
-  const undoAll = () => void decide(controller, workspaceId, "undo", {}, plural(files.length, "file", "files"));
+  const whole: ReviewTarget = { file: path, ...(seen && { seen }) };
+  const all: ReviewTarget = { list_id: review.listId };
+  const count = plural(files.length, "file", "files");
+  const undoFile = (target: ReviewTarget) => void decide(controller, workspaceId, "undo", target, "the file");
   const button = (label: string, why: string | null, run: () => void) => {
     const el = (
       <Button size="xs" variant="ghost" className="shrink-0 aria-disabled:opacity-50" aria-disabled={!!why || busy || undefined} onClick={() => !why && !busy && run()}>
@@ -83,8 +90,8 @@ export function ReviewBar({
       )}
       {file && (
         <>
-          {button("Keep file", cannot, () => void decide(controller, workspaceId, "keep", { file: path }, "the file"))}
-          {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), () => (file.yours ? setAsking("file") : undoFile()))}
+          {button("Keep file", cannot, () => void decide(controller, workspaceId, "keep", whole, "the file"))}
+          {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), () => (file.yours ? setAsking({ what: "file", target: whole, files: 1 }) : undoFile(whole)))}
         </>
       )}
       <p role="status" className={cn("min-w-0 flex-1 basis-24 truncate px-1", said?.error ? "text-destructive" : "text-muted-foreground")} title={said?.text}>
@@ -113,21 +120,21 @@ export function ReviewBar({
                 </MenuItem>
               </>
             )}
-            <MenuItem disabled={!!cannot || busy} onSelect={() => void decide(controller, workspaceId, "keep", {}, plural(files.length, "file", "files"))}>
+            <MenuItem disabled={!!cannot || busy} onSelect={() => void decide(controller, workspaceId, "keep", all, count)}>
               Keep all
             </MenuItem>
-            <MenuItem disabled={!!cannot || busy || working || unsaved} title={working ? "Wait until the agent is done" : unsaved ? SAVE_FIRST : undefined} onSelect={() => setAsking("all")}>
+            <MenuItem disabled={!!cannot || busy || working || unsaved} title={working ? "Wait until the agent is done" : unsaved ? SAVE_FIRST : undefined} onSelect={() => setAsking({ what: "all", target: all, files: files.length })}>
               Undo all{working && <span className="text-muted-foreground">, once the agent is done</span>}
             </MenuItem>
           </Menu>
         </>
       )}
-      {asking === "file" && <UndoDialog title="Undo this file?" body={`${YOURS} They go too.`} onUndo={undoFile} onClose={() => setAsking(null)} />}
-      {asking === "all" && (
+      {asking?.what === "file" && <UndoDialog title="Undo this file?" body={`${YOURS} They go too.`} onUndo={() => undoFile(asking.target)} onClose={() => setAsking(null)} />}
+      {asking?.what === "all" && (
         <UndoDialog
-          title={`Undo ${plural(files.length, "file", "files")}?`}
+          title={`Undo ${plural(asking.files, "file", "files")}?`}
           body={`They go back to how you last kept them.${files.some((f) => f.yours) ? " Some hold your own edits, which would go too." : ""} You can put them back right after.`}
-          onUndo={undoAll}
+          onUndo={() => void decide(controller, workspaceId, "undo", asking.target, plural(asking.files, "file", "files"))}
           onClose={() => setAsking(null)}
         />
       )}

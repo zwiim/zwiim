@@ -38,7 +38,8 @@ function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Recor
   t.handlers["git.status"] = () => [];
   const entry = (path: string) => ({ path, change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false });
   t.handlers["git.diff"] = (p) => ({ base_commit: "b".repeat(40), truncated: false, files: Object.keys(now).map(entry), ...(p.file ? { patch: "@@ -1 +1 @@\n-was\n+line 1\n", whole_file: true } : {}) });
-  t.handlers["review.list"] = () => ({ files: pending().map((f) => ({ ...entry(f), changes: changesOf(f).length, yours: yours.has(f) })), truncated: false });
+  const listId = () => JSON.stringify(pending().map((f) => [id(kept, f), id(now, f)]));
+  t.handlers["review.list"] = () => ({ list_id: listId(), files: pending().map((f) => ({ ...entry(f), changes: changesOf(f).length, yours: yours.has(f) })), truncated: false });
   t.handlers["review.file"] = ({ file }) => {
     const changes = changesOf(file);
     if (!changes.length) return { patch: null, changes, kept_id: null, now_id: null, yours: false };
@@ -47,6 +48,7 @@ function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Recor
   };
   const decide = (to: Record<string, string[]>, from: Record<string, string[]>) => (p: any) => {
     if (p.seen && (p.seen.kept_id !== id(kept, p.file) || p.seen.now_id !== id(now, p.file))) throw new ZwiimClientError("review_moved", "This change moved while you read it. Look again.");
+    if (p.list_id !== undefined && p.list_id !== listId()) throw new ZwiimClientError("review_moved", "This change moved while you read it. Look again.");
     before = JSON.stringify([kept, now]);
     for (const f of p.file ? [p.file] : pending())
       for (const c of p.change ? [p.change] : changesOf(f)) to[f]![c.new[0] - 1] = from[f]![c.new[0] - 1]!;
@@ -189,6 +191,51 @@ describe("each change to review", () => {
     expect(dialog.textContent).toContain("Your own edits are in among the agent's here.");
     await click(within(dialog).getByRole("button", { name: "Undo" }));
     expect(params(t, "review.undo")).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("undoes only the change that was asked about, whatever the agent writes before the yes", async () => {
+    const { t, c, host, wrote } = await review({ yours: true });
+    await click(button("Undo, change 2 of 3"));
+    await wrote("a.txt", lines({ 2: "A", 5: "New", 15: "B", 28: "C" }));
+    await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Undo" }));
+    expect((params(t, "review.undo")[0] as any).change.new).toEqual([15, 1]);
+    // The file moved, so it is refused, not aimed at another change.
+    expect(host.now["a.txt"]![4]).toBe("New");
+    expect(within(bar()).getByRole("status").textContent).toContain("moved while you read it");
+    c.dispose();
+  });
+
+  it("decides on a file, or all of them, only as they were seen", async () => {
+    const { c, host } = await review();
+    host.now["a.txt"] = lines({ 2: "A", 15: "B", 28: "C", 9: "Unseen" });
+    await click(inBar("Keep file"));
+    expect(host.kept["a.txt"]).toEqual(lines());
+    host.now["b.txt"] = lines({ 5: "D", 6: "Unseen" });
+    await click(inBar("More review actions"));
+    await click(screen.getByRole("menuitem", { name: "Keep all" }));
+    expect(host.kept["b.txt"]).toEqual(lines());
+    // Read again, it can be.
+    await click(inBar("Keep file"));
+    expect(host.kept["a.txt"]![8]).toBe("Unseen");
+    c.dispose();
+  });
+
+  it("asks the Host for one list at a time, and for the newest last", async () => {
+    const { t, c } = await review();
+    const list = t.handlers["review.list"]!;
+    const waiting: (() => void)[] = [];
+    t.handlers["review.list"] = (p) => new Promise((done) => waiting.push(() => done(list(p))));
+    const asked = params(t, "review.list").length;
+    for (let i = 0; i < 5; i++) await t.feedEvent("workspace.diff_changed", { workspace_id: "w2" });
+    await tick();
+    expect(params(t, "review.list").length).toBe(asked + 1);
+    waiting.shift()!();
+    await tick();
+    expect(params(t, "review.list").length).toBe(asked + 2);
+    waiting.shift()!();
+    await tick();
+    expect(params(t, "review.list").length).toBe(asked + 2);
     c.dispose();
   });
 
@@ -409,7 +456,7 @@ describe("the review bar", () => {
     await click(inBar("More review actions"));
     await click(screen.getByRole("menuitem", { name: "Undo all" }));
     await click(within(screen.getByRole("dialog", { name: "Undo 1 file?" })).getByRole("button", { name: "Undo" }));
-    expect(params(t, "review.undo")).toEqual([{ workspace_id: "w2" }]);
+    expect(params(t, "review.undo")).toEqual([{ workspace_id: "w2", list_id: expect.any(String) }]);
     expect(host.now["b.txt"]).toEqual(lines());
     expect(screen.queryByTestId("review-list")).toBeNull();
     expect(within(bar()).getByRole("status").textContent).toBe("Undid 1 file. Nothing left to review.");
@@ -452,6 +499,14 @@ describe("the review's keys", () => {
     await press({ key: "n" });
     expect(params(t, "review.keep").map((p: any) => p.change.new[0])).toEqual([2]);
     expect(params(t, "review.undo").map((p: any) => p.change.new[0])).toEqual([15]);
+    c.dispose();
+  });
+
+  it("takes a key on a change's button for that change", async () => {
+    const { t, c } = await review();
+    act(() => button("Undo, change 3 of 3").focus());
+    await press({ key: "n" });
+    expect(params(t, "review.undo").map((p: any) => p.change.new[0])).toEqual([28]);
     c.dispose();
   });
 

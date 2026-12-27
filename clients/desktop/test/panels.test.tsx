@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
@@ -7,6 +7,7 @@ import { fileIconId, folderIconId } from "@/lib/file-icons";
 import { fileIcon, FilesPanel, FileView } from "@/panels/FilesPanel";
 import { GitPanel, relativeTime, statusLabel } from "@/panels/GitPanel";
 import { LaneBand, laneColor, MAX_LANES } from "@/panels/git/lanes";
+import { decide } from "@/panels/editor/review/store";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -89,28 +90,40 @@ describe("git panel", () => {
     expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("leaves out what is still to review, until it is decided or ticked", async () => {
+  it("leaves out what is still to review for someone who reviews, until it is decided or ticked", async () => {
     const t = new FakeTransport();
     const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
-    let left = [{ path: "a.txt", changes: 2, ...change }];
+    let left = [{ path: "a.txt", changes: 2, ...change }, { path: "b.txt", changes: 1, ...change }];
     t.handlers["workspace.list"] = () => [W1];
-    t.handlers["review.list"] = () => ({ files: left, truncated: false });
+    t.handlers["review.list"] = () => ({ list_id: String(left.length), files: left, truncated: false });
+    t.handlers["review.keep"] = () => {
+      left = left.slice(0, 1);
+      return { put_back: "x" };
+    };
     t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }, { status: "M", file: "b.txt" }];
     t.handlers["git.log"] = () => log();
-    await mount(t, <GitPanel workspace={W1} />);
+    const c = await mount(t, <GitPanel workspace={W1} />);
     const open = () => fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 2 files" }));
-    const ticked = () => within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1).map((c) => (c as HTMLInputElement).checked);
+    const close = () => fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    const boxes = () => within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1) as HTMLInputElement[];
+    const ticked = () => boxes().map((b) => b.checked);
     open();
-    expect(ticked()).toEqual([false, true]);
-    expect(screen.getByTestId("git-status").textContent).toContain("2 changes to review");
-    fireEvent.click(within(screen.getByTestId("git-status")).getAllByRole("checkbox")[1]!);
+    // Nothing kept or undone here yet: only said.
     expect(ticked()).toEqual([true, true]);
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    expect(screen.getByTestId("git-status").textContent).toContain("2 changes to review");
+    close();
+    await act(async () => void (await decide(c, "w1", "keep", { file: "b.txt" }, "the file")));
+    await tick();
     open();
     expect(ticked()).toEqual([false, true]);
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    fireEvent.click(boxes()[0]!);
+    close();
+    open();
+    expect(ticked()).toEqual([true, true]);
+    fireEvent.click(boxes()[0]!);
+    close();
     left = [];
-    await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" } as never);
+    await act(async () => void (await decide(c, "w1", "keep", {}, "1 file")));
     await tick();
     open();
     expect(ticked()).toEqual([true, true]);

@@ -70,7 +70,10 @@ export function GitPanel({
   // The commit draft lives here, so closing the sheet keeps it.
   const [message, setMessage] = useState("");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
-  const reviewFiles = useReview(isRepo ? workspaceId : null)?.files;
+  const review = useReview(isRepo ? workspaceId : null);
+  const reviewFiles = review?.files;
+  /** The person keeps and undoes here: what they have not got to yet is left out. Someone who does not, loses nothing. */
+  const reviews = !!review?.decisions;
   /** What was left out for being not reviewed, not by the person. */
   const leftOut = useRef<ReadonlySet<string>>(new Set());
   const toReview = useMemo(() => new Map(reviewFiles?.map((f) => [f.path, f.changes])), [reviewFiles]);
@@ -153,8 +156,10 @@ export function GitPanel({
       // What an agent changed and nobody looked at is not committed by default.
       // Once it is, it is again.
       const { current: before } = leftOut;
-      leftOut.current = new Set(toReview.keys());
-      setExcluded((was) => new Set([...[...was].filter((f) => !before.has(f)), ...toReview.keys()]));
+      const left = new Set(reviews ? toReview.keys() : []);
+      leftOut.current = left;
+      // One ticked again by hand stays so.
+      setExcluded((was) => new Set([...[...was].filter((f) => !before.has(f) || left.has(f)), ...[...left].filter((f) => !before.has(f))]));
       setSheet({ kind: "commit" });
     }
     // A Host without the graph can't show one commit: its rows open nothing, as before.

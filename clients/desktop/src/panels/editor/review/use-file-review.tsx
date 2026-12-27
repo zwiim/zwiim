@@ -1,7 +1,7 @@
 // A file's part of the review: what is left of it to keep or undo, drawn in place of its changes, and deciding on it.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { fullFile, type FileLine } from "@zwiim/sdk";
+import { fullFile, type FileLine, type ReviewChange, type ReviewTarget } from "@zwiim/sdk";
 import { useController, useOnline } from "@/lib/host-context";
 import { sameLines } from "../code/rows";
 import type { Drive } from "../drive/attach";
@@ -25,6 +25,14 @@ export function useFileReview(workspaceId: string, path: string, { code, active,
   const lines = read && last.current && sameLines(last.current, read) ? last.current : read;
   last.current = lines;
   return { review, detail, fresh, showAll, setShowAll, lines: shown && !showAll ? lines : null };
+}
+
+/** One change, as the person saw it. */
+interface Chosen {
+  k: number;
+  change: ReviewChange;
+  seen: NonNullable<ReviewTarget["seen"]>;
+  what: string;
 }
 
 export function useReviewUi({
@@ -60,7 +68,8 @@ export function useReviewUi({
   const online = useOnline();
   const handle = useRef<Handle | null>(null);
   const [at, setAt] = useState(0);
-  const [sure, setSure] = useState<number | null>(null);
+  /** The undo that waits for a yes: the very change it was asked for, whatever moves meanwhile. */
+  const [sure, setSure] = useState<Chosen | null>(null);
   const count = useMemo(() => (lines ? stretches(lines).length : 0), [lines]);
   // Drawn and decided on must be the same changes: else the file is decided on whole.
   const changes = lines && count === detail?.changes.length ? detail.changes : null;
@@ -85,14 +94,18 @@ export function useReviewUi({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail, fresh]);
 
-  async function act(decision: Decision, k: number) {
+  const pick = (k: number): Chosen | null => {
     const change = changes?.[k];
-    if (!change || !detail || busy || !online || (decision === "undo" && unsaved)) return;
-    const seen = { kept_id: detail.kept_id, now_id: detail.now_id };
+    if (!change || !detail || busy) return null;
+    return { k, change, seen: { kept_id: detail.kept_id, now_id: detail.now_id }, what: changeName(k, n).toLowerCase() };
+  };
+  async function act(decision: Decision, picked: Chosen | null) {
+    if (!picked || !online || (decision === "undo" && unsaved)) return;
+    const { k, change, seen, what } = picked;
     then.current = k;
-    if (!(await decide(controller, workspaceId, decision, { file: path, change, seen }, changeName(k, n).toLowerCase()))) then.current = null;
+    if (!(await decide(controller, workspaceId, decision, { file: path, change, seen }, what))) then.current = null;
   }
-  const undo = (k: number) => (unsaved ? undefined : detail?.yours ? setSure(k) : void act("undo", k));
+  const undo = (k: number) => (unsaved ? undefined : detail?.yours ? setSure(pick(k)) : void act("undo", pick(k)));
   const ask = (k: number) => {
     if (!drive) return;
     handle.current?.pick(k);
@@ -112,7 +125,7 @@ export function useReviewUi({
     marks,
     rows: marks && (
       <>
-        <ChangeActions els={els} at={now} tight={split} busy={busy} cannot={cannot} cannotUndo={unsaved ? SAVE_FIRST : null} onKeep={(k) => void act("keep", k)} onUndo={undo} onAsk={ask} />
+        <ChangeActions els={els} at={now} tight={split} busy={busy} cannot={cannot} cannotUndo={unsaved ? SAVE_FIRST : null} onKeep={(k) => void act("keep", pick(k))} onUndo={undo} onAsk={ask} />
         {sure !== null && (
           <UndoDialog title="Undo this change?" body={`${YOURS} Any in this change go too.`} onUndo={() => void act("undo", sure)} onClose={() => setSure(null)} />
         )}
@@ -125,6 +138,7 @@ export function useReviewUi({
         path={path}
         changes={n}
         at={now}
+        seen={detail && fresh ? { kept_id: detail.kept_id, now_id: detail.now_id } : null}
         unsaved={unsaved}
         working={working}
         showAll={showAll}
@@ -137,7 +151,10 @@ export function useReviewUi({
       if (!marks || blocked || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const on = e.target as Element;
       if (on.closest(`[${LINE_BOX}]`) || !on.closest("[data-change], .cm-content")) return;
-      const run = { j: () => step(1), k: () => step(-1), y: () => void act("keep", now), n: () => undo(now), a: () => ask(now) }[e.key];
+      // On a change's own buttons, it is that change's.
+      const row = on.closest<HTMLElement>("[data-change]");
+      const which = row ? Number(row.dataset.change) : now;
+      const run = { j: () => step(1), k: () => step(-1), y: () => void act("keep", pick(which)), n: () => undo(which), a: () => ask(which) }[e.key];
       // Held down, a key decides once.
       if (!run || (e.repeat && (e.key === "y" || e.key === "n"))) return;
       e.preventDefault();

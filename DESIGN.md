@@ -1293,8 +1293,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
     has the step to the next change and file, Keep file, Undo file, what was decided last with Put it back, and in `⋯`
     Keep all, Undo all and All changes. `To review` heads the list of changes and counts on the rail, in place of viewed marks.
     J and K step, Y keeps, N undoes, A asks, only where nothing is typed and never under an approval. What is one way out asks
-    first: Undo all, and an undo where the person's own lines are among the agent's. A file with something left is not
-    ticked in the commit sheet.
+    first: Undo all, and an undo where the person's own lines are among the agent's. The commit sheet says
+    what is left in a file, and leaves it unticked for someone who keeps and undoes.
 18. **Watching it written.** The agent's text shows in the file as it comes, under "Claude Code is writing…", and the change to
     review takes its place once it is on disk. It gives way to typing, an open box and an approval. An agent that sends
     nothing before it writes has no preview: text is never typed out for show.
