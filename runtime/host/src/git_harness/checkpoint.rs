@@ -27,7 +27,7 @@ use super::error::{GitError, GitErrorCode};
 use super::run::{git, run, run_with_input, Output};
 
 /// Everything one save may take before it is abandoned.
-const BUDGET: Duration = Duration::from_secs(10);
+pub(super) const BUDGET: Duration = Duration::from_secs(10);
 /// Each step of a restore. Writing a large worktree back takes longer than
 /// reading it.
 const RESTORE_BUDGET: Duration = Duration::from_secs(60);
@@ -130,7 +130,7 @@ pub struct TurnChanges {
 }
 
 /// Session ids become ref path components: keep them to a safe alphabet.
-fn ref_safe(session_id: &str) -> bool {
+pub(super) fn ref_safe(session_id: &str) -> bool {
     (1..=128).contains(&session_id.len())
         && session_id
             .bytes()
@@ -163,20 +163,20 @@ fn parse_ref(prefix: &str, refname: &str) -> Option<(u32, Phase)> {
 /// `root` as the `&str` the Git runner takes, when it is a Git repository.
 /// Detection is the Host's strict one (`<root>/.git` exists): a plain
 /// directory inside a repository is not one, and no `git` runs for it.
-fn repo_root(root: &Path) -> Option<&str> {
+pub(super) fn repo_root(root: &Path) -> Option<&str> {
     if !crate::git_repo::is_git_repo(root) {
         return None;
     }
     root.to_str()
 }
 
-async fn git_ok(root: &str, args: &[&str], what: &str) -> Result<Output, SkipReason> {
+pub(super) async fn git_ok(root: &str, args: &[&str], what: &str) -> Result<Output, SkipReason> {
     let mut cmd = git(root);
     cmd.args(args).env("GIT_OPTIONAL_LOCKS", "0");
     checked(run(cmd, BUDGET, what).await, what)
 }
 
-fn checked(out: Result<Output, super::error::GitError>, what: &str) -> Result<Output, SkipReason> {
+pub(super) fn checked(out: Result<Output, super::error::GitError>, what: &str) -> Result<Output, SkipReason> {
     match out {
         Ok(out) if out.status.success() => Ok(out),
         Ok(out) => Err(SkipReason::Failed(format!("{what}: {}", out.text().trim()))),
@@ -301,10 +301,10 @@ async fn save_in(
 
 /// The worktree at `root` as it is now, written as trees through a private
 /// copy of the index. Nothing the user sees is touched.
-struct Snapshot {
+pub(super) struct Snapshot {
     index_tree: String,
-    worktree_tree: String,
-    head: Option<String>,
+    pub(super) worktree_tree: String,
+    pub(super) head: Option<String>,
 }
 
 impl Snapshot {
@@ -316,7 +316,7 @@ impl Snapshot {
     }
 }
 
-async fn snapshot(root: &str) -> Result<Snapshot, SkipReason> {
+pub(super) async fn snapshot(root: &str) -> Result<Snapshot, SkipReason> {
     // This worktree's own git dir and index; a linked worktree has both apart
     // from the main one's.
     let out = git_ok(
@@ -388,6 +388,19 @@ async fn store(
     subject: &str,
     trailers: &str,
 ) -> Result<String, SkipReason> {
+    let oid = commit(root, tree, subject, trailers).await?;
+    // Create-only: the empty old value makes Git refuse a ref that exists.
+    git_ok(root, &["update-ref", refname, &oid, ""], "store checkpoint").await?;
+    Ok(oid)
+}
+
+/// Commit `tree` with no parent, on no branch and at no ref. Its oid.
+pub(super) async fn commit(
+    root: &str,
+    tree: &str,
+    subject: &str,
+    trailers: &str,
+) -> Result<String, SkipReason> {
     let mut cmd = git(root);
     cmd.args([
         "commit-tree",
@@ -402,16 +415,13 @@ async fn store(
     .env("GIT_AUTHOR_EMAIL", AUTHOR_EMAIL)
     .env("GIT_COMMITTER_NAME", AUTHOR_NAME)
     .env("GIT_COMMITTER_EMAIL", AUTHOR_EMAIL);
-    let oid = checked(
+    Ok(checked(
         run(cmd, BUDGET, "write checkpoint").await,
         "write checkpoint",
     )?
     .stdout
     .trim()
-    .to_string();
-    // Create-only: the empty old value makes Git refuse a ref that exists.
-    git_ok(root, &["update-ref", refname, &oid, ""], "store checkpoint").await?;
-    Ok(oid)
+    .to_string())
 }
 
 /// What a [`restore`] found.
@@ -584,7 +594,7 @@ pub async fn unwind_unpushed(
     Ok(true)
 }
 
-fn restore_error(reason: SkipReason) -> GitError {
+pub(super) fn restore_error(reason: SkipReason) -> GitError {
     match reason {
         SkipReason::NotGit => GitError::new(
             GitErrorCode::NotAGitRepository,
@@ -603,7 +613,7 @@ fn restore_error(reason: SkipReason) -> GitError {
 }
 
 /// `git <args>` against the private index at `index`.
-async fn with_index(
+pub(super) async fn with_index(
     root: &str,
     index: &str,
     args: &[&str],
@@ -694,7 +704,7 @@ pub async fn list(root: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Skip
 }
 
 /// Delete `refs` in one transaction.
-async fn delete_refs(root: &str, refs: &[String]) {
+pub(super) async fn delete_refs(root: &str, refs: &[String]) {
     if refs.is_empty() {
         return;
     }
