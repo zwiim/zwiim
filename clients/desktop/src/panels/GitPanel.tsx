@@ -10,6 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { layoutGraph } from "@/lib/git-graph";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { useReview } from "./editor/review/store";
 import { CommitSheetBody } from "./git/CommitSheet";
 import { DetailSheetBody } from "./git/DetailSheet";
 import { GraphList, type GitRow } from "./git/GraphList";
@@ -69,6 +70,10 @@ export function GitPanel({
   // The commit draft lives here, so closing the sheet keeps it.
   const [message, setMessage] = useState("");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const reviewFiles = useReview(isRepo ? workspaceId : null)?.files;
+  /** What was left out for being not reviewed, not by the person. */
+  const leftOut = useRef<ReadonlySet<string>>(new Set());
+  const toReview = useMemo(() => new Map(reviewFiles?.map((f) => [f.path, f.changes])), [reviewFiles]);
   const list = useRef<HTMLDivElement | null>(null);
   const lastDetail = useRef<GitLogEntry | undefined>(undefined);
   const loads = useRef(0);
@@ -144,7 +149,14 @@ export function GitPanel({
     const row = rows[index];
     if (!row) return;
     setNotice(null);
-    if (row.kind === "wip") setSheet({ kind: "commit" });
+    if (row.kind === "wip") {
+      // What an agent changed and nobody looked at is not committed by default.
+      // Once it is, it is again.
+      const { current: before } = leftOut;
+      leftOut.current = new Set(toReview.keys());
+      setExcluded((was) => new Set([...[...was].filter((f) => !before.has(f)), ...toReview.keys()]));
+      setSheet({ kind: "commit" });
+    }
     // A Host without the graph can't show one commit: its rows open nothing, as before.
     else if (graph) setSheet({ kind: "detail", sha: row.entry.full_hash });
   };
@@ -259,6 +271,7 @@ export function GitPanel({
             message={message}
             onMessage={setMessage}
             excluded={excluded}
+            toReview={toReview}
             onExcluded={setExcluded}
             onCommitted={(n) => {
               setNotice(`Committed ${n} ${n === 1 ? "file" : "files"}.`);

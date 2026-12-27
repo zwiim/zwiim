@@ -89,6 +89,33 @@ describe("git panel", () => {
     expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("");
   });
 
+  it("leaves out what is still to review, until it is decided or ticked", async () => {
+    const t = new FakeTransport();
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    let left = [{ path: "a.txt", changes: 2, ...change }];
+    t.handlers["workspace.list"] = () => [W1];
+    t.handlers["review.list"] = () => ({ files: left, truncated: false });
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }, { status: "M", file: "b.txt" }];
+    t.handlers["git.log"] = () => log();
+    await mount(t, <GitPanel workspace={W1} />);
+    const open = () => fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 2 files" }));
+    const ticked = () => within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1).map((c) => (c as HTMLInputElement).checked);
+    open();
+    expect(ticked()).toEqual([false, true]);
+    expect(screen.getByTestId("git-status").textContent).toContain("2 changes to review");
+    fireEvent.click(within(screen.getByTestId("git-status")).getAllByRole("checkbox")[1]!);
+    expect(ticked()).toEqual([true, true]);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    open();
+    expect(ticked()).toEqual([false, true]);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    left = [];
+    await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" } as never);
+    await tick();
+    open();
+    expect(ticked()).toEqual([true, true]);
+  });
+
   it("commits with ⌘↵ and keeps a draft when the sheet closes", async () => {
     const t = new FakeTransport();
     t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
