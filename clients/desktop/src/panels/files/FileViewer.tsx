@@ -14,12 +14,12 @@ import {
   type DelimitedTable,
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
-import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile, type DiffRequest } from "@zwiim/sdk";
+import { fullFile, hasCapability, isMarkdown, readChunks, ZwiimClientError, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
-import { SPLIT_ROOM, WRAP_LINES } from "@/constants";
+import { CHANGES_LABEL, SIDE_BY_SIDE, SPLIT_ROOM, WRAP_LINES } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
@@ -31,7 +31,7 @@ import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
-import { hasSides } from "../editor/code/rows";
+import { hasSides, sameLines } from "../editor/code/rows";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
@@ -139,6 +139,8 @@ export function FileView({
   // Where the person is in the file, kept from the Chat view to the Editor and from its text to its changes.
   const place = useRef<Place | null>(null);
   const [epoch, setEpoch] = useState(0);
+  /** The text as Replace left it: the person's doing, even when it is the saved text again. */
+  const [replaced, setReplaced] = useState<string | null>(null);
   /** What was typed is gone, so there is nothing to undo. */
   const dropUndo = () => {
     if (place.current) place.current = { ...place.current, undo: undefined };
@@ -173,7 +175,7 @@ export function FileView({
 
   // What changed in the file, for its change bars and the Changes view: on the branch, or as the review compared it.
   // Null until it is known; a comparison that failed names no file.
-  const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null } | null>(null);
+  const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null; revision: number } | null>(null);
   const scopeKey = changesFrom ? JSON.stringify(changesFrom) : "";
   // A commit's change (one commit, or the last) ends at that commit, not at the working copy, so it shows as its
   // hunks alone and draws no change bars over the file as it is now.
@@ -182,8 +184,8 @@ export function FileView({
     if (!isGitRepo || kind !== "text" || given) return;
     let live = true;
     controller.loadDiff(workspaceId, path, changesFrom ?? {}).then(
-      (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null }),
-      () => live && setDiff({ file: null, patch: null }),
+      (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null, revision }),
+      () => live && setDiff({ file: null, patch: null, revision }),
     );
     return () => {
       live = false;
@@ -198,7 +200,10 @@ export function FileView({
     askedAt.current = openAt.n;
     if (sheetEdit || (editing && !code)) return;
     // Its text, for a line of it; its changes do not have typing that is not saved.
-    if (openAt.view !== "same" && !(editing && openAt.view === "changes")) setView(openAt.view ?? "file");
+    if (openAt.view !== "same") {
+      if (!(editing && openAt.view === "changes")) setView(openAt.view ?? "file");
+      conflictActions.setComparing(false);
+    }
     if (!openAt.line) return;
     setMd("source");
     setMode("source");
@@ -254,6 +259,8 @@ export function FileView({
   const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
   const tooBig = !!read && (read.content.length > LARGE_TEXT_CHARS || totalLines > LARGE_TEXT_LINES);
   const canLoadAll = totalLines <= LOAD_ALL_LINES;
+  // Read again, or typed in since, the text is not what Replace left.
+  useEffect(() => setReplaced(null), [read?.etag]);
   const large = tooBig && !(wholeLarge && canLoadAll);
   const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS, LARGE_TEXT_LINES) : read.content) : null;
   const text = read ? (textEdit?.text ?? readText) : partial ? partial.text : null;
@@ -337,13 +344,21 @@ export function FileView({
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  const changesLines = useMemo(() => {
+  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
+  const onDisk = conflict?.theirs ?? read;
+  const changesRead = useMemo(() => {
     if (gone) return fullFile(gone.patch, null);
-    return view === "changes" && diff?.file && read
-      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
+    return view === "changes" && diff?.file && onDisk
+      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : onDisk.content)
       : null;
-  }, [view, diff, read, gone, pastImage]);
-
+  }, [view, diff, onDisk, gone, pastImage]);
+  // The file and its comparison are read apart. Until both are of the same moment, and when neither says anything new,
+  // the lines the person is reading in the Editor stay the very ones they were.
+  const reading = useRef<FileLine[] | null>(null);
+  const inStep = !loading && diff?.revision === revision;
+  const changesLines =
+    code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
+  reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
   const comparison = code ? (compareLines ?? changesLines) : null;
 
@@ -373,9 +388,9 @@ export function FileView({
   const find = useFind(active && !!findIn, root);
   const baseChanges = useMemo((): (LineChanges & { text: string }) | undefined => {
     if (given) return given;
-    if (!diff?.file || !read || diff.file.change === "deleted" || !diff.patch || pastImage) return undefined;
-    return { ...lineChanges(fullFile(diff.patch, read.content)), text: read.content };
-  }, [given, diff, read, pastImage]);
+    if (!diff?.file || !onDisk || diff.file.change === "deleted" || !diff.patch || pastImage) return undefined;
+    return { ...lineChanges(fullFile(diff.patch, onDisk.content)), text: onDisk.content };
+  }, [given, diff, onDisk, pastImage]);
   const shownChanges = useMemo(
     () => (baseChanges && text !== null ? carryChanges(baseChanges, baseChanges.text, text) : undefined),
     [baseChanges, text],
@@ -412,7 +427,7 @@ export function FileView({
     if (!find.replacing || !replaceable) return;
     if (markdown && md === "preview") setMd("source");
     if (canType && !typing) setEditing(true);
-    if (code) setView("file");
+    if (code) showText();
   }, [find.replacing, replaceable, markdown, md, canType, typing, code]);
   const starting = useRef(false);
   useEffect(() => {
@@ -424,16 +439,23 @@ export function FileView({
     });
   });
 
+  /** Leave a comparison for the file's own text. */
+  function showText() {
+    setView("file");
+    conflictActions.setComparing(false);
+  }
+
   /** Replaces the current match, moving to the next, or every match. Nothing is written until Save. */
   function replace(which: "current" | "all") {
     if (sheetEdit) return replaceCells(which);
     // What it found is in the comparison, not in the file.
-    if (comparison) return setView("file");
+    if (comparison) return showText();
     if (!read || findText === null) return;
     const i = at(find, matches.length);
     const chosen = which === "all" ? matches : matches.slice(i, i + 1);
     if (!chosen.length) return;
     const next = replaceMatches(findText, chosen, find.replacement);
+    setReplaced(next);
     edit(next);
     // The next match starts after the replacement, even one the replacement itself contains.
     const after = chosen[0]!.start + find.replacement.length;
@@ -522,14 +544,23 @@ export function FileView({
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
   const shownLayout = code && narrow ? "unified" : layout;
-  const codeBody = code ? { wrap, epoch, mine: !!textEdit } : null;
+  const codeBody = code ? { wrap, epoch, mine: text !== null && text === replaced } : null;
+  // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
+  const beyond = code && large && canLoadAll && (openAt?.line ?? 0) > shownLines;
+  useEffect(() => {
+    if (beyond) setWholeLarge(true);
+  }, [beyond]);
+  const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
+  const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
   const body = () => {
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} code={codeBody} />;
+      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
     if (failure && openAt?.view === "changes" && isGitRepo && kind === "text" && !diff) return <PreviewLoading />;
+    // Its changes were asked for: not its text first, which would leave the caret at the top.
+    if (code && view === "changes" && isGitRepo && kind === "text" && !given && !diff) return <PreviewLoading />;
     const preview_ = PreviewBody({
       workspaceId,
       path,
@@ -568,9 +599,14 @@ export function FileView({
           flash: flash?.lines,
           matches,
           current: at(find, matches.length),
-          onChange: typing ? (v) => edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v) : undefined,
+          onChange: typing
+            ? (v) => {
+                setReplaced(null);
+                edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v);
+              }
+            : undefined,
           onCaret: (line, col) => setCaret({ line, col }),
-          goTo: openAt?.line ? { line: openAt.line, n: openAt.n } : undefined,
+          goTo,
         }}
         editable={editable && !inEdit ? startEdit : null}
         place={place}
@@ -602,12 +638,12 @@ export function FileView({
                 options={
                   code
                     ? [
-                        { value: "changes" as const, label: "Changes" },
+                        { value: "changes" as const, label: CHANGES_LABEL },
                         { value: "file" as const, label: canType ? "Edit" : "File" },
                       ]
                     : [
                         { value: "file" as const, label: "File" },
-                        { value: "changes" as const, label: "Changes" },
+                        { value: "changes" as const, label: CHANGES_LABEL },
                       ]
                 }
               />
@@ -662,11 +698,11 @@ export function FileView({
           </Tooltip>
         )}
         {twoSided && (
-          <Tooltip content={narrow ? "Side by side needs a wider code area" : "Side by side"}>
+          <Tooltip content={narrow ? "Needs a wider code area" : SIDE_BY_SIDE}>
             <Button
               size="icon-sm"
               variant={sideBySide && !narrow ? "secondary" : "ghost"}
-              aria-label="Side by side"
+              aria-label={SIDE_BY_SIDE}
               aria-pressed={sideBySide && !narrow}
               aria-disabled={narrow || undefined}
               className="aria-disabled:opacity-50"

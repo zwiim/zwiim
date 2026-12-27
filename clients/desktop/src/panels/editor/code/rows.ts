@@ -3,6 +3,8 @@
 
 import { Change } from "@codemirror/merge";
 import { fileSegments, type FileLine } from "@zwiim/sdk";
+import { unmodifiedLines } from "@/constants";
+import { diffRuns } from "@/panels/files/line-diff";
 
 export type Row =
   | { kind: FileLine["kind"]; text: string; i: number; line: FileLine }
@@ -17,7 +19,7 @@ export function rowsOf(lines: readonly FileLine[], opened: Opened): Row[] {
   let next = 0;
   for (const s of fileSegments(lines, opened)) {
     if (s.kind === "fold") {
-      out.push({ kind: "fold", text: `${s.count} unmodified ${s.count === 1 ? "line" : "lines"}`, i: next, at: s.at, count: s.count });
+      out.push({ kind: "fold", text: unmodifiedLines(s.count), i: next, at: s.at, count: s.count });
       next += s.count;
       continue;
     }
@@ -41,11 +43,16 @@ export function rowAt(rows: readonly Row[], i: number): number {
   return low;
 }
 
+/** Which file line numbers are of: as it is now, or as it was for one that is gone. */
+export type Era = "old" | "new";
+export const eraOf = (lines: readonly FileLine[]): Era => (lines.length && lines.every((l) => l.new === null) ? "old" : "new");
+
 /** Where line `n` of the file (1-based) is in the comparison; past the end, its last line. */
 export function indexOfLine(lines: readonly FileLine[], n: number): number {
+  const era = eraOf(lines);
   let last = 0;
   for (let i = 0; i < lines.length; i++) {
-    const at = lines[i]!.new;
+    const at = lines[i]![era];
     if (at === null) continue;
     if (at >= n) return i;
     last = i;
@@ -55,23 +62,27 @@ export function indexOfLine(lines: readonly FileLine[], n: number): number {
 
 /** The file's line (1-based) at line `i` of the comparison: for a removed one, the line that is there now. */
 export function lineOfIndex(lines: readonly FileLine[], i: number): number {
-  for (let j = i; j < lines.length; j++) if (lines[j]!.new !== null) return lines[j]!.new!;
-  for (let j = Math.min(i, lines.length) - 1; j >= 0; j--) if (lines[j]!.new !== null) return lines[j]!.new!;
+  const era = eraOf(lines);
+  const at = (j: number) => lines[j]?.[era] ?? null;
+  for (let j = i; j < lines.length; j++) if (at(j) !== null) return at(j)!;
+  for (let j = i - 1; j >= 0; j--) if (at(j) !== null) return at(j)!;
   return 1;
 }
 
-/**
- * Where a line of the comparison `from` went in `to`: lines kept before and after what differs keep their place. Null
- * for one in between.
- */
+/** Where a line of the comparison `from` went in `to`; null for one that is not in it any more. */
 export function carryIndex(from: readonly FileLine[], to: readonly FileLine[]): (i: number) => number | null {
-  const same = (a: FileLine, b: FileLine) => a.kind === b.kind && a.text === b.text;
-  const most = Math.min(from.length, to.length);
-  let head = 0;
-  while (head < most && same(from[head]!, to[head]!)) head++;
-  let tail = 0;
-  while (tail < most - head && same(from[from.length - 1 - tail]!, to[to.length - 1 - tail]!)) tail++;
-  return (i) => (i < head ? i : i >= from.length - tail ? i + to.length - from.length : null);
+  if (from === to) return (i) => i;
+  const key = (l: FileLine) => l.kind + l.text;
+  const runs = diffRuns(from.map(key), to.map(key));
+  return (i) => {
+    let shift = 0;
+    for (const { a, b } of runs) {
+      if (i < a[0]) break;
+      if (i < a[1]) return null;
+      shift = b[1] - a[1];
+    }
+    return i + shift;
+  };
 }
 
 /** What is open in `to`, for the lines of `from` that were on screen to stay there. */
@@ -118,4 +129,9 @@ export function sides(rows: readonly Row[]): { before: Row[]; now: Row[]; change
     i++;
   }
   return { before, now, changes };
+}
+
+/** The two comparisons say the same. */
+export function sameLines(a: readonly FileLine[], b: readonly FileLine[]): boolean {
+  return a.length === b.length && a.every((l, i) => l.kind === b[i]!.kind && l.text === b[i]!.text && l.old === b[i]!.old && l.new === b[i]!.new);
 }

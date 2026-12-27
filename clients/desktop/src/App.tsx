@@ -13,6 +13,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { previewKind } from "@zwiim/preview";
 import {
   hasCapability,
   isClientError,
@@ -130,6 +131,9 @@ const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
   a.kind === b.kind && (a.kind === "local" || a.hostId === (b as { hostId: string }).hostId);
 const choiceKey = (c: HostChoice) => (c.kind === "local" ? "local" : `remote:${c.hostId}`);
+
+/** The kinds of file that open as numbered lines. */
+const LINED: ReadonlySet<ReturnType<typeof previewKind>> = new Set(["text", "html"]);
 
 /**
  * A host on another computer, directly or through the account's Cloud as
@@ -892,7 +896,8 @@ export function Workbench({
   };
   useShortcut("palette", () => togglePalette("all"));
   useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace" && listing === "workspaces");
-  const openFile = editing ? docs.find((d) => docKey(d) === currentKey) : undefined;
+  // One read as lines: an image, a table or a document has none.
+  const openFile = editing ? docs.find((d) => docKey(d) === currentKey && LINED.has(previewKind(basename(d.path)))) : undefined;
   /** Goes to a line of the file the Editor shows, in its text or its changes, whichever is on screen. */
   function goToLine(line: number) {
     setDocs((all) => all.map((d) => (d === openFile ? { ...d, at: { view: "same", line, n: ++opens.current } } : d)));

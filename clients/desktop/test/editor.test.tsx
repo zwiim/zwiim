@@ -1027,27 +1027,29 @@ describe("a file's changes in the Editor", () => {
   const frame = () => act(() => new Promise((done) => requestAnimationFrame(done)));
 
   /** a.txt, whose line 41 was "old", open in the Editor on its changes. */
-  async function withChanges() {
+  async function withChanges(prepare: (t: FakeTransport) => void = () => {}) {
     const t = workbenchHost();
-    const file = { content: now, etag: 1 };
+    const file = { content: now, etag: 1, patch: "@@ -41 +41 @@\n-old\n+new\n" };
     t.handlers["git.status"] = () => [];
     t.handlers["git.diff"] = (p) => ({
       base_commit: "b".repeat(40),
       truncated: false,
       files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
-      ...(p.file ? { patch: "@@ -41 +41 @@\n-old\n+new\n", whole_file: true } : {}),
+      ...(p.file ? { patch: file.patch, whole_file: true } : {}),
     });
     t.handlers["files.read"] = () => ({ path: "a.txt", content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: false, line_ending: "lf" });
+    prepare(t);
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openEditor();
     await click(within(screen.getByRole("complementary", { name: "Explorer" })).getByRole("button", { name: /^a.txt, / }));
-    const agent = async (content: string) => {
+    const agent = async (content: string, patch = file.patch) => {
       file.content = content;
+      file.patch = patch;
       file.etag++;
       await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
       await tick();
     };
-    return { c, agent };
+    return { c, agent, t };
   }
   const rowNow = () => codeView(CHANGES).state.doc.line(caretOf(CHANGES).line).text;
 
@@ -1192,6 +1194,114 @@ describe("a file's changes in the Editor", () => {
     expect(wrap()).toBe("true");
     await click(button("Wrap long lines"));
     expect([wrap(), wraps(CODE)]).toEqual(["false", false]);
+    c.dispose();
+  });
+
+  const find = async (query: string) => {
+    await press({ key: "f", ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: query } });
+    await tick();
+  };
+  const replaceAll = async (query: string, by: string) => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: query } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Replace with" }), { target: { value: by } });
+    await tick();
+    await click(button("Replace all"));
+  };
+
+  it("undoes a Replace that brought the saved text back", async () => {
+    const { c } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    act(() => codeView(CODE).focus());
+    await find("new");
+    await click(button("Show replace"));
+    await replaceAll("new", "bar");
+    await replaceAll("bar", "new");
+    expect(codeText(CODE)).toBe(now);
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now.replace("new", "bar"));
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now);
+    c.dispose();
+  });
+
+  it("goes to Edit on Replace while comparing", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await agent(now.replace("line 1\n", "agent 1\n"));
+    await click(button("Compare"));
+    act(() => codeView(CHANGES).focus());
+    await find("mine");
+    await click(button("Show replace"));
+    await replaceAll("mine", "ours");
+    expect(codeText(CODE)).toBe(`ours ${now}`);
+    c.dispose();
+  });
+
+  it("shows what is on disk in Changes while the agent's write waits on unsaved typing", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    await agent(`top\n${now}`, "@@ -0,0 +1 @@\n+top\n@@ -41 +42 @@\n-old\n+new\n");
+    const text = codeView(CHANGES).state.doc.toJSON();
+    expect(text.slice(0, 2)).toEqual(["top", "line 1"]);
+    expect(text.slice(-4)).toEqual(["line 40", "old", "new", "end"]);
+    c.dispose();
+  });
+
+  it("opens on the first change however late the comparison comes", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    const { c } = await withChanges((t) => {
+      const diffOf = t.handlers["git.diff"]!;
+      t.handlers["git.diff"] = async (p) => {
+        if (p.file) await held;
+        return diffOf(p);
+      };
+    });
+    expect(screen.queryByRole("textbox", { name: CODE })).toBeNull();
+    await act(async () => answer());
+    await tick();
+    await tick();
+    expect(rowNow()).toBe("old");
+    c.dispose();
+  });
+
+  it("leaves what is selected and shown alone when another file changes", async () => {
+    const { c, agent } = await withChanges();
+    const view = codeView(CHANGES);
+    act(() => view.dispatch({ selection: { anchor: 0, head: 5 }, userEvent: "select" }));
+    const before = view.state;
+    await agent(now);
+    expect(codeView(CHANGES)).toBe(view);
+    expect(view.state.doc).toBe(before.doc);
+    expect(view.state.selection.main.toJSON()).toEqual({ anchor: 0, head: 5 });
+    c.dispose();
+  });
+
+  it("marks a search hit in the text of a file that shows its changes", async () => {
+    const { c } = await withChanges((t) => {
+      t.handlers["files.search"] = () => ({ matches: [{ path: "a.txt", line: 12, text: "line 12", start: 0, end: 4 }], truncated: false });
+    });
+    await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search in files" }), { target: { value: "line" } });
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    await click(button("a.txt line 12: line 12"));
+    expect(caretOf(CODE).line).toBe(12);
+    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')?.textContent).toBe("line 12");
+    c.dispose();
+  });
+
+  it("goes past the lines a large file opens with", async () => {
+    const many = Array.from({ length: 12_000 }, (_, i) => `line ${i + 1}`).join("\n");
+    const { c } = await withChanges((t) => {
+      t.handlers["files.read"] = () => ({ path: "a.txt", content: many, etag: "e1", mtime_ms: null, readonly: false, line_ending: "lf" });
+    });
+    await click(screen.getByRole("radio", { name: "File" }));
+    await goToLine("11500");
+    expect(caretOf(CODE).line).toBe(11_500);
     c.dispose();
   });
 });

@@ -131,6 +131,45 @@ describe("a file's changes as lines", () => {
     expect(s.place.current?.line).toBe(22);
   });
 
+  it("keeps the caret's line and its fold open when the agent writes above and below", () => {
+    const long = (top: string, end: string) => diff(top, ...kept(60), "-old", "+new", ...kept(60, "tail"), end);
+    const s = show(long("+a", "+z"));
+    caretTo(NAME, codeLines(NAME).findIndex((l) => l.endsWith("unmodified lines")) + 1);
+    press("Enter");
+    caretTo(NAME, 21, 2);
+    const was = codeLines(NAME)[20];
+    s.set({ lines: diff("+a", "+b", ...kept(60), "-old", "+new", ...kept(60, "tail"), "+z", "+y") });
+    expect(codeLines(NAME)[caretOf(NAME).line - 1]).toBe(was);
+  });
+
+  it("is an empty page when a new file is emptied", () => {
+    const s = show(diff("+a", "+b"));
+    s.set({ lines: [] });
+    expect(codeLines(NAME)).toEqual([""]);
+    s.set({ lines: diff("+a") });
+    expect(codeLines(NAME)).toEqual(["a"]);
+  });
+
+  it("copies the caret's line when nothing is selected", () => {
+    show(FAR);
+    act(() => codeView(NAME).focus());
+    caretTo(NAME, 5);
+    const setData = vi.fn();
+    act(() => void fireEvent.copy(codeView(NAME).contentDOM, { clipboardData: { setData, clearData: () => {} } }));
+    expect(setData).toHaveBeenCalledWith("text/plain", "old");
+  });
+
+  it("numbers a deleted file's lines as they were, and goes to one", () => {
+    const s = show(diff("-a", "-b", "-c"));
+    expect(column(0)).toEqual(["1", "2", "3"]);
+    s.set({ goTo: { line: 3, n: 1 } });
+    expect(caretOf(NAME).line).toBe(3);
+  });
+
+  it("leaves the text to show the caret's line, wherever it is", () => {
+    expect(show(FAR).place.current).toMatchObject({ line: 31, top: 0 });
+  });
+
   it("finds in removed and folded lines, opening the fold a match is in", () => {
     const text = FAR.map((l) => l.text).join("\n");
     const s = show(FAR, { matches: findMatches(text, "old") });

@@ -9,18 +9,19 @@ import { languageFor } from "@/lib/highlight";
 import type { DiffLayout } from "@/lib/prefs";
 import { wordHighlights } from "@/panels/diff/word-diff";
 import { useLineColors } from "@/panels/FileChanges";
-import { textChange } from "@/panels/files/FileText";
+import { WORD_ADDED, WORD_REMOVED } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
 import { setColors, type LineColors } from "./colors";
-import { carryIndex, carryOpened, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Opened, type Row } from "./rows";
+import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
+import { changesBetween } from "./text";
 
 /** Lines shown around one that was gone to in a fold. */
 const AROUND = 3;
 const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "" };
 const LOOK: Record<Row["kind"], LineLook> = {
-  add: { text: "bg-add", number: "bg-add text-done", mark: "bg-done/25" },
-  del: { text: "bg-del", number: "bg-del text-destructive", mark: "bg-destructive/25" },
+  add: { text: "bg-add", number: "bg-add text-done", mark: WORD_ADDED },
+  del: { text: "bg-del", number: "bg-del text-destructive", mark: WORD_REMOVED },
   ctx: {},
   fold: { text: "bg-muted text-muted-foreground cursor-pointer hover:text-foreground", number: "bg-muted" },
 };
@@ -29,8 +30,6 @@ const LOOK: Record<Row["kind"], LineLook> = {
 const viewRows = Facet.define<readonly Row[], readonly Row[]>({ combine: (all) => all[0] ?? [] });
 const rowOn = (state: EditorState, offset: number): Row | undefined => state.facet(viewRows)[state.doc.lineAt(offset).number - 1];
 
-/** Which file a view's numbers are of: as it was, or as it is now. */
-type Era = "old" | "new";
 const numberOf = (row: Row | undefined, era: Era) => (row && row.kind !== "fold" ? String(row.line[era] ?? "") : "");
 
 /** What a screen reader hears on reaching a row, before the line itself. */
@@ -45,9 +44,13 @@ const copied = EditorView.clipboardOutputFilter.of((_, state) =>
   state.selection.ranges
     .flatMap((r) => {
       const out: string[] = [];
+      // With nothing selected at all, it is the caret's whole line.
+      const whole = state.selection.ranges.every((x) => x.empty);
       for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) {
         const line = state.doc.line(n);
-        if (state.facet(viewRows)[n - 1]?.kind !== "fold") out.push(state.sliceDoc(Math.max(r.from, line.from), Math.min(r.to, line.to)));
+        const from = whole ? line.from : Math.max(r.from, line.from);
+        const to = whole ? line.to : Math.min(r.to, line.to);
+        if (state.facet(viewRows)[n - 1]?.kind !== "fold") out.push(state.sliceDoc(from, to));
       }
       return out;
     })
@@ -159,6 +162,7 @@ export function CodeChanges({
       const n = rowAt(rowsNow, i);
       const line = lineIn(v.state, n + 1);
       const anchor = rowsNow[n]?.kind === "fold" ? line.from : Math.min(line.from + column - 1, line.to);
+      // Already there, what is selected stays.
       if (v.state.selection.main.head !== anchor) v.dispatch({ selection: { anchor } });
     }
     const line = lineOfIndex(now.current.lines, i);
@@ -169,7 +173,7 @@ export function CodeChanges({
   /** Where the caret goes in the comparison as it is now. */
   const spotNow = (): { i: number; column: number } => {
     const was = spot.current;
-    if (was) return { i: carryIndex(was.lines, lines)(was.i) ?? Math.min(was.i, lines.length - 1), column: was.column };
+    if (was) return { i: carryIndex(was.lines, lines)(was.i) ?? Math.max(0, Math.min(was.i, lines.length - 1)), column: was.column };
     const at = place.current;
     if (at) return { i: indexOfLine(lines, at.line), column: at.column };
     return { i: Math.max(0, lines.findIndex((l) => l.kind !== "ctx")), column: 1 };
@@ -253,7 +257,7 @@ export function CodeChanges({
       scroller = merge.dom;
       end = () => merge.destroy();
     } else {
-      const v = new EditorView({ parent: box.current!, state: EditorState.create({ doc: textOf(rows), extensions: extensions(rows, 0, "new") }) });
+      const v = new EditorView({ parent: box.current!, state: EditorState.create({ doc: textOf(rows), extensions: extensions(rows, 0, eraOf(lines)) }) });
       views.current = [v];
       scroller = v.scrollDOM;
       end = () => v.destroy();
@@ -261,6 +265,8 @@ export function CodeChanges({
     const last = views.current[views.current.length - 1]!;
     const { i, column } = spotNow();
     caretOn(i, column);
+    // The caret's line is what is on screen.
+    if (place.current) place.current = { ...place.current, top: 0 };
     // Another layout has other heights: it opens on the caret.
     if (kept.current?.split === split) scroller.scrollTop = kept.current.scroll;
     else last.dispatch({ effects: EditorView.scrollIntoView(last.state.selection.main.head, { y: "center" }) });
@@ -280,7 +286,7 @@ export function CodeChanges({
       views.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [split, split ? rows : null]);
+  }, [split, split ? rows : eraOf(lines)]);
 
   useLayoutEffect(() => {
     views.current.forEach((v, n) => v.dispatch({ effects: parts.current.how.reconfigure(how[n]!) }));
@@ -291,9 +297,8 @@ export function CodeChanges({
     const [v] = views.current;
     if (!split && v && v.state.facet(viewRows) !== rows) {
       now.current = { ...now.current, rows, lines };
-      const change = textChange(v.state.doc.toString(), textOf(rows));
       v.dispatch({
-        changes: change ? { from: change.start, to: change.end, insert: change.text } : undefined,
+        changes: changesBetween(v.state.doc, textOf(rows)),
         effects: parts.current.rows.reconfigure(viewRows.of(rows)),
       });
       const { i, column } = spotNow();
