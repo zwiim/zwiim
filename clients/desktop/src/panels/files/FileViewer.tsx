@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Pencil, Search } from "lucide-react";
+import { Columns2, Loader2, Pencil, Search } from "lucide-react";
 import {
   delimitedEditable,
   delimiterFor,
@@ -19,16 +19,19 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
+import { SPLIT_ROOM } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
-import { diffLayout, markdownStyle } from "@/lib/prefs";
+import { diffLayout, markdownStyle, rememberDiffLayout } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
+import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
+import { hasSides } from "../editor/code/rows";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
@@ -342,6 +345,11 @@ export function FileView({
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
   const comparison = code ? (compareLines ?? changesLines) : null;
 
+  // Too narrow for two columns, it is one, whatever is chosen.
+  const narrow = useNarrow(root, SPLIT_ROOM);
+  const sideBySide = layout === "split";
+  const twoSided = !!comparison && hasSides(comparison);
+
   // What find searches: the text as shown in lines, or the rendered page. A
   // page framed at its own origin cannot be searched from here.
   const findText = useMemo(
@@ -506,10 +514,11 @@ export function FileView({
             ? "Editing · no changes yet"
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
+  const shownLayout = code && narrow ? "unified" : layout;
   const codeBody = code ? { wrap: false, epoch, mine: !!textEdit } : null;
   const body = () => {
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} code={codeBody} />;
+      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} place={place} code={codeBody} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
@@ -541,7 +550,7 @@ export function FileView({
       <TextBody
         path={path}
         text={text}
-        layout={layout}
+        layout={shownLayout}
         compare={compareLines}
         changes={changesLines}
         markdown={markdown ? md : null}
@@ -631,6 +640,21 @@ export function FileView({
               { value: "actual" as const, label: "100%" },
             ]}
           />
+        )}
+        {twoSided && (
+          <Tooltip content={narrow ? "Side by side needs a wider code area" : "Side by side"}>
+            <Button
+              size="icon-sm"
+              variant={sideBySide && !narrow ? "secondary" : "ghost"}
+              aria-label="Side by side"
+              aria-pressed={sideBySide && !narrow}
+              aria-disabled={narrow || undefined}
+              className="aria-disabled:opacity-50"
+              onClick={() => !narrow && rememberDiffLayout(sideBySide ? "unified" : "split")}
+            >
+              <Columns2 />
+            </Button>
+          </Tooltip>
         )}
         {findIn && (
           <Tooltip content="Find and replace">

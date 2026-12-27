@@ -98,3 +98,6 @@ export const DRAG_TO_RESIZE = "Drag to resize";
 /** How far one arrow key moves the terminals' edge, and the height of their folded bar. */
 export const TERMINAL_STEP = 0.05;
 export const TERMINAL_BAR = "2.25rem";
+
+/** The width from which old and new lines fit side by side, and the review's header has its switch for it (`@xl`, 36rem). */
+export const SPLIT_ROOM = 576;

@@ -5,7 +5,7 @@ import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwii
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
-import { rememberPanel, rememberWelcomed } from "@/lib/prefs";
+import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
 import { undo } from "@codemirror/commands";
 import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
@@ -1110,6 +1110,29 @@ describe("a file's changes in the Editor", () => {
     expect(compare.textContent).toContain("agent 1");
     expect(compare.textContent).toContain("mine line 1");
     expect(rowNow()).toBe("mine line 1");
+    c.dispose();
+  });
+
+  it("goes side by side where there is room, as the Diff tab remembers it", async () => {
+    let width = 500;
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }));
+    const first = await withChanges();
+    const split = () => button("Side by side");
+    expect(split().getAttribute("aria-disabled")).toBe("true");
+    await click(split());
+    expect(diffLayout()).toBe("unified");
+    await backToChat();
+    first.c.dispose();
+    cleanup();
+    width = 700;
+    const { c } = await withChanges();
+    await click(split());
+    expect(split().getAttribute("aria-pressed")).toBe("true");
+    expect(diffLayout()).toBe("split");
+    expect(screen.getByRole("textbox", { name: "a.txt before" })).toBeTruthy();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(noButton("Side by side")).toBeNull();
+    box.mockRestore();
     c.dispose();
   });
 });

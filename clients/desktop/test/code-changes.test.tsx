@@ -169,3 +169,69 @@ describe("a file's changes as lines", () => {
     expect(setData).toHaveBeenCalledWith("text/plain", "line 28\nline 29");
   });
 });
+
+describe("a file's changes side by side", () => {
+  const BEFORE = "a.ts before";
+  const NOW = "a.ts now";
+  const FAR = diff(...kept(30), "-old", "+new", "+more", ...kept(3, "end"));
+  const side = (name: string) => codeView(name).dom;
+  const numbers = (name: string) =>
+    [...side(name).querySelector(".cm-gutter")!.querySelectorAll<HTMLElement>(".cm-gutterElement")]
+      .filter((e) => e.style.visibility !== "hidden" && e.textContent)
+      .map((e) => e.textContent);
+
+  it("shows the file before beside the file now, each with its own numbers", () => {
+    show(FAR, { layout: "split" });
+    expect(codeLines(BEFORE)).toEqual(["27 unmodified lines", "line 28", "line 29", "line 30", "old", "end 1", "end 2", "end 3"]);
+    expect(codeLines(NOW)).toEqual(["27 unmodified lines", "line 28", "line 29", "line 30", "new", "more", "end 1", "end 2", "end 3"]);
+    expect(numbers(BEFORE)).toEqual(["28", "29", "30", "31", "32", "33", "34"]);
+    expect(numbers(NOW)).toEqual(["28", "29", "30", "31", "32", "33", "34", "35"]);
+  });
+
+  it.each(EDGES.filter(([, lines]) => lines.some((l) => l.kind !== "add") && lines.some((l) => l.kind !== "del")))(
+    "tints only what changed on each side: %s",
+    (_, lines, want) => {
+      show(lines, { layout: "split" });
+      expect([...tinted(side(BEFORE)), ...tinted(side(NOW))]).toEqual([...want.filter((w) => w[0] === "-"), ...want.filter((w) => w[0] === "+")]);
+    },
+  );
+
+  it.each(EDGES.filter(([name]) => /new file|deleted file/.test(name)))("is one column for %s", (_, lines) => {
+    show(lines, { layout: "split" });
+    expect(codeView(NAME)).toBeTruthy();
+  });
+
+  it("opens a fold on both sides at once, with focus where it was", () => {
+    show(FAR, { layout: "split" });
+    act(() => codeView(BEFORE).focus());
+    caretTo(BEFORE, 1);
+    press("Enter", BEFORE);
+    expect(codeLines(BEFORE)[0]).toBe("line 1");
+    expect(codeLines(NOW)[0]).toBe("line 1");
+    expect(document.activeElement).toBe(codeView(BEFORE).contentDOM);
+    expect(caretOf(BEFORE).line).toBe(1);
+  });
+
+  it("keeps the caret's line from one column to two and back", () => {
+    const s = show(FAR);
+    caretTo(NAME, 7, 3);
+    s.set({ layout: "split" });
+    expect(codeLines(NOW)[caretOf(NOW).line - 1]).toBe("more");
+    s.set({ layout: "unified" });
+    expect(codeLines(NAME)[caretOf(NAME).line - 1]).toBe("more");
+    expect(caretOf(NAME).column).toBe(3);
+  });
+
+  it("finds on the side that has it", () => {
+    const text = FAR.map((l) => l.text).join("\n");
+    show(FAR, { layout: "split", matches: findMatches(text, "old") });
+    expect(side(BEFORE).querySelectorAll("[data-current]")).toHaveLength(1);
+    expect(side(NOW).querySelectorAll("[data-match]")).toHaveLength(0);
+  });
+
+  it("is where the keyboard lands in the file now", () => {
+    show(FAR, { layout: "split" });
+    expect(codeView(NOW).contentDOM.hasAttribute("data-code-scroll")).toBe(true);
+    expect(codeView(BEFORE).contentDOM.hasAttribute("data-code-scroll")).toBe(false);
+  });
+});

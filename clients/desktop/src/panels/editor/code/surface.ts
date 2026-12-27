@@ -17,6 +17,7 @@ import {
   type KeyBinding,
 } from "@codemirror/view";
 import type { FindMatch } from "@zwiim/preview";
+import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { cn } from "@/lib/utils";
 import type { Place } from "@/panels/files/place";
 import { codeColors } from "./colors";
@@ -58,14 +59,14 @@ class NumberMarker extends GutterMarker {
   }
 }
 
-/** A column beside the lines; `label` says what each shows. */
-export function lineColumn(label: (i: number) => string, widest: (state: EditorState) => string): Extension {
+/** A column beside the lines; `label` says what the line at an index shows. */
+export function lineColumn(label: (i: number, state: EditorState) => string, widest: (state: EditorState) => string): Extension {
   return gutter({
     renderEmptyElements: true,
     lineMarker: (view, block) => {
       const i = view.state.doc.lineAt(block.from).number - 1;
       const look = view.state.facet(lineLook)(i);
-      return new NumberMarker(label(i), look.number ?? "", !!look.changed);
+      return new NumberMarker(label(i, view.state), look.number ?? "", !!look.changed);
     },
     lineMarkerChange: (u) => u.docChanged || u.startState.facet(lineLook) !== u.state.facet(lineLook),
     initialSpacer: (view) => new NumberMarker(widest(view.state), "", false),
@@ -144,9 +145,9 @@ export function goToLine(view: EditorView, line: number): void {
   view.dispatch({ selection: { anchor: from }, effects: [setHere.of(from), EditorView.scrollIntoView(from, { y: "center" })] });
 }
 
-/** The first line on screen, 1-based. */
-export function topLine(view: EditorView): number {
-  return view.state.doc.lineAt(view.lineBlockAtHeight(view.scrollDOM.scrollTop).from).number;
+/** The first line on screen in `scroller`, 1-based. */
+export function topLine(view: EditorView, scroller: Element = view.scrollDOM): number {
+  return view.state.doc.lineAt(view.lineBlockAtHeight(scroller.scrollTop).from).number;
 }
 
 /** What every code surface has. */
@@ -167,15 +168,18 @@ export const surface: Extension = [
   highlightActiveLine(),
 ];
 
-/** What depends on whether it is typed in. `data-*` marks are where F6, Esc and the panel's busy check look. */
-export function access(label: string, typed: boolean, wrap: boolean, keys?: readonly KeyBinding[]): Extension {
+/**
+ * What depends on whether it is typed in. `data-*` marks are where F6, Esc and the panel's busy check look: of two views
+ * side by side, only the one the keyboard should land in is `main`.
+ */
+export function access(label: string, typed: boolean, wrap: boolean, keys?: readonly KeyBinding[], main = true): Extension {
   return [
     codeKeys(typed, keys),
     EditorState.readOnly.of(!typed),
     EditorView.contentAttributes.of({
       "aria-label": label,
       "aria-readonly": String(!typed),
-      ...(typed ? { "data-file-editor": "" } : { "data-code-scroll": "" }),
+      ...(typed ? { [FILE_EDITOR]: "" } : main ? { [CODE_SCROLL]: "" } : {}),
     }),
     wrap ? EditorView.lineWrapping : [],
   ];

@@ -3,22 +3,21 @@
 // ↑ ↓ (and J K) move between rows, Enter (or a click) opens a file's changes
 // under its row or closes them, and V marks one viewed and moves on.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Columns2, Rows2 } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { PanelToolbar } from "@/components/ui/panel-toolbar";
 import { SegmentedControl } from "@/components/ui/segmented";
 import { Tooltip } from "@/components/ui/tooltip";
+import { SPLIT_ROOM } from "@/constants";
 import { diffHideWhitespace, diffLayout, rememberDiffHideWhitespace, rememberDiffLayout, type DiffLayout } from "@/lib/prefs";
 import { hint, matches, shortcut } from "@/lib/shortcuts";
+import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import { JumpMenu } from "./JumpMenu";
 import { ReviewOptions } from "./ReviewOptions";
 import { ReviewRow } from "./ReviewRow";
-
-/** The header's width from which its Unified/Split switch shows (`@xl`, 36rem). */
-const SPLIT_ROOM = 576;
 
 /** "3 of 8 viewed" and its bar, as the header has room: the text from 672px, the bar from 768px. */
 function Progress({ viewed, total }: { viewed: number; total: number }) {
@@ -119,17 +118,7 @@ export function DiffReview({
   // Narrower than the header's Split switch needs (576px, `@xl`): the ⋯ menu carries Split instead. Measured, not
   // CSS-hidden, because a hidden menu item would still take the menu's keyboard focus.
   const box = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(true);
-  useLayoutEffect(() => {
-    const node = box.current;
-    if (!node) return;
-    const measure = () => setNarrow(node.getBoundingClientRect().width < SPLIT_ROOM);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(measure);
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, []);
+  const narrow = useNarrow(box, SPLIT_ROOM);
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.defaultPrevented || typing(e.target)) return;

@@ -1,6 +1,7 @@
 // A file's changes as the lines of a document: kept, removed and added lines, and one line for each fold. The caret walks
 // all of them, and each knows which line of the comparison it is (`i`), whatever is folded.
 
+import { Change } from "@codemirror/merge";
 import { fileSegments, type FileLine } from "@zwiim/sdk";
 
 export type Row =
@@ -85,4 +86,36 @@ export function carryOpened(from: readonly FileLine[], opened: Opened, to: reado
     if (n) out[s.at] = n;
   }
   return out;
+}
+
+/** The file before and now have something each to show side by side: it is neither new nor deleted. */
+export function hasSides(lines: readonly FileLine[]): boolean {
+  return lines.some((l) => l.kind !== "add") && lines.some((l) => l.kind !== "del");
+}
+
+export const textOf = (rows: readonly Row[]) => rows.map((r) => r.text).join("\n");
+
+/** `rows` as two documents, folds in both, and the stretches that differ between them (whole lines, as offsets in each). */
+export function sides(rows: readonly Row[]): { before: Row[]; now: Row[]; changes: Change[] } {
+  const before = rows.filter((r) => r.kind !== "add");
+  const now = rows.filter((r) => r.kind !== "del");
+  const ends = [textOf(before).length, textOf(now).length] as const;
+  const changes: Change[] = [];
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < rows.length; ) {
+    const from = [a, b] as const;
+    for (; i < rows.length && (rows[i]!.kind === "add" || rows[i]!.kind === "del"); i++) {
+      if (rows[i]!.kind === "del") a += rows[i]!.text.length + 1;
+      else b += rows[i]!.text.length + 1;
+    }
+    // The last line has no newline after it.
+    if (a > from[0] || b > from[1])
+      changes.push(new Change(Math.min(from[0], ends[0]), Math.min(a, ends[0]), Math.min(from[1], ends[1]), Math.min(b, ends[1])));
+    if (i >= rows.length) break;
+    a += rows[i]!.text.length + 1;
+    b += rows[i]!.text.length + 1;
+    i++;
+  }
+  return { before, now, changes };
 }

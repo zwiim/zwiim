@@ -19,4 +19,8 @@ export const codeLook = EditorView.theme({
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "var(--selection)" },
   "&.cm-focused .cm-matchingBracket, .cm-matchingBracket": { backgroundColor: "var(--accent)", outline: "1px solid var(--border)" },
   "&.cm-focused .cm-nonmatchingBracket, .cm-nonmatchingBracket": { backgroundColor: "transparent", color: "inherit" },
+  // Side by side, the merge view only keeps the sides level: near the end of a file it counts an unchanged line as changed.
+  "&.cm-merge-a .cm-changedLine, &.cm-merge-b .cm-changedLine": { backgroundColor: "transparent" },
+  "&.cm-merge-a .cm-changedLine.bg-del": { backgroundColor: "var(--del-bg)" },
+  "&.cm-merge-b .cm-changedLine.bg-add": { backgroundColor: "var(--add-bg)" },
 });
