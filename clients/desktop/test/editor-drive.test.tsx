@@ -523,6 +523,29 @@ describe("editing lines", () => {
     c.dispose();
   });
 
+  it("counts the other files a terminal command changed", async () => {
+    let changed: string[] = ["mine.txt"];
+    const { c, turn, write } = await drive({
+      prepare: (t) => {
+        const read = t.handlers["files.read"]!;
+        t.handlers["files.read"] = (p) => (p.path === "a.txt" ? read(p) : { ...(read(p) as object), content: "same\n" });
+        t.handlers["git.diff"] = () => ({
+          base_commit: "b".repeat(40),
+          truncated: false,
+          files: changed.map((path) => ({ path, change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false })),
+        });
+      },
+    });
+    await ask();
+    await turn.starts();
+    changed = ["mine.txt", "a.txt", "b.txt", "c.txt"];
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await tick();
+    expect(strip()!.textContent).toContain("2 other files changed too. Undo is for this one.");
+    c.dispose();
+  });
+
   it("saves first when there is unsaved typing, and sends nothing if that fails", async () => {
     const { t, c, file } = await drive();
     typeCode(CODE, "!", 3);

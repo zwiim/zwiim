@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { isSessionWorking, ZwiimClientError, type HostController } from "@zwiim/sdk";
-import { editedFiles } from "./follow";
+import { changedBetween, editedFiles, look, type Look } from "./follow";
 import { rebase } from "./merge";
 import type { Sent } from "./send";
 
@@ -33,6 +33,8 @@ interface Watch {
   message: string | null;
   begun: boolean;
   others: Set<string>;
+  /** The worktree's changes as the agent set out: what a terminal command changes, no call names. */
+  start: Promise<Look | null>;
   /** The copy is an earlier Edit's, not settled yet: both are one change to take back. */
   shared: boolean;
   gone?: ReturnType<typeof setTimeout>;
@@ -104,7 +106,7 @@ export async function requestEdit(
 ): Promise<void> {
   const asked = askedOf(controller);
   const { requests, watches } = asked;
-  const { content } = await read(controller, ask);
+  const [{ content }, start] = await Promise.all([read(controller, ask), lookOver(controller, ask)]);
   const { outcome, id } = await send();
   const { text, ...rest } = ask;
   const earlier = requests.get(keyOf(ask.workspaceId, ask.path));
@@ -122,7 +124,7 @@ export async function requestEdit(
   };
   if (earlier) dropRequest(controller, earlier);
   requests.set(keyOf(r.workspaceId, r.path), r);
-  watches.set(r.n, { text, message: outcome === "queued" ? null : id, begun: outcome === "steered", others, shared: base !== null });
+  watches.set(r.n, { text, message: outcome === "queued" ? null : id, begun: outcome === "steered", others, start: Promise.resolve(start), shared: base !== null });
   asked.stop ??= controller.store.subscribe(() => watch(controller));
   tell(asked);
   watch(controller);
@@ -160,6 +162,7 @@ function waitInQueue(controller: HostController, r: EditRequest, w: Watch): void
   if (sent?.message_id === w.message || (!view && !queued)) {
     if (w.gone) clearTimeout(w.gone);
     w.begun = true;
+    w.start = lookOver(controller, r);
     put(asked, r, { state: "working" });
     if (w.shared) return;
     // The file as it is now that the agent sets out: what waited before it may have changed it.
@@ -186,14 +189,22 @@ function untilDone(controller: HostController, r: EditRequest, w: Watch): void {
   }
   if (!w.begun) return;
   askedOf(controller).watches.delete(r.n);
-  w.others.delete(r.path);
   const cut = view?.lastError ? "failed" : view?.lastStopReason === "cancelled" || view?.attach === "detached" ? "stopped" : null;
-  const done = { state: "done" as const, cut: cut as EditRequest["cut"], others: w.others.size };
-  void read(controller, r).then(
-    (file) => put(askedOf(controller), r, { ...done, after: file.content }),
-    () => put(askedOf(controller), r, { ...done, after: null }),
+  const others = Promise.all([w.start, lookOver(controller, r)]).then(([before, now]) => {
+    if (before && now) for (const path of changedBetween(before, now)) w.others.add(path);
+    w.others.delete(r.path);
+    return w.others.size;
+  });
+  void Promise.all([read(controller, r).then((file) => file.content, () => null), others]).then(([after, count]) =>
+    put(askedOf(controller), r, { state: "done", cut: cut as EditRequest["cut"], others: count, after }),
   );
 }
+
+/** The worktree's changes now; null for a plain folder, or when they cannot be read. */
+const lookOver = (controller: HostController, r: Pick<EditRequest, "workspaceId">): Promise<Look | null> =>
+  controller.store.getState().workspaces?.find((w) => w.workspace_id === r.workspaceId)?.is_git_repo
+    ? look(controller, r.workspaceId).catch(() => null)
+    : Promise.resolve(null);
 
 /** The person saved the file while the agent worked on it: theirs is not the agent's to take back. */
 export function savedMeanwhile(controller: HostController, workspaceId: string, path: string, from: string, to: string): void {
