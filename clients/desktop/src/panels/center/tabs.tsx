@@ -40,6 +40,8 @@ const NO_SESSIONS: SessionSummary[] = [];
 
 /** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
 export const TERMINAL_TAB = "terminal";
+/** The Editor's tab for the browser, beside its files'. */
+export const BROWSER_TAB = "browser";
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);

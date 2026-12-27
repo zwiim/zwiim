@@ -12,7 +12,7 @@ import { formatShortcut, platform } from "./platform";
 
 export type ShortcutScope = "app" | "composer" | "review" | "terminal";
 /** The sections of the ⌘/ sheet. */
-export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Terminal";
+export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Editor" | "Terminal";
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -58,6 +58,8 @@ export type ShortcutId =
   | "review-prev"
   | "review-viewed"
   | "review-open"
+  | "go-back"
+  | "go-forward"
   | "terminal-find"
   | "terminal-clear";
 
@@ -377,6 +379,22 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Open the file",
     group: "Diff",
     scope: "review",
+  },
+  {
+    id: "go-back",
+    combo: "Mod+[",
+    label: "Go back",
+    group: "Editor",
+    scope: "app",
+    note: "In the page: its history",
+  },
+  {
+    id: "go-forward",
+    combo: "Mod+]",
+    label: "Go forward",
+    group: "Editor",
+    scope: "app",
+    note: "In the page: its history",
   },
   // A focused terminal reads these from its own key handler (it keeps ⌘K, `terminalKeeps`).
   {

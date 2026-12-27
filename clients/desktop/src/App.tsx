@@ -109,7 +109,7 @@ import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/T
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
-import { CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { BROWSER_TAB, CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
 import { ChatAnnouncements } from "@/panels/chats/ChatAnnouncements";
 import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
@@ -118,7 +118,9 @@ import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
+import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
 import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
+import { useDocHistory } from "@/panels/editor/history";
 import { SwitchView } from "@/panels/editor/SwitchView";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -616,6 +618,7 @@ export function Workbench({
     setShowChange(null);
     setShowReview(null);
     setShowGit(null);
+    setBrowserAsk(null);
     setSideDrawer(false);
     setPanelDrawer(false);
     // Back to chat shows the chat; the Editor remembers its file.
@@ -658,13 +661,37 @@ export function Workbench({
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   /** Each worktree's file last shown in its Editor, where a file shows whenever one is open. */
   const editorDoc = useRef<Record<string, string>>({});
+  /** The worktrees whose Editor has the browser open as a tab. */
+  const [browserTabs, setBrowserTabs] = useState<ReadonlySet<string>>(() => new Set());
+  const browserTab = editing && browserTabs.has(workspace.workspace_id);
+  /** The code area shows the browser. */
+  const showingBrowser = browserTab && activeDoc === BROWSER_TAB;
+  function openBrowserTab() {
+    if (!workspaceId) return;
+    setBrowserTabs((all) => (all.has(workspaceId) ? all : new Set([...all, workspaceId])));
+    setActiveDoc(BROWSER_TAB);
+  }
+  useShortcut("show-browser", openBrowserTab, editing);
+  /** A page opened by an agent waits to be looked at. */
+  const [browserDot, setBrowserDot] = useState(false);
+  const canBrowse = useHost((s) => hasCapability(s.connection.compat, "browser"));
   const docAt = (key: string | null | undefined) => (key ? shownDocs.find((d) => docKey(d) === key) : undefined);
   const current =
-    docAt(activeDoc) ?? (editing ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
-  const currentKey = current && docKey(current);
+    docAt(activeDoc) ?? (editing && !showingBrowser ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
+  /** The tab showing in the code area. */
+  const currentKey = showingBrowser ? BROWSER_TAB : current && docKey(current);
   useEffect(() => {
-    if (editing && workspaceId && currentKey) editorDoc.current[workspaceId] = currentKey;
-  }, [editing, workspaceId, currentKey]);
+    if (editing && workspaceId && currentKey && !showingBrowser) editorDoc.current[workspaceId] = currentKey;
+  }, [editing, workspaceId, currentKey, showingBrowser]);
+  const seen = useDocHistory(
+    editing ? workspaceId : null,
+    currentKey,
+    (key) => (key === BROWSER_TAB ? browserTab : !!docAt(key)),
+    setActiveDoc,
+  );
+  // A terminal's link opened a page: in the Editor its tab comes forward.
+  useSignal(editing && browserAsk?.workspaceId === workspaceId ? browserAsk : null, openBrowserTab);
+  const hasTerminal = useHasTerminal(workspaceId, agentTerminals.ids);
   const terminalTab = !!workspaceId && !readOnly && terminalTabs.has(workspaceId);
   /** The center shows the worktree's terminals. */
   const showingTerminal = !editing && terminalTab && activeDoc === TERMINAL_TAB;
@@ -815,6 +842,10 @@ export function Workbench({
 
   function closeDoc(key: string) {
     if (key === TERMINAL_TAB) return workspaceId && placeTerminal(workspaceId, "dock");
+    if (key === BROWSER_TAB) {
+      setBrowserTabs((all) => new Set([...all].filter((id) => id !== workspaceId)));
+      return setActiveDoc((k) => (k === BROWSER_TAB ? null : k));
+    }
     if (unsaved.has(key)) setClosing(key);
     else dropDoc(key);
   }
@@ -1270,7 +1301,11 @@ export function Workbench({
             setTool(t);
             showExplorer(true);
           }}
+          browserDot={browserDot}
+          terminalShown={hasTerminal && !panelSize.terminalCollapsed}
           onWorktrees={() => openSideDrawer(true)}
+          onBrowser={canBrowse ? openBrowserTab : undefined}
+          onTerminal={() => runCommand("toggle-terminal")}
           onShortcuts={() => runCommand("shortcut-sheet")}
           onSettings={() => setSettings({ tab: "general" })}
         />
@@ -1368,6 +1403,8 @@ export function Workbench({
                 <EditorTabs
                   docs={shownDocs}
                   active={currentKey}
+                  browser={browserTab}
+                  history={seen}
                   unsaved={unsaved}
                   onSelect={setActiveDoc}
                   onClose={closeDoc}
@@ -1534,7 +1571,27 @@ export function Workbench({
                     </TabPane>
                   );
                 })}
-                {editing && !current && (
+                {browserTab && (
+                  <TabPane active={showingBrowser} area="code" onPress={() => setConvoOpen(false)}>
+                    <BrowserPanel
+                      workspaceId={workspaceId}
+                      sessionId={sessionId}
+                      active={showingBrowser}
+                      reveal={browserAsk?.workspaceId === workspaceId ? browserAsk : null}
+                    />
+                  </TabPane>
+                )}
+                {editing && (
+                  <EditorTerminal
+                    key={`terminal-${workspaceId}`}
+                    workspaceId={workspaceId}
+                    hidden={agentTerminals.ids}
+                    remote={remote}
+                    layout={panelSize}
+                    onLayout={setPanelSize}
+                  />
+                )}
+                {editing && !currentKey && (
                   <div className="grid min-h-0 place-items-center overflow-y-auto" style={{ gridArea: "code" }}>
                     <EmptyState
                       icon={<Code />}
@@ -1608,9 +1665,11 @@ export function Workbench({
             workspace={workspace}
             sessionId={sessionId}
             hiddenTerminals={agentTerminals.ids}
-            terminalInTab={terminalTabs.has(workspace.workspace_id)}
+            terminalInTab={editing || terminalTabs.has(workspace.workspace_id)}
+            browserShown={showingBrowser}
+            onBrowserDot={setBrowserDot}
             onPlaceTerminal={(place) => placeTerminal(workspace.workspace_id, place)}
-            browserTab={browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
+            browserTab={!editing && browserAsk?.workspaceId === workspace.workspace_id ? browserAsk : null}
             showing={current}
             remote={remote}
             onOpen={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, diff })}
@@ -1643,7 +1702,10 @@ export function Workbench({
         <OpenAgentsContext.Provider value={openAgents}>
         <RecordingProvider
           canShowBrowser={!!workspace && !readOnly}
-          onShowBrowser={() => setPane("workspace")}
+          onShowBrowser={() => {
+            setPane("workspace");
+            if (workspaceId && editors.ids.includes(workspaceId)) openBrowserTab();
+          }}
           onReview={() => setPane("automations")}
         >
           <RemoteHostContext.Provider value={remote}>
@@ -1665,6 +1727,8 @@ export function Workbench({
 function WorkspacePanel({
   parked,
   onEditor,
+  browserShown,
+  onBrowserDot,
   workspace,
   sessionId,
   hiddenTerminals,
@@ -1738,6 +1802,10 @@ function WorkspacePanel({
   parked: boolean;
   /** Switch the worktree to the Editor. */
   onEditor(): void;
+  /** Parked, the browser is on screen as the Editor's tab. */
+  browserShown: boolean;
+  /** Whether a page an agent opened waits to be looked at. */
+  onBrowserDot(on: boolean): void;
 }) {
   const [tab, setTab] = useState<Tab>("files");
   // Views mount on first visit and then stay mounted, so switching tabs
@@ -1792,7 +1860,10 @@ function WorkspacePanel({
     onBrowser: tab === "browser",
     docked,
     onShow: showBrowserTab,
+    parked,
+    elsewhere: browserShown,
   });
+  useEffect(() => onBrowserDot(autoOpen.dot), [onBrowserDot, autoOpen.dot]);
 
   // A terminal's link brings the browser forward on its tab.
   useSignal(browserTab, (b) => showBrowserTab(b.tabId));
@@ -1800,7 +1871,7 @@ function WorkspacePanel({
   // A recording brings the browser forward, open.
   const showBrowser = useRecording()?.showBrowser ?? 0;
   useEffect(() => {
-    if (!showBrowser) return;
+    if (!showBrowser || parked) return;
     setTab("browser");
     latestSetShown.current(true);
   }, [showBrowser]);

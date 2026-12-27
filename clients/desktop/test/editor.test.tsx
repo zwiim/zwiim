@@ -37,7 +37,10 @@ async function click(el: Element) {
 }
 const openEditor = () => click(button("Editor"));
 const backToChat = () => click(button("Back to chat"));
-const openFile = (name: string) => click(within(screen.getByTestId("file-tree")).getByText(name));
+const OUT_OF_VIEW = '[aria-hidden="true"], [inert], .invisible';
+const inView = (el: Element) => el.closest(OUT_OF_VIEW) === null;
+/** Open a file from the list on screen: the panel's, or the Explorer's (the panel stays mounted behind the Editor). */
+const openFile = (name: string) => click(within(screen.getAllByTestId("file-tree").find(inView)!).getByText(name));
 
 /** The window at `width`, before mounting or after (a resize). */
 async function resize(width: number) {
@@ -48,8 +51,6 @@ async function resize(width: number) {
   });
   await tick();
 }
-const OUT_OF_VIEW = '[aria-hidden="true"], [inert], .invisible';
-const inView = (el: Element) => el.closest(OUT_OF_VIEW) === null;
 
 /** Show w2, whose session s9 is live with `patch` over an idle snapshot. */
 async function openSession(t: FakeTransport, patch: Partial<SessionSnapshot> = {}) {
@@ -249,6 +250,7 @@ describe("the composer in the Editor", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
     await openEditor();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
     await openFile("a.txt");
     await click(strip());
     fireEvent.pointerDown(screen.getByTestId("file-view"));
@@ -521,6 +523,134 @@ describe("the Editor's rail and Explorer", () => {
     await click(row("a.rs"));
     await click(within(screen.getByRole("navigation", { name: "Path" })).getByRole("button", { name: "a.rs" }));
     expect(tool(/^Files/).getAttribute("aria-selected")).toBe("true");
+    c.dispose();
+  });
+});
+
+describe("the Editor's tabs", () => {
+  const files = () => within(screen.getByRole("navigation", { name: "Open files" }));
+  const shownFile = () => files().getAllByRole("button").find((b) => b.getAttribute("aria-current") === "page")?.textContent;
+  /** The Editor with these files opened in turn, from its own Files list. */
+  async function withFiles(...names: string[]) {
+    const t = workbenchHost();
+    t.handlers["workspace.tree"] = () => names.map((name) => ({ name, path: name, kind: "file" }));
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await toggleEditor();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    for (const name of names) await openFile(name);
+    return { t, c };
+  }
+
+  it("goes back and forward through the files seen, skipping closed ones", async () => {
+    const { c } = await withFiles("a.txt", "b.txt", "c.txt");
+    await click(button("Close b.txt"));
+    await click(button("Go back"));
+    expect(shownFile()).toBe("a.txt");
+    expect(button("Go back").getAttribute("aria-disabled")).toBe("true");
+    await click(button("Go forward"));
+    expect(shownFile()).toBe("c.txt");
+    expect(button("Go forward").getAttribute("aria-disabled")).toBe("true");
+    await press({ key: "[", ...MOD });
+    expect(shownFile()).toBe("a.txt");
+    await press({ key: "]", ...MOD });
+    expect(shownFile()).toBe("c.txt");
+    c.dispose();
+  });
+
+  it("closes the tab with Delete on it or ⌘W, and focus goes to the tab that shows", async () => {
+    const { c } = await withFiles("a.txt", "b.txt", "c.txt");
+    const tab = (name: string) => files().getByRole("button", { name });
+    act(() => tab("c.txt").focus());
+    await press({ key: "Delete" });
+    expect(files().queryByRole("button", { name: "c.txt" })).toBeNull();
+    expect(tab("b.txt").getAttribute("aria-current")).toBe("page");
+    expect(document.activeElement).toBe(tab("b.txt"));
+    await press({ key: "w", ...MOD });
+    expect(document.activeElement).toBe(tab("a.txt"));
+    c.dispose();
+  });
+
+  it("leaves focus in the composer when ⌘W closes a file from there", async () => {
+    const { c } = await withFiles("a.txt", "b.txt");
+    act(() => composer().focus());
+    await press({ key: "w", ...MOD });
+    expect(shownFile()).toBe("a.txt");
+    expect(document.activeElement).toBe(composer());
+    c.dispose();
+  });
+
+  it("marks a file with typing not saved", async () => {
+    const { c } = await withFiles("a.txt");
+    await click(button("Edit"));
+    fireEvent.change(screen.getByLabelText("File text"), { target: { value: "mine" } });
+    expect(files().getByRole("button", { name: "a.txt, Unsaved" })).toBeTruthy();
+    c.dispose();
+  });
+});
+
+describe("the Editor's terminal and browser", () => {
+  const rail = () => within(screen.getByRole("navigation", { name: "Tools" }));
+
+  it("shows the terminals under the code, one view of each, and back in the panel after", async () => {
+    const t = workbenchHost();
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
+    await tick();
+    await openEditor();
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
+    expect(screen.getByTestId("center-layout").contains(screen.getByTestId("terminal"))).toBe(true);
+    // Folded and unfolded from the rail.
+    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    await click(rail().getByRole("button", { name: "Terminal" }));
+    expect(screen.getByRole("region", { name: "Terminal" }).style.height).toBe("2.25rem");
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
+    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    await backToChat();
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
+    expect(screen.getByTestId("workspace-panel").contains(screen.getByTestId("terminal"))).toBe(true);
+    c.dispose();
+  });
+
+  /** An agent opens a page in w2's session s9 while it works. */
+  async function agentOpensPage(t: FakeTransport) {
+    const page = { tab_id: "p1", owner: { kind: "session", session_id: "s9" }, url: "http://localhost:3000/", title: "App", position: 0, state: "live", loading: false, error: null };
+    for (const tabs of [[], [page]]) {
+      await act(async () => t.frame({ type: "browser.snapshot", tabs, engine: { state: "ready" } } as never));
+      await tick();
+    }
+  }
+
+  it("opens the browser as a tab, and a page the agent opens never takes the code away", async () => {
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t, { status: "prompting" });
+    await openEditor();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    await openFile("a.txt");
+    await agentOpensPage(t);
+    const files = within(screen.getByRole("navigation", { name: "Open files" }));
+    expect(files.getByRole("button", { name: "a.txt" }).getAttribute("aria-current")).toBe("page");
+    await click(rail().getByRole("button", { name: "Browser, an agent opened a page" }));
+    expect(files.getByRole("button", { name: "Browser" }).getAttribute("aria-current")).toBe("page");
+    expect(rail().getByRole("button", { name: "Browser" })).toBeTruthy();
+    await click(button("Close Browser"));
+    expect(files.queryByRole("button", { name: "Browser" })).toBeNull();
+    expect(files.getByRole("button", { name: "a.txt" }).getAttribute("aria-current")).toBe("page");
+    c.dispose();
+  });
+
+  it("returns to the conversation when the browser tab was showing in the Editor", async () => {
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    await press({ key: "B", code: "KeyB", shiftKey: true, ...MOD });
+    expect(button("Close Browser")).toBeTruthy();
+    await backToChat();
+    const tabs = within(screen.getByRole("navigation", { name: "Open tabs" }));
+    expect(tabs.getByRole("button", { name: "old task" }).getAttribute("aria-current")).toBe("page");
+    expect(tabs.queryByRole("button", { name: "Browser" })).toBeNull();
     c.dispose();
   });
 });

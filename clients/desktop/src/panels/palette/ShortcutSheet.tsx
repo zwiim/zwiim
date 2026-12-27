@@ -13,7 +13,7 @@ import { hint, SHORTCUTS, type Shortcut, type ShortcutGroup } from "@/lib/shortc
 /** The sections, column by column. */
 export const SHEET_COLUMNS: readonly (readonly ShortcutGroup[])[] = [
   ["Anywhere", "Sessions and worktrees"],
-  ["Composer", "Diff"],
+  ["Composer", "Diff", "Editor"],
   ["Panels", "Terminal"],
 ];
 

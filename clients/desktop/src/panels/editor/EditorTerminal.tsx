@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from "react";
+import { useHost } from "@/lib/host-context";
+import { TERMINAL_MAX, TERMINAL_MIN, type PanelLayout } from "@/lib/prefs";
+import { useShortcut } from "@/lib/shortcuts";
+import { cn } from "@/lib/utils";
+import { TerminalPanel } from "../TerminalPanel";
+
+/** How much of the window's height the terminals take at their largest. */
+const MOST_VH = 60;
+const STEP = 0.05;
+
+const clamp = (share: number) => Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, share));
+
+/** The worktree has a terminal to show here (one running a slash command shows over the composer instead). */
+export const useHasTerminal = (workspaceId: string | null, hidden: ReadonlySet<string>) =>
+  useHost((s) => Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hidden.has(t.terminal_id)));
+
+/** The worktree's terminals under the Editor's code: open at the height the panel's dock has, or folded to their bar. */
+export function EditorTerminal({
+  workspaceId,
+  hidden,
+  remote,
+  layout,
+  onLayout,
+}: {
+  workspaceId: string;
+  hidden: ReadonlySet<string>;
+  remote: boolean;
+  /** Shared with the panel's dock: folded in one view, folded in the other. */
+  layout: PanelLayout;
+  onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
+}) {
+  const root = useRef<HTMLElement>(null);
+  const hasTerminal = useHasTerminal(workspaceId, hidden);
+  const bar = layout.terminalCollapsed || !hasTerminal;
+  const [dragging, setDragging] = useState(false);
+  const fold = (folded: boolean) => onLayout((l) => (l.terminalCollapsed === folded ? l : { ...l, terminalCollapsed: folded }));
+  // With none to show there is nothing to unfold: the key leads to New terminal.
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (asked) root.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
+  }, [asked]);
+  useShortcut("toggle-terminal", () => (hasTerminal ? fold(!layout.terminalCollapsed) : setAsked((n) => n + 1)));
+  return (
+    <div className="flex min-h-0 min-w-0 flex-col" style={{ gridArea: "term" }}>
+      {bar ? (
+        <div className="border-t" />
+      ) : (
+        <div
+          className="hover:bg-sidebar-border focus-visible:bg-sidebar-border h-1 shrink-0 cursor-row-resize border-t transition-colors"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize terminal"
+          aria-valuenow={Math.round(layout.terminal * 100)}
+          aria-valuemin={Math.round(TERMINAL_MIN * 100)}
+          aria-valuemax={Math.round(TERMINAL_MAX * 100)}
+          tabIndex={0}
+          title="Drag to resize"
+          onKeyDown={(e) => {
+            const step = e.key === "ArrowUp" ? STEP : e.key === "ArrowDown" ? -STEP : 0;
+            if (!step) return;
+            e.preventDefault();
+            onLayout((l) => ({ ...l, terminal: clamp(l.terminal + step) }));
+          }}
+          onPointerDown={(e) => {
+            setDragging(true);
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const box = root.current?.getBoundingClientRect();
+            if (!dragging || !box) return;
+            const terminal = clamp((box.bottom - e.clientY) / ((window.innerHeight * MOST_VH) / 100));
+            onLayout((l) => ({ ...l, terminal }));
+          }}
+          onPointerUp={() => setDragging(false)}
+        />
+      )}
+      <section
+        ref={root}
+        className={cn("min-h-0 shrink-0", !dragging && "ease-std transition-[height] duration-200")}
+        style={{ height: bar ? "2.25rem" : `${layout.terminal * MOST_VH}vh` }}
+        aria-label="Terminal"
+      >
+        <TerminalPanel
+          workspaceId={workspaceId}
+          hidden={hidden}
+          remote={remote}
+          bar={bar}
+          onStarted={() => fold(false)}
+          onFold={fold}
+          place="dock"
+        />
+      </section>
+    </div>
+  );
+}
