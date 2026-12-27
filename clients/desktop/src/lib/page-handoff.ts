@@ -7,17 +7,18 @@ import { useSyncExternalStore } from "react";
 /**
  * One handed-over thing: `label` for its chip, `text` for the agent. `file`:
  * from the workspace, not a page; `terminal`: a terminal's output, shown in
- * full on its chip before it is sent.
+ * full on its chip before it is sent. `note`: what the person wrote about
+ * lines of a file in the Editor, with the lines.
  */
 export interface PageBlock {
   id: string;
   label: string;
   text: string;
-  kind?: "file" | "terminal";
+  kind?: "file" | "terminal" | "note";
 }
 
 const EMPTY: readonly PageBlock[] = [];
-/** Most blocks one message carries; the oldest goes first. */
+/** Most blocks one message carries, notes aside (the person wrote those); the oldest goes first. */
 const MAX_BLOCKS = 10;
 const held = new Map<string, readonly PageBlock[]>();
 const listeners = new Set<() => void>();
@@ -31,7 +32,8 @@ function set(sessionId: string, blocks: readonly PageBlock[]) {
 /** Add `block` to chat `sessionId`'s next message. */
 export function handToChat(sessionId: string, block: Omit<PageBlock, "id">): void {
   const blocks = [...(held.get(sessionId) ?? EMPTY), { ...block, id: crypto.randomUUID() }];
-  set(sessionId, blocks.slice(-MAX_BLOCKS));
+  let over = blocks.filter((b) => b.kind !== "note").length - MAX_BLOCKS;
+  set(sessionId, blocks.filter((b) => b.kind === "note" || over-- <= 0));
 }
 
 /** A workspace file, as a block for a chat's next message. */

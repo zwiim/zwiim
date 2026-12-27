@@ -10,6 +10,7 @@ import {
   SquareDashedMousePointer,
   Square,
   SquareTerminal,
+  StickyNote,
   X,
 } from "lucide-react";
 import {
@@ -1544,13 +1545,13 @@ function OpenSession({
 
 const NO_TURNS: readonly HistoryTurn[] = [];
 
-const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, page: SquareDashedMousePointer };
+const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, note: StickyNote, page: SquareDashedMousePointer };
 
-/** An element picked on a page, a file or a terminal's output, going with the next message. */
+/** An element picked on a page, a file, a terminal's output or a note on lines, going with the next message. */
 function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabled?: boolean; onRemove(): void }) {
   const Icon = BLOCK_ICON[block.kind ?? "page"];
-  const terminal = block.kind === "terminal";
-  // A terminal's output is read whole before it goes: its name opens it under the chips, scrollable.
+  const whole = block.kind === "terminal" || block.kind === "note";
+  // A terminal's output, or a note, is read whole before it goes: its name opens it under the chips, scrollable.
   const [open, setOpen] = useState(false);
   const previewId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -1562,7 +1563,7 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
         title={
           block.kind === "file"
             ? "From the workspace: goes with this message"
-            : terminal
+            : whole
               ? undefined
               : "Picked on a page: goes with this message as page content"
         }
@@ -1571,7 +1572,7 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
         <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
           <Icon className="text-muted-foreground size-3.5" />
         </span>
-        {terminal ? (
+        {whole ? (
           <button
             ref={toggle}
             type="button"
@@ -1596,7 +1597,7 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
           <X className="size-3" />
         </button>
       </span>
-      {terminal && open && (
+      {whole && open && (
         <pre
           id={previewId}
           tabIndex={0}

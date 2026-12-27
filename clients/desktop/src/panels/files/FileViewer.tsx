@@ -32,6 +32,7 @@ import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
 import { hasSides, sameLines } from "../editor/code/rows";
+import { LINE_BOX, useSelectionBox, type DriveTo } from "../editor/drive/SelectionBox";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
@@ -88,6 +89,7 @@ export function FileView({
   onDirty,
   onReveal,
   onAddToChat,
+  driveTo = null,
 }: {
   workspaceId: string;
   path: string;
@@ -112,6 +114,8 @@ export function FileView({
   onReveal?(path: string): void;
   /** Hand the file to the chat. */
   onAddToChat?(path: string): void;
+  /** In the Editor, on screen: the session its lines can be asked about in. */
+  driveTo?: DriveTo | null;
 }) {
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
@@ -490,6 +494,7 @@ export function FileView({
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
+    if (e.target instanceof Element && e.target.closest(`[${LINE_BOX}]`)) return;
     if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       if (dirty && !saving) void save();
@@ -512,6 +517,17 @@ export function FileView({
       else startEdit();
     }
   }
+
+  const { drive, ui: lineBox } = useSelectionBox({
+    code,
+    to: driveTo,
+    on: active && (!!comparison || (text !== null && !preview)),
+    workspaceId,
+    path,
+    // Your typing is what Compare draws; the file's changes are of what is on disk.
+    saved: comparison ? !compareLines : !dirty,
+    focusCode,
+  });
 
   const editable = (canType && canWrite) || sheetEditable;
   // In the Editor typing is no mode to enter or leave: there is Save while there is something to save.
@@ -554,7 +570,7 @@ export function FileView({
   const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
   const body = () => {
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} />;
+      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
@@ -612,6 +628,7 @@ export function FileView({
         place={place}
         code={codeBody}
         unsaved={dirty}
+        drive={drive}
       />
     );
   };
@@ -808,6 +825,7 @@ export function FileView({
       )}
       <div ref={content} className="flex min-h-0 flex-1 flex-col">
         {body()}
+        {lineBox}
       </div>
       {(text !== null || (shown && "image" in shown)) && <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />}
     </div>

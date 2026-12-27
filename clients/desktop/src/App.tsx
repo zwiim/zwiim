@@ -1617,6 +1617,7 @@ export function Workbench({
                         active={current === d}
                         code={inEditorView}
                         onDirty={onDirty}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside) } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;

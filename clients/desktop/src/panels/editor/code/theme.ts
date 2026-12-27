@@ -6,7 +6,7 @@ import { EditorView } from "@codemirror/view";
 const over = (color: string) => ({ backgroundImage: `linear-gradient(${color}, ${color})` });
 
 export const codeLook = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "transparent" },
+  "&": { height: "100%", backgroundColor: "transparent", containerType: "inline-size" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit", overflow: "auto" },
   ".cm-content": { padding: "0", caretColor: "var(--foreground)" },
@@ -19,6 +19,8 @@ export const codeLook = EditorView.theme({
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "var(--selection)" },
   "&.cm-focused .cm-matchingBracket, .cm-matchingBracket": { backgroundColor: "var(--accent)", outline: "1px solid var(--border)" },
   "&.cm-focused .cm-nonmatchingBracket, .cm-nonmatchingBracket": { backgroundColor: "transparent", color: "inherit" },
+  // The bar over selected lines and the box under them bring their own look.
+  ".cm-tooltip": { border: "none", backgroundColor: "transparent", zIndex: "10" },
   // Side by side, the merge view only keeps the sides level: near the end of a file it counts an unchanged line as changed.
   "&.cm-merge-b": { borderLeft: "1px solid var(--border)" },
   "&.cm-merge-a .cm-changedLine, &.cm-merge-b .cm-changedLine": { backgroundColor: "transparent" },

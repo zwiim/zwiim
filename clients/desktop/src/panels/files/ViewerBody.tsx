@@ -25,6 +25,7 @@ import { SheetView } from "../preview/SheetView";
 import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
 import type { Place } from "./place";
+import type { Drive } from "../editor/drive/attach";
 import type { Shown } from "./use-file-load";
 
 /**
@@ -134,6 +135,7 @@ export function TextBody({
   place,
   code = null,
   unsaved = false,
+  drive = null,
 }: {
   path: string;
   text: string;
@@ -163,6 +165,8 @@ export function TextBody({
   code?: { wrap: boolean; epoch: number; mine: boolean } | null;
   /** There is typing the file's changes do not have. */
   unsaved?: boolean;
+  /** Asking about the selected lines, on the code surface. */
+  drive?: Drive | null;
 }) {
   const drawn = compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
@@ -176,6 +180,7 @@ export function TextBody({
         {...drawn}
         {...{ matches, current, goTo, onCaret, layout, place }}
         wrap={code.wrap}
+        drive={drive}
         label={changesTo(path)}
       />
     );
@@ -197,7 +202,7 @@ export function TextBody({
   );
   if (markdown === "preview") return rendered;
   const source = code ? (
-    <CodeText text={text} path={path} {...lines} {...code} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
+    <CodeText text={text} path={path} {...lines} {...code} drive={drive} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
   ) : (
     <FileText text={text} path={path} {...lines} place={place} onDoubleClick={editable ?? undefined} />
   );

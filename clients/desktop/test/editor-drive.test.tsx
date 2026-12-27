@@ -1,0 +1,265 @@
+// Driving the agent from the Editor's code: asking about lines, notes, edits and approvals in place, and following it.
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import type { SessionSnapshot } from "@zwiim/sdk";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Workbench } from "@/App";
+import { platform } from "@/lib/platform";
+import { rememberWelcomed } from "@/lib/prefs";
+import { caretTo, codeText, codeView, typeCode } from "./code";
+import { type FakeTransport, tick } from "./fakes";
+import { bridge, mount, workbenchHost } from "./workbench";
+
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
+vi.mock("@xterm/addon-search", async () => ({ SearchAddon: (await import("./xterm-fake")).FakeSearchAddon }));
+vi.mock("@xterm/addon-web-links", async () => ({ WebLinksAddon: (await import("./xterm-fake")).FakeWebLinksAddon }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => rememberWelcomed());
+
+const MOD = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+const CODE = "Code of a.txt";
+const CHANGES = "Changes to a.txt";
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const composer = () => within(screen.getByTestId("composer")).getByRole("textbox", { hidden: true }) as HTMLTextAreaElement;
+async function press(init: KeyboardEventInit) {
+  fireEvent.keyDown(document.activeElement ?? window, init);
+  await tick();
+}
+async function click(el: Element) {
+  fireEvent.click(el);
+  await tick();
+}
+const askKey = () => press({ key: "l", ...MOD });
+const noteKey = () => press({ key: "m", shiftKey: true, ...MOD });
+
+/** Select from line `from` to the end of line `to`. */
+function selectLines(name: string, from: number, to: number) {
+  act(() => {
+    const view = codeView(name);
+    view.dispatch({ selection: { anchor: view.state.doc.line(from).from, head: view.state.doc.line(to).to }, userEvent: "select" });
+  });
+}
+const bar = () => screen.queryByRole("toolbar", { name: /^Lines? / });
+const box = () => screen.queryByRole("group", { name: /^(Edit|Ask|Note) about / });
+const asked = () => within(box()!).getByRole("textbox") as HTMLTextAreaElement;
+async function say(text: string) {
+  fireEvent.change(asked(), { target: { value: text } });
+  fireEvent.keyDown(asked(), { key: "Enter" });
+  await tick();
+}
+const sent = (t: FakeTransport) => t.calls.filter((c) => c.op === "session.follow_up").map((c) => c.params.blocks);
+const chips = () => screen.queryAllByTestId("pending-page-block").map((c) => c.textContent);
+
+const OLD = "@@ -2 +2 @@\n-old\n+two\n";
+
+/** w2 in the Editor with a.txt open, its session s9 live with `patch` over an idle snapshot. */
+async function drive({ content = "one\ntwo\nthree\nfour\n", patch = null as string | null, snapshot = {} as Partial<SessionSnapshot>, prepare = (_: FakeTransport) => {} } = {}) {
+  const t = workbenchHost();
+  const file = { content, etag: 1 };
+  t.handlers["files.read"] = (p) => ({ path: p.path, content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: false, line_ending: "lf" });
+  t.handlers["files.write"] = (p) => {
+    file.content = p.content;
+    file.etag++;
+    return { etag: `e${file.etag}`, mtime_ms: null };
+  };
+  t.handlers["session.follow_up"] = () => ({ outcome: "sent" });
+  t.handlers["git.status"] = () => [];
+  t.handlers["git.diff"] = (p) => ({
+    base_commit: "b".repeat(40),
+    truncated: false,
+    files: patch ? [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }] : [],
+    ...(p.file && patch ? { patch, whole_file: true } : {}),
+  });
+  prepare(t);
+  const c = await mount(t, <Workbench bridge={bridge()} />);
+  await click(screen.getByText("repo-w2"));
+  const sub = t.sent.find((m) => m.op === "session.subscribe" && m.session_id === "s9") as { subscription_id: string } | undefined;
+  let seq = 1;
+  if (sub)
+    await act(async () =>
+      t.frame({
+        type: "snapshot",
+        subscription_id: sub.subscription_id,
+        session_id: "s9",
+        epoch: "e",
+        event_seq: seq,
+        snapshot: {
+          status: "connected",
+          live_message: null,
+          tool_calls: [],
+          pending_request: null,
+          pending_user_message: null,
+          last_error: null,
+          usage: null,
+          options: null,
+          commands: [],
+          ...snapshot,
+        },
+      } as never),
+    );
+  await click(button("Editor"));
+  await click(screen.getByRole("tab", { name: /^Files/ }));
+  const inView = (el: Element) => el.closest('[aria-hidden="true"], [inert], .invisible') === null;
+  await click(within(screen.getAllByTestId("file-tree").find(inView)!).getAllByText("a.txt").at(-1)!);
+  /** The agent writes the file. */
+  const write = async (next: string) => {
+    file.content = next;
+    file.etag++;
+    await t.feedEvent("workspace.diff_changed", { workspace_id: "w2" });
+    await tick();
+  };
+  return { t, c, file, write };
+}
+
+describe("asking about lines", () => {
+  it("offers Ask, Note and Copy reference over selected lines", async () => {
+    const { c } = await drive();
+    expect(bar()).toBeNull();
+    selectLines(CODE, 2, 3);
+    expect(bar()!.getAttribute("aria-label")).toBe("Lines 2–3");
+    expect(within(bar()!).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim().split(" ")[0])).toEqual([
+      "Ask",
+      "Note",
+      "Copy reference",
+    ]);
+    caretTo(CODE, 2);
+    expect(bar()).toBeNull();
+    c.dispose();
+  });
+
+  it("does not count a line the selection only reaches the start of", async () => {
+    const { c } = await drive();
+    act(() => codeView(CODE).dispatch({ selection: { anchor: 4, head: 8 }, userEvent: "select" }));
+    expect(bar()!.getAttribute("aria-label")).toBe("Line 2");
+    c.dispose();
+  });
+
+  it("asks about the selected lines in the worktree's session", async () => {
+    const { t, c } = await drive();
+    selectLines(CODE, 2, 3);
+    await askKey();
+    expect(document.activeElement).toBe(asked());
+    await say("Why?");
+    expect(sent(t)).toEqual([[{ type: "text", text: "Why?\n\n`a.txt`, lines 2–3:\n\n```txt\ntwo\nthree\n```" }]]);
+    expect(box()).toBeNull();
+    await act(() => new Promise((done) => requestAnimationFrame(done)));
+    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    c.dispose();
+  });
+
+  it("takes the caret's line when nothing is selected", async () => {
+    const { t, c } = await drive();
+    caretTo(CODE, 3);
+    await askKey();
+    await say("Why?");
+    expect(sent(t)[0][0].text).toContain("`a.txt`, line 3:");
+    c.dispose();
+  });
+
+  it("collects notes as chips, sent with the next message", async () => {
+    const { t, c } = await drive();
+    selectLines(CODE, 1, 1);
+    await noteKey();
+    await say("Rename this");
+    caretTo(CODE, 4);
+    await noteKey();
+    await say("Drop this");
+    expect(sent(t)).toEqual([]);
+    expect(chips()).toEqual(["a.txt:1", "a.txt:4"]);
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await tick();
+    expect(sent(t)[0].map((b: { text: string }) => b.text.split("\n")[0])).toEqual(["Rename this", "Drop this"]);
+    expect(chips()).toEqual([]);
+    c.dispose();
+  });
+
+  it("says lines typed and not saved are not on disk yet", async () => {
+    const { t, c } = await drive();
+    typeCode(CODE, "!", 3);
+    await askKey();
+    await say("Why?");
+    expect(sent(t)[0][0].text).toContain("line 1 (typed, not saved yet):\n\n```txt\none!\n```");
+    c.dispose();
+  });
+
+  it("works on Changes, with removed lines marked", async () => {
+    const { t, c } = await drive({ patch: OLD });
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    selectLines(CHANGES, 2, 3);
+    await askKey();
+    await say("Why?");
+    expect(sent(t)[0][0].text).toBe("Why?\n\n`a.txt`, line 2:\n\n```diff\n-old\n+two\n```");
+    c.dispose();
+  });
+
+  it("takes the lines in a fold the selection goes over", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
+    const { t, c } = await drive({ content: ["one", "two", ...many].join("\n") + "\n", patch: OLD });
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    selectLines(CHANGES, 1, codeView(CHANGES).state.doc.lines);
+    await askKey();
+    await say("Why?");
+    expect(sent(t)[0][0].text).toContain("lines 1–62");
+    expect(sent(t)[0][0].text).toContain("\n line 50\n");
+    c.dispose();
+  });
+
+  it("keeps what was typed when the agent writes, when Ask becomes Note, and after Esc", async () => {
+    const { c, write } = await drive();
+    selectLines(CODE, 2, 2);
+    await askKey();
+    fireEvent.change(asked(), { target: { value: "Why" } });
+    await write("zero\none\ntwo\nthree\nfour\n");
+    expect(codeText(CODE)).toContain("zero");
+    expect(asked().value).toBe("Why");
+    expect(within(box()!).getByText("a.txt:3")).toBeTruthy();
+    await click(within(box()!).getByRole("radio", { name: "Note" }));
+    expect(asked().value).toBe("Why");
+    fireEvent.keyDown(asked(), { key: "Escape" });
+    await tick();
+    expect(box()).toBeNull();
+    expect(bar()!.getAttribute("aria-label")).toBe("Line 3");
+    await askKey();
+    expect(asked().value).toBe("Why");
+    c.dispose();
+  });
+
+  it("offers nothing without a session, and says why", async () => {
+    const { t, c } = await drive({ prepare: (t) => (t.handlers["session.list"] = () => []) });
+    selectLines(CODE, 2, 2);
+    expect(within(bar()!).getByRole("button", { name: /^Ask/ }).getAttribute("aria-disabled")).toBe("true");
+    await askKey();
+    expect(box()).toBeNull();
+    expect(sent(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("leaves the text in the box when sending fails", async () => {
+    const { c } = await drive({
+      prepare: (t) => {
+        t.handlers["session.follow_up"] = () => {
+          throw new Error("no agent");
+        };
+      },
+    });
+    await askKey();
+    await say("Why?");
+    expect(asked().value).toBe("Why?");
+    expect(within(box()!).getByRole("alert").textContent).toContain("no agent");
+    c.dispose();
+  });
+
+  it("leaves the file's own keys out of the box", async () => {
+    const { c } = await drive({ patch: OLD });
+    await askKey();
+    fireEvent.keyDown(asked(), { key: "e", ...MOD });
+    await tick();
+    expect(box()).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: CHANGES })).toBeNull();
+    c.dispose();
+  });
+});

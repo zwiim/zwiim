@@ -11,6 +11,7 @@ import { wordHighlights } from "@/panels/diff/word-diff";
 import { useLineColors } from "@/panels/FileChanges";
 import { WORD_ADDED, WORD_REMOVED } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
+import { BOX_ROOM, driving, pickedLines, setBox, type Drive } from "../drive/attach";
 import { setColors, type LineColors } from "./colors";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
@@ -85,6 +86,7 @@ export function CodeChanges({
   current,
   goTo,
   onCaret,
+  drive,
 }: {
   path: string;
   /** The whole comparison: kept, removed and added lines. */
@@ -105,6 +107,8 @@ export function CodeChanges({
   goTo?: { line: number; n: number };
   /** The file's line and the column the caret is on, as it moves. */
   onCaret?(line: number, column: number): void;
+  /** Asking about the selected lines. */
+  drive?: Drive | null;
 }) {
   const [folds, setFolds] = useState<{ lines: readonly FileLine[]; opened: Opened }>({ lines, opened: {} });
   // The file changed: what was open stays open.
@@ -120,8 +124,11 @@ export function CodeChanges({
   /** One view, or the file before and then the file now. */
   const views = useRef<EditorView[]>([]);
   const parts = useRef({ how: new Compartment(), rows: new Compartment(), look: new Compartment() });
-  const now = useRef({ rows, lines, onCaret });
+  const now = useRef({ rows, lines, onCaret, drive });
   now.current.onCaret = onCaret;
+  now.current.drive = drive;
+  /** The side the selection was made in: the bar and the box are there. */
+  const side = useRef(-1);
   /** The caret, as a line of the comparison it was last seen in. */
   const spot = useRef<{ lines: readonly FileLine[]; i: number; column: number } | null>(null);
   /** A line of the comparison to go to once its fold is open. */
@@ -154,6 +161,22 @@ export function CodeChanges({
     spot.current = { lines: now.current.lines, i: row.i, column };
     place.current = { ...START, ...place.current, line, column, top: 0 };
     now.current.onCaret?.(line, column);
+  };
+  /** Say which lines of the comparison are selected in `v`: a fold has all of its lines. */
+  const pick = (v: EditorView) => {
+    const own = v.state.facet(viewRows);
+    const [a, b] = pickedLines(v.state).map((n) => own[n - 1]);
+    if (!a || !b || !now.current.drive) return;
+    const last = b.kind === "fold" ? b.i + b.count - 1 : b.i;
+    const all = now.current.lines;
+    const hidden = views.current.length < 2 ? null : v === views.current[0] ? "add" : "del";
+    const from = lineOfIndex(all, a.i);
+    now.current.drive.onPick({
+      from,
+      to: Math.max(from, lineOfIndex(all, last)),
+      rows: all.slice(a.i, last + 1).filter((l) => l.kind !== hidden),
+      caret: v.state.selection.main.empty,
+    });
   };
   /** Put each view's caret on line `i` of the comparison. */
   const caretOn = (i: number, column: number) => {
@@ -208,6 +231,7 @@ export function CodeChanges({
 
   const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
     surface,
+    drive ? driving(drive) : [],
     parts.current.how.of(how[n]!),
     parts.current.rows.of(viewRows.of(own)),
     parts.current.look.of(look),
@@ -233,7 +257,14 @@ export function CodeChanges({
     }),
     EditorView.updateListener.of((u) => {
       // Only what the person does: new rows, and going somewhere, say where the caret is themselves.
-      if (u.transactions.some((t) => t.selection && t.isUserEvent("select"))) settle(u.view);
+      if (u.transactions.some((t) => t.selection && t.isUserEvent("select"))) {
+        settle(u.view);
+        side.current = views.current.indexOf(u.view);
+        // One side has the selection.
+        for (const other of views.current)
+          if (other !== u.view && !other.state.selection.main.empty) other.dispatch({ selection: { anchor: other.state.selection.main.head } });
+      }
+      if ((u.selectionSet || u.docChanged) && u.view === (views.current[side.current] ?? views.current.at(-1))) pick(u.view);
     }),
   ];
 
@@ -265,6 +296,7 @@ export function CodeChanges({
     const last = views.current[views.current.length - 1]!;
     const { i, column } = spotNow();
     caretOn(i, column);
+    pick(last);
     // The caret's line is what is on screen.
     if (place.current) place.current = { ...place.current, top: 0 };
     // Another layout has other heights: it opens on the caret.
@@ -291,6 +323,19 @@ export function CodeChanges({
   useLayoutEffect(() => {
     views.current.forEach((v, n) => v.dispatch({ effects: parts.current.how.reconfigure(how[n]!) }));
   }, [how]);
+
+  const boxOpen = !!drive?.open;
+  useLayoutEffect(() => {
+    const at = views.current[side.current] ?? views.current.at(-1);
+    for (const v of views.current)
+      v.dispatch({
+        effects:
+          boxOpen && v === at
+            ? [setBox.of(true), EditorView.scrollIntoView(v.state.selection.main.to, { y: "nearest", yMargin: BOX_ROOM })]
+            : setBox.of(false),
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boxOpen, split, split ? rows : null]);
 
   // New rows in one column: what differs goes in as one change, and the caret stays on its line of the file.
   useLayoutEffect(() => {
