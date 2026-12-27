@@ -36,6 +36,8 @@ import { LINE_BOX, useSelectionBox, type DriveTo } from "../editor/drive/Selecti
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
+import { RequestStrip } from "../editor/drive/DriveStrip";
+import { dropRequest, savedMeanwhile, undoRequest, useEditRequest, without } from "../editor/drive/requests";
 import { ConflictBanner, useConflict } from "./conflict";
 import type { Place } from "./place";
 import { carryChanges, lineEnding, type LineChanges } from "./FileText";
@@ -58,6 +60,12 @@ export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
 
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+
+/** The line that is now where lines were only taken out. */
+function firstAfter(lines: readonly FileLine[]): number {
+  const at = lines.findIndex((l) => l.kind !== "ctx");
+  return lines.slice(at).find((l) => l.new !== null)?.new ?? Math.max(1, lines.filter((l) => l.new !== null).at(-1)?.new ?? 1);
+}
 
 /** `lines a–b` for the lines that changed, by index. */
 function linesLabel(lines: ReadonlySet<number>): string {
@@ -313,15 +321,17 @@ export function FileView({
     if (onStopEditing) onStopEditing();
   }
 
-  async function save() {
+  /** Writes what was typed; false when it could not. */
+  async function save(): Promise<boolean> {
     const edit = sheetEdit ?? textEdit;
-    if (!edit) return;
+    if (!edit) return true;
     setSaving(true);
     setEditError(null);
     try {
       const body = sheetEdit ? serializeDelimited(sheetEdit.table) : textEdit!.text;
       const saved = await controller.client.request("files.write", { workspace_id: workspaceId, path, content: body, etag: edit.etag });
       setSavedOnce(true);
+      savedMeanwhile(controller, workspaceId, path, edit.source, body);
       if (sheetEdit) stopEdit();
       else {
         // Show what was saved at once; typing that went on during the save stays as edits on top of it.
@@ -331,6 +341,7 @@ export function FileView({
         if (code && typedRef.current?.text === body) setEditing(false);
       }
       void refresh();
+      return true;
     } catch (e) {
       if (e instanceof ZwiimClientError && e.code === "file_changed" && !sheetEdit) {
         // Someone wrote it since: say so and ask, with what it is now.
@@ -338,10 +349,21 @@ export function FileView({
       } else if (e instanceof ZwiimClientError && e.code === "file_changed") {
         setEditError("This file changed on disk since you started editing. Revert to see the latest version.");
       } else setEditError(errorMessage(e));
+      return false;
     } finally {
       setSaving(false);
     }
   }
+
+  // An Edit asked for from these lines: once its turn is over, what it did shows in place of the file.
+  const asked = useEditRequest(controller, workspaceId, path);
+  const request = code && !dirty && !conflict ? asked : null;
+  const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
+  const resultLines = useMemo(
+    () => (undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
+    [undone, read],
+  );
+  const [undoing, setUndoing] = useState(false);
 
   const { comparing } = conflictActions;
   const compareLines = useMemo(
@@ -364,7 +386,7 @@ export function FileView({
     code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
   reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
-  const comparison = code ? (compareLines ?? changesLines) : null;
+  const comparison = code ? (resultLines ?? compareLines ?? changesLines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
@@ -518,6 +540,22 @@ export function FileView({
     }
   }
 
+  async function undo() {
+    if (!request || undoing) return;
+    setUndoing(true);
+    setEditError(null);
+    try {
+      // Refused, the strip says so once the file has been read again.
+      await undoRequest(controller, request);
+      await refresh();
+      focusCode();
+    } catch (e) {
+      setEditError(errorMessage(e));
+    } finally {
+      setUndoing(false);
+    }
+  }
+
   const { drive, ui: lineBox } = useSelectionBox({
     code,
     to: driveTo,
@@ -526,6 +564,7 @@ export function FileView({
     path,
     // Your typing is what Compare draws; the file's changes are of what is on disk.
     saved: comparison ? !compareLines : !dirty,
+    save: dirty && !sheetEdit ? save : null,
     focusCode,
   });
 
@@ -568,7 +607,30 @@ export function FileView({
   }, [beyond]);
   const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
   const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
+  const shownResult = resultLines && {
+    lines: resultLines,
+    // It opens on the first line that changed; its number is unlike any `OpenAt`'s.
+    goTo: { line: resultLines.find((l) => l.kind !== "ctx")?.new ?? firstAfter(resultLines), n: -asked!.n },
+  };
   const body = () => {
+    if (shownResult)
+      return (
+        <TextBody
+          path={path}
+          text=""
+          layout={shownLayout}
+          result={shownResult.lines}
+          compare={null}
+          changes={null}
+          markdown={null}
+          book={false}
+          lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
+          editable={null}
+          place={place}
+          code={codeBody}
+          drive={drive}
+        />
+      );
     if (gone && changesLines?.length)
       return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
     if (gone)
@@ -765,6 +827,7 @@ export function FileView({
           }}
         />
       </div>
+      {request && <RequestStrip request={request} lines={resultLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}

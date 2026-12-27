@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Loader2, MessageSquare, StickyNote, X } from "lucide-react";
+import { Copy, Loader2, MessageSquare, Pencil, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented";
@@ -11,10 +11,19 @@ import { shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { Drive, Picked } from "./attach";
 import { linesName, linesText, reference, type Lines } from "./lines";
 import { letLinesGo, setSelected } from "./selection";
+import { requestEdit } from "./requests";
 import { sendFromCode } from "./send";
 
-type Ask = "ask" | "note";
+type Ask = "edit" | "ask" | "note";
 const ASKS: Record<Ask, { label: string; go: string; hint: string; placeholder: string; keys: ShortcutId; icon: ReactNode }> = {
+  edit: {
+    label: "Edit",
+    go: "Edit",
+    hint: "The change shows here, to keep or undo",
+    placeholder: "What should this code do instead?",
+    keys: "edit-lines",
+    icon: <Pencil />,
+  },
   ask: {
     label: "Ask",
     go: "Ask",
@@ -56,6 +65,7 @@ export function useSelectionBox({
   workspaceId,
   path,
   saved,
+  save,
   focusCode,
 }: {
   /** The file is in the Editor; else there is nothing of this. */
@@ -66,6 +76,8 @@ export function useSelectionBox({
   path: string;
   /** The lines on screen are the ones on disk. */
   saved: boolean;
+  /** Saves typing the file does not have yet, for the agent to find; false when it could not. Null with none. */
+  save: (() => Promise<boolean>) | null;
   focusCode(): void;
 }): { drive: Drive | null; ui: ReactNode } {
   const controller = useController();
@@ -117,14 +129,19 @@ export function useSelectionBox({
       setSending(true);
       setError(null);
       try {
-        await sendFromCode(controller, to.sessionId, linesText(lines, say));
+        const { sessionId } = to;
+        if (open === "edit") {
+          if (save && !(await save())) return setError("Your typing could not be saved, so nothing was sent.");
+          const message = linesText({ ...lines, saved: true }, say);
+          await requestEdit(controller, { workspaceId, sessionId, path, say, text: message }, () => sendFromCode(controller, sessionId, message));
+        } else await sendFromCode(controller, sessionId, linesText(lines, say));
       } catch (e) {
         setError(errorMessage(e));
         return;
       } finally {
         setSending(false);
       }
-      to.onAsked();
+      if (open === "ask") to.onAsked();
     }
     letLinesGo(workspaceId, lines);
     setText("");
@@ -132,6 +149,7 @@ export function useSelectionBox({
   }
 
   const can = on && has;
+  useShortcut("edit-lines", () => show("edit"), can);
   useShortcut("ask-lines", () => show("ask"), can);
   useShortcut("note-lines", () => show("note"), can);
 
@@ -229,7 +247,7 @@ export function useSelectionBox({
             <div className="flex items-center gap-2">
               <span className="text-muted-foreground min-w-0 flex-1 text-xs">{why ?? asked.hint}</span>
               <Button size="xs" variant="brand" aria-disabled={!!why || sending || undefined} onClick={() => void go()}>
-                {sending && <Loader2 className="animate-spin" />} {asked.go} <Kbd keys="Enter" />
+                {sending && <Loader2 className="animate-spin" />} {open === "edit" && save ? "Save and edit" : asked.go} <Kbd keys="Enter" />
               </Button>
             </div>
           </div>

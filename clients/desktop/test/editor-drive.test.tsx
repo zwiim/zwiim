@@ -1,6 +1,6 @@
 // Driving the agent from the Editor's code: asking about lines, notes, edits and approvals in place, and following it.
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import type { SessionSnapshot } from "@zwiim/sdk";
+import { ZwiimClientError, type SessionSnapshot } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
@@ -112,16 +112,33 @@ async function drive({ content = "one\ntwo\nthree\nfour\n", patch = null as stri
     await t.feedEvent("workspace.diff_changed", { workspace_id: "w2" });
     await tick();
   };
-  return { t, c, file, write };
+  /** Something the session's agent does. */
+  const event = async (type: string, payload: object) => {
+    await act(async () => t.frame({ type: "event", subscription_id: sub!.subscription_id, event: { session_id: "s9", seq: ++seq, type, payload } } as never));
+    await tick();
+  };
+  const turn = {
+    starts: (message_id = "m") => event("agent.user_message", { message_id, blocks: [{ type: "text", text: "x" }] }),
+    ends: (stop_reason = "end_turn") => event("agent.turn_complete", { stop_reason }),
+  };
+  /** What waits behind the running turn, as the Host lists it. */
+  const queue = async (follow_ups: { follow_up_id: string; text: string }[]) => {
+    await t.feedEvent("session.changed", {
+      session: { ...(t.handlers["session.list"]!({ workspace_id: "w2" }) as object[])[0], workspace_id: "w2", follow_ups: follow_ups.map((f) => ({ ...f, attachments: 0 })) },
+    } as never);
+    await tick();
+  };
+  return { t, c, file, write, event, turn, queue };
 }
 
 describe("asking about lines", () => {
-  it("offers Ask, Note and Copy reference over selected lines", async () => {
+  it("offers Edit, Ask, Note and Copy reference over selected lines", async () => {
     const { c } = await drive();
     expect(bar()).toBeNull();
     selectLines(CODE, 2, 3);
     expect(bar()!.getAttribute("aria-label")).toBe("Lines 2–3");
     expect(within(bar()!).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent!.trim().split(" ")[0])).toEqual([
+      "Edit",
       "Ask",
       "Note",
       "Copy reference",
@@ -344,6 +361,174 @@ describe("the lines selected, in the composer", () => {
     selectLines(CODE, 2, 2);
     await send("Make it 2");
     expect(chip()).toBe("a.txt:2");
+    c.dispose();
+  });
+});
+
+describe("editing lines", () => {
+  const editKey = () => press({ key: "i", ...MOD });
+  const strip = () => screen.queryByTestId("drive-strip");
+  const RESULT = "Changes to a.txt";
+  const writes = (t: FakeTransport) => t.calls.filter((c) => c.op === "files.write").map((c) => [c.params.content, c.params.etag]);
+  async function ask(line = 2) {
+    selectLines(CODE, line, line);
+    await editKey();
+    await say("Make it 2");
+  }
+
+  it("sends an Edit and shows what changed, to keep", async () => {
+    const { t, c, turn, write } = await drive();
+    await ask();
+    expect(sent(t)[0][0].text).toBe("Make it 2\n\n`a.txt`, line 2:\n\n```txt\ntwo\n```");
+    await turn.starts();
+    expect(strip()!.textContent).toContain("Working on “Make it 2”");
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    expect(strip()!.textContent).toContain("Changed since you asked: “Make it 2”");
+    expect(codeView(RESULT).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    await click(button("Keep"));
+    expect(strip()).toBeNull();
+    expect(codeText(CODE)).toBe("one\n2\nthree\nfour\n");
+    expect(writes(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("puts the lines back with Undo, keeping what was saved meanwhile", async () => {
+    const { t, c, file, turn, write } = await drive();
+    await ask();
+    await turn.starts();
+    typeCode(CODE, "!", codeText(CODE).length - 1);
+    act(() => codeView(CODE).focus());
+    await press({ key: "s", ...MOD });
+    expect(file.content).toBe("one\ntwo\nthree\nfour!\n");
+    await write("one\n2\nthree\nfour!\n");
+    await turn.ends();
+    await click(button("Undo"));
+    expect(writes(t).at(-1)).toEqual(["one\ntwo\nthree\nfour!\n", "e3"]);
+    expect(strip()).toBeNull();
+    c.dispose();
+  });
+
+  it("writes nothing when the same lines changed again", async () => {
+    const { t, c, turn, write } = await drive();
+    await ask();
+    await turn.starts();
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await write("one\nII\nthree\nfour\n");
+    expect(strip()!.textContent).toContain("These lines changed again since. Undo them in Changes.");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(writes(t)).toEqual([]);
+    c.dispose();
+  });
+
+  it("undoes only its own lines when others changed after", async () => {
+    const { t, c, turn, write } = await drive();
+    await ask();
+    await turn.starts();
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    await write("one\n2\nthree\nFOUR\n");
+    expect(codeView(RESULT).state.doc.toString()).toBe("one\ntwo\n2\nthree\nFOUR");
+    await click(button("Undo"));
+    expect(writes(t)).toEqual([["one\ntwo\nthree\nFOUR\n", "e3"]]);
+    c.dispose();
+  });
+
+  it("takes its copy when a queued Edit goes out, not when it was asked", async () => {
+    const { t, c, turn, write, queue } = await drive({ prepare: (t) => (t.handlers["session.follow_up"] = () => ({ outcome: "queued" })) });
+    await turn.starts();
+    await ask();
+    await queue([{ follow_up_id: "f1", text: sent(t)[0][0].text }]);
+    expect(strip()!.textContent).toContain("Waits for the agent: “Make it 2”");
+    await write("ONE\ntwo\nthree\nfour\n");
+    await turn.ends();
+    expect(strip()!.textContent).toContain("Waits");
+    await queue([]);
+    await turn.starts("f1");
+    await write("ONE\n2\nthree\nfour\n");
+    await turn.ends();
+    await click(button("Undo"));
+    expect(writes(t)).toEqual([["ONE\ntwo\nthree\nfour\n", "e3"]]);
+    c.dispose();
+  });
+
+  it("drops an Edit taken out of the queue", async () => {
+    const { t, c, turn, queue } = await drive({ prepare: (t) => (t.handlers["session.follow_up"] = () => ({ outcome: "queued" })) });
+    await turn.starts();
+    await ask();
+    await queue([{ follow_up_id: "f1", text: sent(t)[0][0].text }]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await queue([]);
+      expect(strip()).not.toBeNull();
+      await act(async () => vi.advanceTimersByTime(10_000));
+      expect(strip()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    c.dispose();
+  });
+
+  it("says so when nothing changed, or it was stopped", async () => {
+    const { c, turn } = await drive();
+    await ask();
+    await turn.starts();
+    await turn.ends();
+    expect(strip()!.textContent).toContain("No change to this file");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await click(within(strip()!).getByRole("button", { name: "Close" }));
+    await ask();
+    await turn.starts("m2");
+    await turn.ends("cancelled");
+    expect(strip()!.textContent).toContain("Stopped before it finished. No change to this file");
+    c.dispose();
+  });
+
+  it("names how many other files the turn changed", async () => {
+    const { c, turn, write, event } = await drive();
+    await ask();
+    await turn.starts();
+    for (const [id, path] of [["1", "a.txt"], ["2", "b.txt"], ["3", "src/c.ts"], ["4", "b.txt"]])
+      await event("agent.tool_call", { tool_call_id: id, title: `Edit ${path}`, kind: "edit", status: "completed", content: null });
+    await event("agent.tool_call", { tool_call_id: "5", title: "Read d.txt", kind: "read", status: "completed", content: null });
+    await write("one\n2\nthree\nfour\n");
+    await turn.ends();
+    expect(strip()!.textContent).toContain("2 other files changed too. Undo is for this one.");
+    c.dispose();
+  });
+
+  it("saves first when there is unsaved typing, and sends nothing if that fails", async () => {
+    const { t, c, file } = await drive();
+    typeCode(CODE, "!", 3);
+    await editKey();
+    expect(within(box()!).getByRole("button", { name: /^Save and edit/ })).toBeTruthy();
+    await say("Make it 2");
+    expect(file.content).toBe("one!\ntwo\nthree\nfour\n");
+    expect(sent(t)[0][0].text).toContain("line 1:\n\n```txt\none!");
+    typeCode(CODE, "?", 4);
+    file.etag = 9;
+    t.handlers["files.write"] = () => {
+      throw new ZwiimClientError("file_changed", "changed");
+    };
+    await editKey();
+    await say("Again");
+    expect(sent(t)).toHaveLength(1);
+    expect(asked().value).toBe("Again");
+    expect(within(box()!).getByRole("alert").textContent).toBe("Your typing could not be saved, so nothing was sent.");
+    c.dispose();
+  });
+
+  it("keeps the result through Chat view and back", async () => {
+    const { c, turn, write } = await drive();
+    await ask();
+    await turn.starts();
+    await write("one\n2\nthree\nfour\n");
+    await click(button("Back to chat"));
+    await turn.ends();
+    expect(strip()).toBeNull();
+    await click(button("Editor"));
+    expect(strip()!.textContent).toContain("Changed since you asked");
     c.dispose();
   });
 });

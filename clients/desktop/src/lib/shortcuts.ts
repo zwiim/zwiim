@@ -64,6 +64,7 @@ export type ShortcutId =
   | "go-forward"
   | "go-to-line"
   | "wrap-lines"
+  | "edit-lines"
   | "ask-lines"
   | "note-lines"
   | "terminal-find"
@@ -420,6 +421,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: "go-to-line",
     combo: "Ctrl+G",
     label: GO_TO_LINE,
+    group: "Editor",
+    scope: "app",
+  },
+  {
+    id: "edit-lines",
+    combo: "Mod+I",
+    label: "Edit the selected lines",
     group: "Editor",
     scope: "app",
   },

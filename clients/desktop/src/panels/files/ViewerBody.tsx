@@ -126,6 +126,7 @@ export function TextBody({
   path,
   text,
   layout,
+  result = null,
   compare,
   changes,
   markdown,
@@ -140,6 +141,8 @@ export function TextBody({
   path: string;
   text: string;
   layout: DiffLayout;
+  /** What the agent did, or proposes, to the file. */
+  result?: FileLine[] | null;
   /** Your typing against the file as it is now. */
   compare: FileLine[] | null;
   /** The branch's change to the file, for the Changes view. */
@@ -168,7 +171,9 @@ export function TextBody({
   /** Asking about the selected lines, on the code surface. */
   drive?: Drive | null;
 }) {
-  const drawn = compare
+  const drawn = result
+    ? { lines: result, testId: "file-result", note: undefined }
+    : compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
     : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };
   if (drawn && code) {
