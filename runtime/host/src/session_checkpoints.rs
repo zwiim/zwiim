@@ -30,6 +30,7 @@ use crate::app_state::AppState;
 use crate::git_harness::checkpoint::{self, Checkpoint, CheckpointKey, Phase, Saved};
 use crate::git_harness::{self, ConflictState};
 use crate::harness::unresolved_notice;
+use crate::review::{ReviewTurn, Reviews};
 use crate::models::message::{ContentBlock, MessageTurn, TurnRole};
 use crate::workspace::resolve::RESOLVE_ACTION;
 
@@ -46,6 +47,8 @@ pub struct TurnCheckpoints {
     /// Where the check a resolve turn left owed queues what the agent must
     /// hear next turn: the connection manager's notices, by conversation id.
     notices: Notices,
+    /// What the turns leave for the person to keep or undo.
+    pub(crate) reviews: Reviews,
 }
 
 /// One-shot notices waiting for a conversation's next turn, by conversation id.
@@ -101,6 +104,8 @@ struct OpenTurn {
     start_skipped: Option<&'static str>,
     /// Set when the Host started the turn.
     tag: Option<TurnTag>,
+    /// `None` where there is no review: a chat with no workspace.
+    review: Option<ReviewTurn>,
 }
 
 struct Closing {
@@ -116,6 +121,7 @@ impl TurnCheckpoints {
         Self {
             inner: Arc::default(),
             notices,
+            reviews: Reviews::default(),
         }
     }
 
@@ -201,6 +207,7 @@ impl TurnCheckpoints {
                 resume.notified().await;
             }
         }
+        let review = self.reviews.turn_started(db, conversation_id, root).await;
         let action = tag.as_ref().map(|t| t.action);
         let saved =
             checkpoint::save_tagged(root, &key, Phase::Start, fingerprint.as_deref(), action).await;
@@ -221,6 +228,7 @@ impl TurnCheckpoints {
                 start_seq,
                 start_skipped,
                 tag,
+                review,
             },
         );
         tokio::spawn(async move { checkpoint::cap(&cap_root, &cap_session, KEEP_TURNS).await });
@@ -371,7 +379,7 @@ impl TurnCheckpoints {
         let reason = reason.to_string();
         let conversation_id = turn.conversation_id;
         let root = turn.root.clone();
-        let handle = tokio::spawn(end_turn(turn, reason, self.inner.clone()));
+        let handle = tokio::spawn(end_turn(turn, reason, self.inner.clone(), self.reviews.clone()));
         let done = handle.map(|_| ()).boxed().shared();
         let mut inner = self.lock();
         inner.closing.retain(|c| c.done.peek().is_none());
@@ -408,7 +416,12 @@ impl TurnCheckpoints {
 /// Check a resolve turn's result, save `turn`'s end checkpoint and log what
 /// the turn changed. A resolve turn that left conflicts owes its
 /// conversation's next turn a check.
-async fn end_turn(turn: OpenTurn, reason: String, inner: Arc<Mutex<Inner>>) {
+async fn end_turn(
+    mut turn: OpenTurn,
+    reason: String,
+    inner: Arc<Mutex<Inner>>,
+    reviews: Reviews,
+) {
     if reason != "not_sent" {
         if let Some(tag) = turn.tag.as_ref().filter(|t| t.action == RESOLVE_ACTION) {
             if unresolved_after(&turn.root, tag, true).await.is_some() {
@@ -419,6 +432,9 @@ async fn end_turn(turn: OpenTurn, reason: String, inner: Arc<Mutex<Inner>>) {
                     .insert(turn.conversation_id, (turn.root.clone(), tag.clone()));
             }
         }
+    }
+    if let Some(review) = turn.review.take() {
+        reviews.turn_ended(review).await;
     }
     let saved = checkpoint::save(&turn.root, &turn.key, Phase::End, None).await;
     log_saved(&turn.key, Phase::End, &saved);

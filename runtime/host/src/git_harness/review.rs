@@ -76,7 +76,7 @@ pub(super) struct Now {
     pub pending: Deltas,
 }
 
-fn ref_name(id: &str, what: &str) -> String {
+pub(super) fn ref_name(id: &str, what: &str) -> String {
     format!("{NAMESPACE}/{id}/{what}")
 }
 
@@ -92,8 +92,28 @@ pub(super) fn review_root<'a>(root: &'a Path, id: &str) -> Result<&'a str, SkipR
 /// A turn begins and no other is under way: what the person changed since the
 /// last one is kept. `base` is the branch the workspace is for, when known.
 /// Never takes longer than a checkpoint may: a prompt waits for it.
+///
+/// When the worktree cannot be read (mid-merge, say), a record there is still
+/// says a turn is under way: what follows is not taken for the person's.
 pub async fn start(root: &Path, id: &str, base: Option<&str>) -> Result<(), SkipReason> {
     let root = review_root(root, id)?;
+    let started = begin(root, id, base).await;
+    if started.is_err() {
+        within(async {
+            match load(root, id).await? {
+                Some(mut record) if !record.open => {
+                    record.open = true;
+                    save(root, id, &record).await
+                }
+                _ => Ok(()),
+            }
+        })
+        .await?;
+    }
+    started
+}
+
+async fn begin(root: &str, id: &str, base: Option<&str>) -> Result<(), SkipReason> {
     within(async {
         let snap = snapshot(root).await?;
         let mut record = match load(root, id).await? {
@@ -534,7 +554,7 @@ async fn merge(
 
 /// The paths to review now, and which of them hold the person's lines too.
 #[cfg(test)]
-pub(super) async fn to_review(
+pub(crate) async fn to_review(
     root: &Path,
     id: &str,
     base: Option<&str>,

@@ -1990,12 +1990,11 @@ pub async fn files_write(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<FileWriteParams>,
 ) -> ZResult<folder_commands::FileSaveResult> {
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
-    Ok(Json(
-        folder_commands::save_file_content(root, p.path, p.content, p.etag).await?,
-    ))
+    let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let root = folder.path.clone();
+    let path = p.path.clone();
+    let save = folder_commands::save_file_content(root, p.path, p.content, p.etag);
+    Ok(Json(state.reviews().write(&folder, &[&path], save).await?))
 }
 
 #[derive(Deserialize)]
@@ -2014,13 +2013,14 @@ pub async fn files_create(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<FileCreateParams>,
 ) -> ZResult<Value> {
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
+    let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let root = folder.path.clone();
     refuse_git_dir(&p.path)?;
     // Trimmed, as the name is when it is made: ` .git` is `.git`.
     refuse_git_dir(p.name.trim())?;
-    let path = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind).await?;
+    let made = format!("{}/{}", p.path, p.name.trim());
+    let create = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind);
+    let path = state.reviews().write(&folder, &[&made], create).await?;
     Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
 
@@ -2050,12 +2050,17 @@ pub async fn files_rename(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<FileRenameParams>,
 ) -> ZResult<Value> {
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
+    let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let root = folder.path.clone();
     refuse_git_dir(&p.path)?;
     refuse_git_dir(p.new_name.trim())?;
-    let path = folder_commands::rename_file_tree_entry(root, p.path, p.new_name).await?;
+    let from = p.path.clone();
+    let to = match from.replace('\\', "/").rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{}", p.new_name.trim()),
+        None => p.new_name.trim().to_string(),
+    };
+    let rename = folder_commands::rename_file_tree_entry(root, p.path, p.new_name);
+    let path = state.reviews().write(&folder, &[&from, &to], rename).await?;
     Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
 
@@ -2072,11 +2077,12 @@ pub async fn files_delete(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<FileDeleteParams>,
 ) -> ZResult<Value> {
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
+    let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let root = folder.path.clone();
     refuse_git_dir(&p.path)?;
-    folder_commands::delete_file_tree_entry(root, p.path).await?;
+    let path = p.path.clone();
+    let delete = folder_commands::delete_file_tree_entry(root, p.path);
+    state.reviews().write(&folder, &[&path], delete).await?;
     Ok(Json(json!({})))
 }
 
@@ -2293,10 +2299,10 @@ pub async fn git_discard(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<GitDiscardParams>,
 ) -> ZResult<folder_commands::GitDiscardResult> {
-    let root = workspace::resolve(&state.db.conn, &p.workspace_id)
-        .await?
-        .path;
-    Ok(Json(folder_commands::git_discard(&root, &p.file).await?))
+    let folder = workspace::resolve(&state.db.conn, &p.workspace_id).await?;
+    let root = folder.path.clone();
+    let discard = folder_commands::git_discard(&root, &p.file);
+    Ok(Json(state.reviews().write(&folder, &[&p.file], discard).await?))
 }
 
 #[derive(Deserialize)]

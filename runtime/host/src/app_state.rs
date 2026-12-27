@@ -300,6 +300,12 @@ pub fn default_repos_dir() -> Option<PathBuf> {
 }
 
 impl AppState {
+    /// What the agents changed and the person has not decided on. A write the
+    /// person asks for goes through it, so it is never taken for an agent's.
+    pub fn reviews(&self) -> &crate::review::Reviews {
+        &self.connection_manager.turn_checkpoints.reviews
+    }
+
     /// The Host browser's tab service, made on first use. Making it loads
     /// the saved tabs; the engine itself starts only when a tab is used.
     pub async fn browser(

@@ -1,0 +1,187 @@
+//! When a workspace's review moves: with its turns, and with what the person
+//! writes. The record itself is [`crate::git_harness::review`].
+//!
+//! A review never stops a prompt, a save or a turn's end. A step that fails
+//! is logged, and what was to review stays to review.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use sea_orm::{DatabaseConnection, EntityTrait};
+use tokio::sync::OwnedMutexGuard;
+
+use crate::db::entities::{conversation, folder};
+use crate::git_harness::checkpoint::SkipReason;
+use crate::git_harness::review;
+
+/// Every workspace's place, by `workspace_id`. Clones share it.
+#[derive(Clone, Default)]
+pub struct Reviews {
+    places: Arc<Mutex<HashMap<String, Place>>>,
+}
+
+#[derive(Clone, Default)]
+struct Place {
+    /// Held over every step that reads and then stores the record.
+    lock: Arc<tokio::sync::Mutex<()>>,
+    /// The turns under way.
+    turns: Arc<Mutex<usize>>,
+}
+
+/// A turn in a workspace, from before its prompt went out. Dropped without
+/// [`Reviews::turn_ended`], its changes simply stay to review.
+pub(crate) struct ReviewTurn {
+    at: Reviewed,
+    turns: Arc<Mutex<usize>>,
+}
+
+impl Drop for ReviewTurn {
+    fn drop(&mut self) {
+        let mut turns = self.turns.lock().unwrap_or_else(|p| p.into_inner());
+        *turns = turns.saturating_sub(1);
+    }
+}
+
+/// A workspace that has a review.
+#[derive(Clone)]
+pub(crate) struct Reviewed {
+    pub id: String,
+    pub root: PathBuf,
+    row: folder::Model,
+}
+
+impl Reviewed {
+    /// `row` as one: a live repository the user sees.
+    pub(crate) fn of(row: folder::Model) -> Option<Self> {
+        let root = PathBuf::from(&row.path);
+        (row.kind == folder::FolderKind::Regular && crate::git_repo::is_git_repo(&root)).then_some(
+            Self {
+                id: row.workspace_id.clone()?,
+                root,
+                row,
+            },
+        )
+    }
+
+    /// The base branch's tip, for a worktree that has one.
+    pub(crate) async fn base(&self) -> Option<String> {
+        crate::workspace_diff::base_tip(&self.row).await
+    }
+}
+
+impl Reviews {
+    fn place(&self, id: &str) -> Place {
+        let mut places = self.places.lock().unwrap_or_else(|p| p.into_inner());
+        places.entry(id.to_string()).or_default().clone()
+    }
+
+    /// Nothing else reads or stores workspace `id`'s record while held.
+    pub(crate) async fn hold(&self, id: &str) -> OwnedMutexGuard<()> {
+        self.place(id).lock.lock_owned().await
+    }
+
+    /// A turn of `conversation_id` in `root` is about to begin.
+    pub(crate) async fn turn_started(
+        &self,
+        db: &DatabaseConnection,
+        conversation_id: i32,
+        root: &Path,
+    ) -> Option<ReviewTurn> {
+        let at = workspace_of(db, conversation_id, root).await?;
+        let place = self.place(&at.id);
+        let _held = place.lock.lock().await;
+        let first = {
+            let mut turns = place.turns.lock().unwrap_or_else(|p| p.into_inner());
+            *turns += 1;
+            *turns == 1
+        };
+        // From here on dropping it counts the turn out again.
+        let turn = ReviewTurn {
+            at,
+            turns: place.turns.clone(),
+        };
+        if first {
+            let base = turn.at.base().await;
+            log("start", review::start(&turn.at.root, &turn.at.id, base.as_deref()).await);
+        }
+        Some(turn)
+    }
+
+    /// `turn` ended, however it did.
+    pub(crate) async fn turn_ended(&self, turn: ReviewTurn) {
+        let place = self.place(&turn.at.id);
+        let _held = place.lock.lock().await;
+        let at = turn.at.clone();
+        drop(turn);
+        if *place.turns.lock().unwrap_or_else(|p| p.into_inner()) > 0 {
+            return;
+        }
+        let base = at.base().await;
+        log("end", review::end(&at.root, &at.id, base.as_deref()).await);
+    }
+
+    /// Run `write`, which the person asked for and which touches the paths it
+    /// answers with (or `paths` alone): theirs, even while an agent works.
+    pub(crate) async fn write<T, E>(
+        &self,
+        row: &folder::Model,
+        paths: &[&str],
+        write: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        let Some(at) = Reviewed::of(row.clone()) else {
+            return write.await;
+        };
+        let _held = self.hold(&at.id).await;
+        let before = match review::before_write(&at.root, &at.id).await {
+            Ok(before) => before,
+            Err(reason) => {
+                log("write", Err(reason));
+                None
+            }
+        };
+        let done = write.await?;
+        if let Some(before) = before {
+            let paths: Vec<String> = paths.iter().map(|p| tidy(p)).collect();
+            log("write", review::wrote(&at.root, &at.id, &before, &paths).await);
+        }
+        Ok(done)
+    }
+}
+
+/// A client's path as Git names it.
+fn tidy(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    path.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The workspace `conversation_id` works in, when `root` is its folder.
+async fn workspace_of(
+    db: &DatabaseConnection,
+    conversation_id: i32,
+    root: &Path,
+) -> Option<Reviewed> {
+    let row = conversation::Entity::find_by_id(conversation_id)
+        .one(db)
+        .await
+        .ok()??;
+    let folder = folder::Entity::find_by_id(row.folder_id)
+        .one(db)
+        .await
+        .ok()??;
+    Reviewed::of(folder).filter(|at| at.root == root)
+}
+
+fn log(step: &'static str, done: Result<(), SkipReason>) {
+    match done {
+        Ok(()) | Err(SkipReason::NotGit) => {}
+        Err(reason) => tracing::info!(
+            step,
+            reason = reason.as_str(),
+            "[zwiim] review not updated"
+        ),
+    }
+}

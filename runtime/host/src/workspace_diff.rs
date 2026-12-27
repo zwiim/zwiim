@@ -37,7 +37,7 @@ pub const MAX_UNTRACKED_BYTES: u64 = 1024 * 1024;
 pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 /// Context lines asked for a whole-file patch: more than any patch under
 /// [`MAX_PATCH_BYTES`] can hold.
-const WHOLE_CONTEXT: &str = "-U1000000";
+pub(crate) const WHOLE_CONTEXT: &str = "-U1000000";
 /// Files whose before and after `images` returns.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif"];
 
@@ -204,7 +204,7 @@ async fn commit_of(dir: &str, rev: &str) -> Option<String> {
 
 /// The tip of worktree `row`'s base branch: the remote-tracking ref the
 /// Host fetches when there is one, else the branch as recorded.
-async fn base_tip(row: &folder::Model) -> Option<String> {
+pub(crate) async fn base_tip(row: &folder::Model) -> Option<String> {
     row.parent_id?;
     let branch = row.base_branch.as_deref()?;
     let tracking = crate::git_harness::conflict_base(Path::new(&row.path), true, Some(branch))

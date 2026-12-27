@@ -1554,6 +1554,9 @@ async fn remove_worktree_held(
         folders::remove_worktree_checkout(&root.path, &wt.path, force).await?;
         folders::converge_removed_worktree_folder(db, emitter, wt.id, None, &wt.path).await;
         prune_checkpoints(db, wt.id, Path::new(&root.path)).await;
+        if let Some(id) = &wt.workspace_id {
+            git_harness::review::forget(Path::new(&root.path), id).await;
+        }
     }
     let kept_sessions = conversation::Entity::find()
         .filter(conversation::Column::FolderId.eq(wt.id))
@@ -1883,6 +1886,9 @@ pub async fn remove(
     let spellings = [path.as_path(), canonical.as_path()];
     terminals.kill_under_dir(&spellings);
     stop_idle_agents(connections, root.id, &spellings).await;
+    if let Some(id) = &root.workspace_id {
+        git_harness::review::forget(Path::new(&root.path), id).await;
+    }
     folders::converge_removed_worktree_folder(db, emitter, root.id, None, &root.path).await;
     if find(&db.conn, workspace_id)
         .await?
