@@ -2060,7 +2060,7 @@ pub async fn files_rename(
         None => p.new_name.trim().to_string(),
     };
     let rename = folder_commands::rename_file_tree_entry(root, p.path, p.new_name);
-    let path = state.reviews().write(&folder, &[&from, &to], rename).await?;
+    let path = state.reviews().rename(&folder, &from, &to, rename).await?;
     Ok(Json(json!({ "path": path.replace('\\', "/") })))
 }
 

@@ -184,6 +184,69 @@ pub async fn wrote(
     save(root, id, &record).await
 }
 
+/// The worktree now, for [`renamed`]; `None` without a review.
+pub async fn before_rename(root: &Path, id: &str) -> Result<Option<String>, SkipReason> {
+    let root = review_root(root, id)?;
+    match load(root, id).await? {
+        Some(_) => Ok(Some(snapshot(root).await?.worktree_tree)),
+        None => Ok(None),
+    }
+}
+
+/// The person renamed file or folder `from` to `to`. The kept files are too,
+/// so what is to review in it goes with it, and the rename itself is not.
+pub async fn renamed(
+    root: &Path,
+    id: &str,
+    before: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), SkipReason> {
+    let root = review_root(root, id)?;
+    let Some(mut record) = load(root, id).await? else {
+        return Ok(());
+    };
+    if !record.open {
+        let seen = record.seen.clone();
+        let theirs = delta(root, &seen, before).await?;
+        fold(root, &mut record, &seen, theirs).await?;
+        record.seen = snapshot(root).await?.worktree_tree;
+    }
+    record.kept = moved(root, &record.kept, from, to).await?;
+    record.yours = record.yours.iter().map(|p| rebased(p, from, to).unwrap_or(p.clone())).collect();
+    save(root, id, &record).await
+}
+
+/// `path` with `to` in place of `from`, which is it or a folder over it.
+fn rebased(path: &str, from: &str, to: &str) -> Option<String> {
+    match path.strip_prefix(from)? {
+        "" => Some(to.to_string()),
+        rest => rest.starts_with('/').then(|| format!("{to}{rest}")),
+    }
+}
+
+/// `tree` with `from` at `to`.
+async fn moved(root: &str, tree: &str, from: &str, to: &str) -> Result<String, SkipReason> {
+    let spec = format!(":(literal){from}");
+    let out = git_ok(root, &["ls-tree", "-r", "-z", "--full-tree", tree, "--", &spec], "read kept files").await?;
+    let mut entries = BTreeMap::new();
+    for line in out.stdout.split('\0').filter(|l| !l.is_empty()) {
+        let Some((meta, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut meta = meta.split(' ');
+        let (Some(mode), _, Some(oid)) = (meta.next(), meta.next(), meta.next()) else {
+            continue;
+        };
+        let Some(now) = rebased(path, from, to) else {
+            continue;
+        };
+        entries.insert(path.to_string(), None);
+        entries.insert(now, Some(Entry { mode: mode.to_string(), oid: oid.to_string() }));
+    }
+    with_entries(root, tree, &entries).await
+}
+
 /// Forget workspace `id`'s review. The files stay as they are.
 pub async fn forget(root: &Path, id: &str) {
     let Ok(root) = review_root(root, id) else {

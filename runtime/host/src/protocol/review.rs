@@ -48,12 +48,12 @@ pub struct ReviewListParams {
     pub workspace_id: String,
 }
 
+/// Reading takes no lock: a save or a prompt never waits for a list.
 pub async fn review_list(
     Extension(state): Extension<Arc<AppState>>,
     ZJson(p): ZJson<ReviewListParams>,
 ) -> ZResult<ReviewList> {
     let at = place(&state, &p.workspace_id).await?;
-    let _held = state.reviews().hold(&at.id).await;
     let base = at.base().await;
     Ok(Json(review_decide::list(&at.root, &at.id, base.as_deref()).await?))
 }
@@ -70,7 +70,6 @@ pub async fn review_file(
     ZJson(p): ZJson<ReviewFileParams>,
 ) -> ZResult<ReviewDetail> {
     let at = place(&state, &p.workspace_id).await?;
-    let _held = state.reviews().hold(&at.id).await;
     let base = at.base().await;
     Ok(Json(
         review_decide::detail(&at.root, &at.id, base.as_deref(), &p.file).await?,
@@ -97,6 +96,9 @@ pub struct ReviewDecideParams {
     pub change: Option<ReviewChange>,
     #[serde(default)]
     pub seen: Option<Seen>,
+    /// With no file: `list_id` of the `review.list` the person saw.
+    #[serde(default)]
+    pub list_id: Option<String>,
 }
 
 async fn decide(
@@ -123,6 +125,7 @@ async fn decide(
         file: p.file,
         change: p.change,
         seen: p.seen.map(|s| (s.kept_id, s.now_id)),
+        list_id: p.list_id,
     };
     let decided = {
         let _held = state.reviews().hold(&at.id).await;

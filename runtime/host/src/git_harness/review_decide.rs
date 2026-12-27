@@ -12,14 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::checkpoint::{
-    checked, commit, delete_refs, git_ok, restore_error, snapshot, with_index, SkipReason, BUDGET,
+    checked, commit, delete_refs, git_ok, restore_error, snapshot, with_index, SkipReason,
+    RESTORE_BUDGET,
 };
 use super::error::GitError;
 use super::review::{
     cat, delta, hash, load, named_trees, put_entries, ref_name, review_root, save, settle, tree_of,
-    with_entries, Deltas, Entry, Now, Record,
+    with_entries, Delta, Deltas, Entry, Now, Record,
 };
 use super::run::{git, run_with_input};
 use crate::workspace_diff::{
@@ -47,6 +49,9 @@ pub struct ReviewFile {
 
 #[derive(Debug, Default, Serialize)]
 pub struct ReviewList {
+    /// Names this very list, both sides of every file: what a decision on all
+    /// of it is about.
+    pub list_id: String,
     pub files: Vec<ReviewFile>,
     pub truncated: bool,
 }
@@ -77,6 +82,8 @@ pub struct Target {
     pub change: Option<ReviewChange>,
     /// The two sides the person saw, kept and now; checked when given.
     pub seen: Option<(Option<String>, Option<String>)>,
+    /// With no file: the list the person saw; checked when given.
+    pub list_id: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -101,6 +108,27 @@ impl From<SkipReason> for ReviewError {
 }
 
 type Entries = BTreeMap<String, Option<Entry>>;
+
+/// The name of what is `pending`.
+fn list_id(pending: &Deltas) -> String {
+    let mut hash = Sha256::new();
+    for (path, d) in pending {
+        for part in [&d.old, &d.new] {
+            let entry = part.as_ref().map(|e| format!("{} {}", e.mode, e.oid));
+            hash.update(entry.unwrap_or_default());
+            hash.update([0]);
+        }
+        hash.update(path);
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// A file that became a link, or a link a file: only whole can it be decided
+/// on, and Git shows it as two changes.
+fn other_kind(d: &Delta) -> bool {
+    matches!((&d.old, &d.new), (Some(a), Some(b)) if a.mode[..3] != b.mode[..3])
+}
 
 /// Workspace `id`'s record against the worktree now; `None` before its first
 /// turn.
@@ -153,7 +181,7 @@ async fn listed(root: &str, id: &str, base: Option<&str>) -> Result<ReviewList, 
         .collect();
     let text: Vec<&str> = files
         .iter()
-        .filter(|f| !f.file.binary && !f.file.too_large)
+        .filter(|f| !f.file.binary && !f.file.too_large && !other_kind(&now.pending[&f.file.path]))
         .map(|f| f.file.path.as_str())
         .collect();
     let mut changes = count_changes(root, &now, &text).await?;
@@ -161,6 +189,7 @@ async fn listed(root: &str, id: &str, base: Option<&str>) -> Result<ReviewList, 
         file.changes = changes.remove(&file.file.path).unwrap_or(0);
     }
     Ok(ReviewList {
+        list_id: list_id(&now.pending),
         files,
         truncated: now.pending.len() > MAX_FILES,
     })
@@ -184,8 +213,8 @@ pub async fn detail(
         let out = diff(root, &now, &[path], WHOLE_CONTEXT).await?;
         let whole = Some(out).filter(|p| p.len() <= MAX_PATCH_BYTES && p.contains("\n@@ "));
         let changes = match &whole {
-            Some(_) => changes_of(root, &now, path).await?,
-            None => Vec::new(),
+            Some(_) if !other_kind(d) => changes_of(root, &now, path).await?,
+            _ => Vec::new(),
         };
         Ok(ReviewDetail {
             patch: whole,
@@ -213,7 +242,8 @@ pub async fn decide(
         Some(file) => was.pending.keys().filter(|p| *p == file).collect(),
         None => was.pending.keys().collect(),
     };
-    if picked.is_empty() {
+    let listed = |id: &String| target.file.is_some() || *id == list_id(&was.pending);
+    if picked.is_empty() || !target.list_id.as_ref().is_none_or(listed) {
         return Err(ReviewError::Moved);
     }
     // Each path as this leaves it, in the kept files or on disk.
@@ -239,31 +269,35 @@ pub async fn decide(
     }
 
     let mut record = was.record.clone();
-    let mut left = Vec::new();
-    let mut after = was.tree.clone();
-    match decision {
-        Decision::Keep => record.kept = with_entries(root, &record.kept, &entries).await?,
-        Decision::Undo => {
-            // Whatever changed since it was read is left alone.
-            let meanwhile = delta(root, &was.tree, &snapshot(root).await?.worktree_tree).await?;
-            entries.retain(|path, _| {
-                let same = !meanwhile.contains_key(path);
-                if !same {
-                    left.push(path.clone());
-                }
-                same
-            });
-            if entries.is_empty() {
-                return Err(ReviewError::Moved);
-            }
-            left.extend(write_out(root, &mut entries).await?);
-            after = snapshot(root).await?.worktree_tree;
-            if !record.open {
-                record.seen = after.clone();
-            }
-        }
+    if decision == Decision::Keep {
+        record.kept = with_entries(root, &record.kept, &entries).await?;
+        let put_back = remember(root, id, &was, &record.kept, &was.tree, entries.keys()).await?;
+        save(root, id, &record).await?;
+        return Ok(Decided { put_back, left: Vec::new() });
     }
-    let put_back = remember(root, id, &was, &record.kept, &after, entries.keys()).await?;
+    // Held before the first file is written: whatever stops this halfway,
+    // what it took away is not gone.
+    let meant = with_entries(root, &was.tree, &entries).await?;
+    remember(root, id, &was, &record.kept, &meant, entries.keys()).await?;
+    let written = write_out(root, &was.tree, &was.pending, &entries).await;
+    let after = snapshot(root).await?.worktree_tree;
+    let mut touched = delta(root, &was.tree, &after).await?;
+    touched.retain(|path, _| entries.contains_key(path));
+    let missed = delta(root, &meant, &after).await?;
+    let left: Vec<String> = entries.keys().filter(|p| missed.contains_key(*p)).cloned().collect();
+    if left.len() == entries.len() && touched.is_empty() {
+        delete_refs(root, &[ref_name(id, "last")]).await;
+        return Err(match written {
+            Err(reason) => reason.into(),
+            Ok(()) => ReviewError::Moved,
+        });
+    }
+    // Changed by someone else at that moment, a file is not this decision's.
+    let ours = entries.keys().filter(|p| !missed.contains_key(*p) || written.is_err());
+    let put_back = remember(root, id, &was, &record.kept, &after, ours).await?;
+    if !record.open {
+        record.seen = after;
+    }
     save(root, id, &record).await?;
     Ok(Decided { put_back, left })
 }
@@ -303,12 +337,21 @@ pub async fn put_back(root: &Path, id: &str, base: Option<&str>, put_back: &str)
             .collect()
     };
     let kept = back(delta(root, &kept_after, &kept_was).await?);
-    let mut disk = back(delta(root, &disk_after, &disk_was).await?);
+    let disk = back(delta(root, &disk_after, &disk_was).await?);
     record.kept = with_entries(root, &record.kept, &kept).await?;
     if !disk.is_empty() {
-        write_out(root, &mut disk).await?;
+        let meant = with_entries(root, &current.tree, &disk).await?;
+        let written = write_out(root, &current.tree, &current.pending, &disk).await;
+        let after = snapshot(root).await?.worktree_tree;
+        let missed = delta(root, &meant, &after).await?;
         if !record.open {
-            record.seen = snapshot(root).await?.worktree_tree;
+            record.seen = after;
+        }
+        if disk.keys().any(|p| missed.contains_key(p)) {
+            // What came back is to review again; the rest is still held.
+            save(root, id, &record).await?;
+            written?;
+            return Err(ReviewError::Moved);
         }
     }
     save(root, id, &record).await?;
@@ -346,53 +389,125 @@ async fn remember(
 }
 
 /// Write `entries` to the worktree at `root`, taking out those that are
-/// `None`. What cannot be written is taken from `entries` and answered.
-async fn write_out(root: &str, entries: &mut Entries) -> Result<Vec<String>, SkipReason> {
-    let scratch =
-        tempfile::tempdir().map_err(|e| SkipReason::Failed(format!("scratch index: {e}")))?;
-    let index = scratch.path().join("index");
-    let index = index
-        .to_str()
-        .ok_or_else(|| SkipReason::Failed("scratch index path is not UTF-8".into()))?;
+/// `None`, where it still is as in tree `expected`. A file that is not, that
+/// something else stands in the way of, or that Git cannot write, is left;
+/// the caller looks at what came of it.
+///
+/// Each file is made beside the repository first and then moved to its
+/// place, so a filter that fails, or a stop halfway, never leaves one gone or
+/// half written.
+async fn write_out(
+    root: &str,
+    expected: &str,
+    pending: &Deltas,
+    entries: &Entries,
+) -> Result<(), SkipReason> {
+    let failed = |e: std::io::Error| SkipReason::Failed(format!("write files: {e}"));
+    let git_dir = git_ok(root, &["rev-parse", "--absolute-git-dir"], "locate git dir").await?;
+    let scratch = tempfile::Builder::new()
+        .prefix("zwiim-review-")
+        .tempdir_in(git_dir.stdout.trim())
+        .map_err(failed)?;
+    let made = scratch.path().join("files");
+    std::fs::create_dir(&made).map_err(failed)?;
     let dir = Path::new(root);
-    let mut left = Vec::new();
-    for (path, _) in entries.iter().filter(|(_, e)| e.is_none()) {
-        if remove(dir, path).is_err() {
-            left.push(path.clone());
-        }
-    }
     let writes: Entries = entries
         .iter()
         .filter(|(_, e)| e.is_some())
         .map(|(p, e)| (p.clone(), e.clone()))
         .collect();
-    // A folder in a file's place may hold ignored files: never removed.
-    let blocked: Vec<String> = writes
-        .keys()
-        .filter(|p| std::fs::symlink_metadata(dir.join(p)).is_ok_and(|m| m.is_dir()))
-        .cloned()
-        .collect();
-    let writes: Entries = writes
-        .into_iter()
-        .filter(|(p, _)| !blocked.contains(p))
-        .collect();
-    left.extend(blocked);
     if !writes.is_empty() {
+        let index = scratch.path().join("index");
+        let index = index
+            .to_str()
+            .ok_or_else(|| SkipReason::Failed("scratch index path is not UTF-8".into()))?;
+        let prefix = format!("--prefix={}/", made.display());
         with_index(root, index, &["read-tree", "--empty"], "write files").await?;
         put_entries(root, index, &writes, 0).await?;
-        let input: String = writes.keys().map(|p| format!("{p}\0")).collect();
-        let mut cmd = git(root);
-        cmd.args(["checkout-index", "-f", "-z", "--stdin"])
-            .env("GIT_INDEX_FILE", index);
-        checked(
-            run_with_input(cmd, input.as_bytes(), BUDGET, "write files").await,
-            "write files",
-        )?;
+        let make = |paths: String| {
+            let mut cmd = git(root);
+            cmd.args(["checkout-index", "-f", "-z", &prefix, "--stdin"])
+                .env("GIT_INDEX_FILE", index);
+            async move {
+                checked(
+                    run_with_input(cmd, paths.as_bytes(), RESTORE_BUDGET, "write files").await,
+                    "write files",
+                )
+            }
+        };
+        let all: String = writes.keys().map(|p| format!("{p}\0")).collect();
+        if make(all).await.is_err() {
+            // One that fails ends Git's run: the rest, one by one.
+            for path in writes.keys() {
+                if std::fs::symlink_metadata(made.join(path)).is_err() {
+                    let _ = make(format!("{path}\0")).await;
+                }
+            }
+        }
     }
-    for path in &left {
-        entries.remove(path);
+    // Everything is ready: from this look to the last move is a moment.
+    let meanwhile = delta(root, expected, &snapshot(root).await?.worktree_tree).await?;
+    let twin = twins(pending, entries);
+    let same = |path: &str| !meanwhile.contains_key(path) && !twin.contains(path);
+    for (path, _) in entries.iter().filter(|(p, e)| e.is_none() && same(p)) {
+        let _ = remove(dir, path);
     }
-    Ok(left)
+    for path in writes.keys().filter(|p| same(p) && clear(dir, p)) {
+        let _ = place(&made.join(path), &dir.join(path));
+    }
+    Ok(())
+}
+
+/// Move `made` to `to`, in one step wherever they are.
+fn place(made: &Path, to: &Path) -> std::io::Result<()> {
+    let folder = to.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::symlink_metadata(made)?;
+    std::fs::create_dir_all(folder)?;
+    match std::fs::rename(made, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            // The repository is on another disk: a copy beside it, then a move.
+            let beside = tempfile::Builder::new().prefix(".zwiim-edit-").suffix(".tmp").tempdir_in(folder)?;
+            let copy = beside.path().join("file");
+            if std::fs::symlink_metadata(made)?.is_symlink() {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(std::fs::read_link(made)?, &copy)?;
+                #[cfg(not(unix))]
+                return Err(e);
+            } else {
+                std::fs::copy(made, &copy)?;
+            }
+            std::fs::rename(copy, to)
+        }
+        done => done,
+    }
+}
+
+/// Nothing but a file or link stands where `path` goes, and only folders on
+/// the way: Git would take away whatever else is there, known to it or not.
+fn clear(dir: &Path, path: &str) -> bool {
+    let is_dir = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| m.is_dir());
+    let full = dir.join(path);
+    is_dir(&full) != Some(true)
+        && full
+            .ancestors()
+            .skip(1)
+            .take_while(|p| *p != dir)
+            .all(|p| is_dir(p) != Some(false))
+}
+
+/// The paths of `entries` that differ only in case from another one that is
+/// pending and not decided on with them: on many disks they are one file.
+fn twins(pending: &Deltas, entries: &Entries) -> BTreeSet<String> {
+    let others: BTreeSet<String> = pending
+        .keys()
+        .filter(|p| !entries.contains_key(*p))
+        .map(|p| p.to_lowercase())
+        .collect();
+    entries
+        .keys()
+        .filter(|p| others.contains(&p.to_lowercase()))
+        .cloned()
+        .collect()
 }
 
 /// Remove file or link `path` under `dir`, and the folders it leaves empty.

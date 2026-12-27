@@ -142,11 +142,54 @@ impl Reviews {
         };
         let done = write.await?;
         if let Some(before) = before {
-            let paths: Vec<String> = paths.iter().map(|p| tidy(p)).collect();
+            let paths: Vec<String> = paths.iter().flat_map(|p| names(&at.root, p)).collect();
             log("write", review::wrote(&at.root, &at.id, &before, &paths).await);
         }
         Ok(done)
     }
+
+    /// Run `rename`, which the person asked for, of `from` to `to`: what is
+    /// to review in it stays so, under its new name.
+    pub(crate) async fn rename<T, E>(
+        &self,
+        row: &folder::Model,
+        from: &str,
+        to: &str,
+        rename: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        let Some(at) = Reviewed::of(row.clone()) else {
+            return rename.await;
+        };
+        let _held = self.hold(&at.id).await;
+        let named = |path: &str| names(&at.root, path).pop().unwrap_or_default();
+        let (from, to) = (named(from), named(to));
+        let before = match review::before_rename(&at.root, &at.id).await {
+            Ok(before) => before,
+            Err(reason) => {
+                log("rename", Err(reason));
+                None
+            }
+        };
+        let done = rename.await?;
+        if let Some(before) = before {
+            log("rename", review::renamed(&at.root, &at.id, &before, &from, &to).await);
+        }
+        Ok(done)
+    }
+}
+
+/// The names `path` may have for Git: as given, and where a linked folder on
+/// the way leads.
+fn names(root: &Path, path: &str) -> Vec<String> {
+    let path = tidy(path);
+    let real = || {
+        let full = root.join(&path);
+        let dir = std::fs::canonicalize(full.parent()?).ok()?;
+        let dir = dir.strip_prefix(std::fs::canonicalize(root).ok()?).ok()?;
+        Some(dir.join(full.file_name()?).to_str()?.replace('\\', "/"))
+    };
+    let real = real().filter(|real| *real != path);
+    [Some(path), real].into_iter().flatten().collect()
 }
 
 /// A client's path as Git names it.

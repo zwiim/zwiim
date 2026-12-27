@@ -54,6 +54,7 @@ async fn nth(root: &Path, path: &str, n: usize) -> Target {
         file: Some(path.into()),
         change: Some(d.changes[n]),
         seen: Some((d.kept_id, d.now_id)),
+        ..Target::default()
     }
 }
 async fn keep(root: &Path, t: Target) -> Result<Decided, ReviewError> {
@@ -225,6 +226,131 @@ async fn a_folder_in_the_way_is_never_removed() {
     assert_eq!(read(&root, "x/ignored.txt"), "not known to Git\n");
     assert_eq!(read(&root, "a.txt"), "one\n");
     assert_eq!(left(&root).await, [("x".into(), 1)]);
+}
+
+#[tokio::test]
+async fn a_file_git_cannot_write_stays_and_the_rest_can_be_put_back() {
+    let (_t, root) = repo();
+    write(&root, ".gitattributes", "*.big filter=broken\n");
+    write(&root, "x.big", "before\n");
+    turn(&root, || {
+        write(&root, "a.txt", "agent\n");
+        write(&root, "x.big", "agent\n");
+        write(&root, "z.txt", "agent\n");
+    })
+    .await;
+    // As when Git LFS cannot reach its server.
+    git(&root, &["config", "filter.broken.smudge", "false"]);
+    git(&root, &["config", "filter.broken.clean", "cat"]);
+    git(&root, &["config", "filter.broken.required", "true"]);
+    let done = undo(&root, all()).await.unwrap();
+    assert_eq!(done.left, ["x.big"]);
+    assert_eq!(read(&root, "x.big"), "agent\n");
+    assert_eq!(read(&root, "a.txt"), "one\n");
+    assert!(!root.join("z.txt").exists());
+    assert_eq!(left(&root).await.len(), 1);
+    put_back(&root, W, None, &done.put_back).await.unwrap();
+    assert_eq!(read(&root, "a.txt"), "agent\n");
+    assert_eq!(read(&root, "z.txt"), "agent\n");
+    assert_eq!(left(&root).await.len(), 3);
+    assert!(undo(&root, file("x.big")).await.is_err());
+    assert_eq!(read(&root, "x.big"), "agent\n");
+}
+
+#[tokio::test]
+async fn a_file_where_a_folder_was_is_not_taken_for_one_under_it() {
+    let (_t, root) = repo();
+    write(&root, "dir/in.txt", "in\n");
+    turn(&root, || {
+        std::fs::remove_dir_all(root.join("dir")).unwrap();
+        write(&root, "dir", "agent's file\n");
+    })
+    .await;
+    assert!(undo(&root, file("dir/in.txt")).await.is_err());
+    assert_eq!(read(&root, "dir"), "agent's file\n");
+    // Both together have room.
+    let done = undo(&root, all()).await.unwrap();
+    assert!(done.left.is_empty());
+    assert_eq!(read(&root, "dir/in.txt"), "in\n");
+}
+
+#[tokio::test]
+async fn a_name_changed_only_in_case_is_decided_on_together() {
+    let (_t, root) = repo();
+    write(&root, "File.txt", "before\n");
+    turn(&root, || {
+        std::fs::remove_file(root.join("File.txt")).unwrap();
+        write(&root, "file.txt", "agent\n");
+        git(&root, &["rm", "-q", "--cached", "--ignore-unmatch", "File.txt"]);
+        git(&root, &["add", "-f", "file.txt"]);
+    })
+    .await;
+    if left(&root).await.len() == 2 {
+        assert!(undo(&root, file("File.txt")).await.is_err());
+        assert_eq!(read(&root, "file.txt"), "agent\n");
+    }
+    undo(&root, all()).await.unwrap();
+    assert_eq!(read(&root, "File.txt"), "before\n");
+}
+
+#[tokio::test]
+async fn everything_is_decided_on_only_as_it_was_seen() {
+    let (_t, root) = repo();
+    review::start(&root, W, None).await.unwrap();
+    write(&root, "a.txt", "agent\n");
+    let seen = || async { list(&root, W, None).await.unwrap().list_id };
+    let id = seen().await;
+    assert_eq!(id, seen().await);
+    write(&root, "b.txt", "agent, since\n");
+    let as_seen = |id: String| Target { list_id: Some(id), ..Target::default() };
+    moved(keep(&root, as_seen(id)).await);
+    assert_eq!(left(&root).await.len(), 2);
+    keep(&root, as_seen(seen().await)).await.unwrap();
+    assert!(left(&root).await.is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_became_a_link_is_whole_and_others_keep_their_counts() {
+    let (_t, root) = repo();
+    write(&root, "b.txt", &lines(&[]));
+    turn(&root, || {
+        std::fs::remove_file(root.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("b.txt", root.join("a.txt")).unwrap();
+        write(&root, "b.txt", &lines(&[(3, "x"), (20, "y")]));
+    })
+    .await;
+    assert_eq!(left(&root).await, [("a.txt".into(), 0), ("b.txt".into(), 2)]);
+    undo(&root, file("a.txt")).await.unwrap();
+    assert_eq!(read(&root, "a.txt"), "one\n");
+}
+
+#[tokio::test]
+async fn a_rename_takes_what_is_to_review_with_it() {
+    let (_t, root) = repo();
+    write(&root, "dir/a.txt", &lines(&[]));
+    let rename = |from: &'static str, to: &'static str| {
+        let root = root.clone();
+        async move {
+            let before = review::before_rename(&root, W).await.unwrap().unwrap();
+            std::fs::rename(root.join(from), root.join(to)).unwrap();
+            review::renamed(&root, W, &before, from, to).await.unwrap();
+        }
+    };
+    review::start(&root, W, None).await.unwrap();
+    write(&root, "dir/a.txt", &lines(&[(3, "agent")]));
+    write(&root, "dir/new.txt", "agent\n");
+    rename("dir", "moved").await;
+    let both = [("moved/a.txt".to_string(), 1), ("moved/new.txt".to_string(), 1)];
+    assert_eq!(left(&root).await, both);
+    review::end(&root, W, None).await.unwrap();
+    // And between turns, with an edit of the person's before it.
+    write(&root, "moved/a.txt", &lines(&[(3, "agent"), (20, "mine")]));
+    rename("moved/a.txt", "moved/b.txt").await;
+    assert_eq!(left(&root).await, [("moved/b.txt".into(), 1), ("moved/new.txt".into(), 1)]);
+    undo(&root, all()).await.unwrap();
+    assert_eq!(read(&root, "moved/b.txt"), lines(&[(20, "mine")]));
+    assert!(!root.join("moved/new.txt").exists());
 }
 
 #[tokio::test]

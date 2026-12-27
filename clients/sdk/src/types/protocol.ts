@@ -1196,6 +1196,8 @@ export interface ReviewTarget {
   change?: ReviewChange;
   /** The sides the person saw; `review_moved` when they are not the ones there. A `change` needs it. */
   seen?: Pick<ReviewDetail, "kept_id" | "now_id">;
+  /** With no `file`: the `review.list` the person saw; `review_moved` when there is another by now. */
+  list_id?: string;
 }
 
 /**
@@ -3603,7 +3605,7 @@ export interface Operations {
    * What agents changed in a Git workspace and the person has not kept or undone (Hosts with `workspace.review`),
    * whichever tool or agent wrote it. What clients write, and what changes while no agent works, is not in it.
    */
-  "review.list": [{ workspace_id: string }, { files: ReviewFile[]; truncated: boolean }];
+  "review.list": [{ workspace_id: string }, { list_id: string; files: ReviewFile[]; truncated: boolean }];
   "review.file": [{ workspace_id: string; file: string }, ReviewDetail];
   /** `put_back` names the decision to `review.put_back`, while it is the last. */
   "review.keep": [{ workspace_id: string } & ReviewTarget, { put_back: string }];

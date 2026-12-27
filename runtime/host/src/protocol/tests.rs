@@ -11630,6 +11630,16 @@ async fn git_diff_shows_one_commit_by_hash_never_by_ref() {
     );
 }
 
+#[cfg(unix)]
+fn git_tree(root: &std::path::Path, rev: &str) -> String {
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", &format!("{rev}^{{tree}}")])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
 #[tokio::test]
 async fn review_keeps_what_the_person_writes_out_of_it() {
     let h = host(false).await;
@@ -11641,7 +11651,7 @@ async fn review_keeps_what_the_person_writes_out_of_it() {
     git(&root, &["add", "."]);
     git(&root, &["commit", "-q", "-m", "files"]);
     let empty = h.ok("review.list", json!({"workspace_id": wid})).await;
-    assert_eq!(empty, json!({"files": [], "truncated": false}));
+    assert_eq!(empty["files"], json!([]));
 
     crate::git_harness::review::start(&root, &wid, None).await.unwrap();
     std::fs::write(root.join("agent.txt"), "one\ntwo\n").unwrap();
@@ -11652,6 +11662,12 @@ async fn review_keeps_what_the_person_writes_out_of_it() {
     h.ok("files.rename", json!({"workspace_id": wid, "path": "old.txt", "new_name": "new.txt"})).await;
     h.ok("files.delete", json!({"workspace_id": wid, "path": "del.txt"})).await;
     h.ok("git.discard", json!({"workspace_id": wid, "file": "disc.txt"})).await;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("mine", root.join("link")).unwrap();
+        crate::git_harness::review::wrote(&root, &wid, &git_tree(&root, "HEAD"), &["link".into()]).await.unwrap();
+        h.ok("files.write", json!({"workspace_id": wid, "path": "link/a.txt", "content": "mine, by a link\n"})).await;
+    }
     let list = h.ok("review.list", json!({"workspace_id": wid})).await;
     assert_eq!(list["files"].as_array().unwrap().len(), 1, "{list}");
     assert_eq!(list["files"][0]["path"], "agent.txt");

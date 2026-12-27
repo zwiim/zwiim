@@ -1168,9 +1168,10 @@ use serde::{Deserialize, Serialize};
 /// changes while no agent works, is not. `review.list {workspace_id}` names
 /// the files, `review.file {workspace_id, file}` one file's changes with the
 /// ids of both sides. `review.keep` and `review.undo {workspace_id, file?,
-/// change?, seen?}` decide on everything, a file or one change, and answer
+/// change?, seen?, list_id?}` decide on everything, a file or one change, and answer
 /// with a `put_back` that `review.put_back` takes while it is the last.
-/// `review_moved` when a side is not the one `seen` names; undoing everything
+/// `review_moved` when a side is not the one `seen` names, or the list not
+/// the one `list_id` does; undoing everything
 /// is `workspace_busy` while an agent works. Each decision sends
 /// `workspace.diff_changed`. It starts with a workspace's next turn. Capability
 /// `workspace.review`.

@@ -30,7 +30,7 @@ use super::run::{git, run, run_with_input, Output};
 pub(super) const BUDGET: Duration = Duration::from_secs(10);
 /// Each step of a restore. Writing a large worktree back takes longer than
 /// reading it.
-const RESTORE_BUDGET: Duration = Duration::from_secs(60);
+pub(super) const RESTORE_BUDGET: Duration = Duration::from_secs(60);
 /// Commit identity of a checkpoint. Not a person: these commits never join
 /// any history.
 const AUTHOR_NAME: &str = "Zwiim";
