@@ -1276,9 +1276,9 @@ worktree that is archived, or a read-only repository root, has no Editor.
     are a chip there too, which follows the selection and goes with what is typed; removed or sent, it stays away until
     other lines are selected.
 14. **Edit** shows what it did in the file's place, under a strip (`card`, the accent rule on its leading edge):
-    "Changed since you asked", Undo, Keep. Undo takes back only the agent's lines. What the person saved meanwhile stays,
-    and where both changed the same lines nothing is written and the strip says so. It is for this file; the strip
-    counts the others the turn changed.
+    "Changed since you asked", and how many other files the turn changed. What it did is kept or undone in the review (17).
+    On a Host without one the strip has Undo and Keep: Undo takes back only the agent's lines, what the person saved
+    meanwhile stays, and where both changed the same lines nothing is written and the strip says so.
 15. **An approval of an edit** shows on the code: the change as it would be, "Nothing is written yet", and the
     request's own answers. The card stays and answers the same request, without repeating the change; over a docked
     composer it is one row. Lines that are not found exactly once in the file show apart, never at a guessed place.
@@ -1287,6 +1287,17 @@ worktree that is archived, or a read-only repository root, has no Editor.
     edit tool or a terminal command: what counts is the file on disk. Each file gets a tab, the last eight stay. Its button, in
     the files' bar, shows while the agent works; beside it, followed or not, the file and line that changed last (`settle.ts:61`). A click, a scroll or a key in the code, or opening a file, stops it; a
     message from the composer starts it again, an Edit from the code does not. It moves the code, never the focus.
+17. **Review.** What an agent changed waits to be kept or undone, whichever agent or tool wrote it; the Host remembers. A file
+    with something left opens on that alone, against the file as last kept. Over each change stands a row (`card`, 32px, before
+    the line and never over it): `Change 2 of 7`, Keep, Undo, Ask; side by side, `2/7` without key hints. A bar under the code
+    has the step to the next change and file, Keep file, Undo file, what was decided last with Put it back, and in `⋯`
+    Keep all, Undo all and All changes. `To review` heads the list of changes and counts on the rail, in place of viewed marks.
+    J and K step, Y keeps, N undoes, A asks, only where nothing is typed and never under an approval. What is one way out asks
+    first: Undo all, and an undo where the person's own lines are among the agent's. A file with something left is not
+    ticked in the commit sheet.
+18. **Watching it written.** The agent's text shows in the file as it comes, under "Claude Code is writing…", and the change to
+    review takes its place once it is on disk. It gives way to typing, an open box and an approval. An agent that sends
+    nothing before it writes has no preview: text is never typed out for show.
 
 ### Shortcuts
 
@@ -2069,3 +2080,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-27 | Desktop: Editor, a second view of a worktree; the composer never hides in it | Some people will not ship code they have not read, and a chat with a panel lets them see changes but not work in them. A view per worktree, not an app mode, so the rest of Zwiim stays as it is. Its button sits with Files, Diff, Git and Browser, where people already look for the code. An early mockup hid the composer behind a Chat button in narrow windows, and the user turned it down: driving the agent from the code is the point, so the composer docks under the code instead. A simpler, review-only version was turned down too: review aids are added to the editor, never in place of it |
 | 2026-12-27 | Desktop: the Editor's code is CodeMirror, and a file's changes are a document of their own rows | A textarea over colored lines has no several carets, lasting undo or indent of its own. CodeMirror's own diff view was tried and turned down: it colors removed lines only through its own language support, the caret skips them, and it makes a diff that can differ from Git's. As plain rows they can be walked, heard, selected and copied. Its merge view is used only to keep two sides level |
 | 2026-12-27 | Desktop: the agent is driven from the code: Edit, Ask and Note on lines, approvals on the file, Follow | People who answer for the code should not have to describe a place in words, or judge an edit away from the file it lands in. The result says "Changed since you asked", not "changed for you": a message can join a turn that has other work, and the app cannot tell them apart. Undo merges by lines and refuses rather than guess, because losing the person's own save would be worse than undoing by hand. Follow gives way to any touch of the code, since being moved off a line one is reading is worse than missing an edit |
+| 2026-12-28 | Desktop: an agent's edits land first and wait to be kept or undone, change by change; the Host remembers what was kept | Asking before each write stops the agent at every step, and a list of viewed files says nothing about its lines. The record is of the files, not of what an agent reports, so every agent and every tool gets the same review, and it outlives a restart. What the person writes is never in it: having to approve one's own line would teach people to press Keep without reading |
