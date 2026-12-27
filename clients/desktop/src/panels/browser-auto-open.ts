@@ -102,6 +102,8 @@ export function useBrowserAutoOpen({
   onBrowser,
   docked,
   onShow,
+  parked = false,
+  browserShown = false,
 }: {
   workspaceId: string;
   sessionId: string | null;
@@ -112,6 +114,10 @@ export function useBrowserAutoOpen({
   docked: boolean;
   /** Bring the Browser tab forward, open, on this tab. */
   onShow(tabId: string): void;
+  /** The Editor has the panel's place: a new page only sets the dot, and shows no picture over the code. */
+  parked?: boolean;
+  /** Parked, the browser is on screen as the Editor's tab. */
+  browserShown?: boolean;
 }) {
   const controller = useController();
   useEffect(() => controller.watchBrowser(), [controller]);
@@ -125,7 +131,7 @@ export function useBrowserAutoOpen({
     const t = setTimeout(() => setNote(false), NOTE_MS);
     return () => clearTimeout(t);
   }, [note]);
-  const onScreen = shown && onBrowser;
+  const onScreen = parked ? browserShown : shown && onBrowser;
   useEffect(() => {
     if (onScreen) setDot(false);
   }, [onScreen]);
@@ -134,7 +140,11 @@ export function useBrowserAutoOpen({
     setPip(null);
     setHidden(new Set());
   }, [sessionId]);
+  useEffect(() => {
+    if (parked) setPip(null);
+  }, [parked]);
   useAgentNewTab(workspaceId, sessionId, (tabId) => {
+    if (parked) return void (!browserShown && browserAutoOpen() !== "off" && setDot(true));
     const action = autoOpenAction({ setting: browserAutoOpen(), shown, onBrowser, busy: busy(), docked });
     if (action === "none") return;
     if (sessionId) setPip({ workspaceId, sessionId, tabId, small: false, done: false });
@@ -159,7 +169,7 @@ export function useBrowserAutoOpen({
   useEffect(() => {
     if (agentSeq <= lastSeq.current) return;
     lastSeq.current = agentSeq;
-    if (!agentTab || !sessionId || !working || browserAutoOpen() === "off") return;
+    if (parked || !agentTab || !sessionId || !working || browserAutoOpen() === "off") return;
     setPip((p) => (p && !p.done ? p : { workspaceId, sessionId, tabId: agentTab, small: false, done: false }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentSeq]);

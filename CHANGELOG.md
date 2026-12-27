@@ -6,6 +6,32 @@ its text becomes the release notes and the `notes` of `release.json`
 this order; write "None." under one with nothing to say. The mobile app shares
 the version; its store build numbers are listed under Compatibility.
 
+## [Unreleased]
+
+### Added
+- Desktop: Editor, a view of any worktree for reading and changing code with the agent beside it. The Editor button sits at the end of the panel's tabs (⌥⌘E), and Back to chat takes its place. A named rail opens the worktree's changes, files and a search in files; changed files open on what changed and can be marked viewed from the list; files, the browser and the terminal sit around the code. The composer stays on screen at every window width, and typing not yet sent or saved survives the switch. Every part is reachable from the keyboard (F6).
+
+### Changed
+- Desktop: an open file's text, page and changes can be focused and scrolled from the keyboard. A file deleted while it is open shows the lines its deletion removed instead of an error.
+
+### Fixed
+- Desktop: a file marked viewed in Diff stops being viewed whenever its lines change. A line rewritten for another kept the mark before, because only the counts were compared. Files whose changes cannot be compared (binary or too large) lose the mark on any change in the worktree.
+
+### Security
+- None.
+
+### Compatibility
+- None.
+
+### Provider changes
+- None.
+
+### Migration notes
+- None.
+
+### Known limitations
+- Desktop: the Editor's code area is today's file viewer: selecting lines to ask the agent about them or have it edit them is not there yet.
+
 ## [0.2.7]
 
 ### Added

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
+import { basename } from "@/lib/diff";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 
@@ -86,6 +87,7 @@ export function FileText({
   flash,
   onChange,
   onCaret,
+  goTo,
   onDoubleClick,
 }: {
   text: string;
@@ -101,6 +103,8 @@ export function FileText({
   onChange?(text: string): void;
   /** Where the caret is, 1-based, as it moves. */
   onCaret?(line: number, column: number): void;
+  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
+  goTo?: { line: number; n: number };
   onDoubleClick?(): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -137,6 +141,10 @@ export function FileText({
   useEffect(() => {
     box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [matches, current]);
+  useEffect(() => {
+    if (goTo) box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo?.n, goTo?.line]);
   // Set through the element, not as a child, so the text is in the page once.
   const area = useRef<HTMLTextAreaElement>(null);
   const typed = useMemo(() => (onChange ? text.replace(/\r\n/g, "\n") : ""), [onChange, text]);
@@ -169,7 +177,17 @@ export function FileText({
   const tint = !bars;
   const flashKey = useFlashKey(flash);
   return (
-    <div ref={box} className="min-h-0 flex-1 overflow-auto" data-testid="file-content" onDoubleClick={onDoubleClick}>
+    <div
+      ref={box}
+      className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      data-testid="file-content"
+      // Read, it scrolls with the arrow keys once focused; typed in, the textarea has the focus.
+      data-code-scroll=""
+      role="group"
+      aria-label={path ? `Lines of ${basename(path)}` : "Lines"}
+      tabIndex={onChange ? undefined : 0}
+      onDoubleClick={onDoubleClick}
+    >
       <div className="flex min-w-max font-mono text-xs leading-5">
         <div className="text-muted-foreground border-r text-right select-none" aria-hidden>
           {lines.map((_, i) => (
@@ -198,6 +216,7 @@ export function FileText({
                   key={flash?.has(i) ? `${i}:${flashKey}` : i}
                   text={line.text}
                   colors={colors}
+                  here={goTo?.line === i + 1}
                   className={cn(
                     "px-3",
                     tint && changes?.added.has(i) && "bg-add",
@@ -284,16 +303,19 @@ export function lineColorer(tokens: ThemedToken[][] | null): (i: number, line: s
 const FileLine = memo(function FileLine({
   text,
   colors,
+  here,
   className,
   children,
 }: {
   text: string;
   colors: ThemedToken[] | null;
+  /** The line that was gone to. */
+  here: boolean;
   className: string;
   children?: React.ReactNode;
 }) {
   return (
-    <div className={className} data-line>
+    <div className={cn(className, here && "bg-accent")} aria-current={here || undefined} data-line>
       {children ?? (colors && text ? <TokenLine tokens={colors} /> : text || " ")}
     </div>
   );

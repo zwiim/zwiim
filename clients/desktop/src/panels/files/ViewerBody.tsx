@@ -9,6 +9,7 @@ import type { PdfHandle } from "@zwiim/preview/pdf";
 import type { FileLine } from "@zwiim/sdk";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
+import { basename } from "@/lib/diff";
 import type { DiffLayout } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { FileChanges } from "../FileChanges";
@@ -91,7 +92,14 @@ export function PreviewBody({
 function Changes({ path, lines, layout, testId, note }: { path: string; lines: FileLine[]; layout: DiffLayout; testId: string; note?: string }) {
   const [opened, setOpened] = useState<Record<number, number>>({});
   return (
-    <div className="min-h-0 flex-1 overflow-auto" data-testid={testId}>
+    <div
+      className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      data-testid={testId}
+      data-code-scroll=""
+      role="group"
+      aria-label={`Changes to ${basename(path)}`}
+      tabIndex={0}
+    >
       {note && <p className="text-muted-foreground border-b px-4 py-1.5 text-xs">{note}</p>}
       <FileChanges
         path={path}
@@ -135,6 +143,7 @@ export function TextBody({
     current: number;
     onChange?(text: string): void;
     onCaret(line: number, col: number): void;
+    goTo?: { line: number; n: number };
   };
   /** Double-click starts editing; null while editing or when it can't be edited. */
   editable: (() => void) | null;
@@ -144,8 +153,12 @@ export function TextBody({
   if (changes) return <Changes path={path} lines={changes} layout={layout} testId="file-changes-view" />;
   const rendered = (
     <div
-      className="min-h-0 flex-1 overflow-auto"
+      className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       data-testid="file-markdown"
+      data-code-scroll=""
+      role="group"
+      aria-label={`Page of ${basename(path)}`}
+      tabIndex={0}
       title={editable ? "Double-click to edit" : undefined}
       onDoubleClick={() => editable?.()}
     >

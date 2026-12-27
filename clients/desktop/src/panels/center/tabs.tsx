@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, MessageSquare, Plus, SquareTerminal, X } from "lucide-react";
 import { hasCapability, type DiffRequest, type SessionSummary } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
-import { OPEN_TABS } from "@/constants";
+import { NEW_SESSION, OPEN_TABS, UNTITLED_SESSION } from "@/constants";
 import { errorMessage, useController, useHost, useOnline } from "@/lib/host-context";
 import { usePresence } from "@/lib/presence";
 import { sessionState, STATE_DOT } from "@/lib/session-state";
@@ -23,6 +23,15 @@ export interface OpenDoc {
   /** The comparison its changes come from: the Diff list's scope (a commit, the last commit, uncommitted or the
       branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
   diff?: DiffRequest;
+  /** Where in it to open. */
+  at?: OpenAt;
+}
+
+/** What an open file is asked to show: its changes or itself, or a line (1-based); a new `n` asks again. */
+export interface OpenAt {
+  view?: "file" | "changes";
+  line?: number;
+  n: number;
 }
 
 export const docKey = (d: OpenDoc) => d.id;
@@ -31,6 +40,8 @@ const NO_SESSIONS: SessionSummary[] = [];
 
 /** The center tab of a worktree's terminals, beside its files' (whose keys are uuids). */
 export const TERMINAL_TAB = "terminal";
+/** The Editor's tab for the browser, beside its files'. */
+export const BROWSER_TAB = "browser";
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
@@ -149,7 +160,7 @@ export function CenterTabs({
             onClick={() => onSelectSession(null)}
           >
             <MessageSquare className="size-3.5 shrink-0" />
-            <span className="truncate">New session</span>
+            <span className="truncate">{NEW_SESSION}</span>
           </button>
         )}
         {!removed && (
@@ -157,8 +168,8 @@ export function CenterTabs({
             className="text-muted-foreground my-auto shrink-0"
             size="icon-sm"
             variant="ghost"
-            title={`New session (${hint("new-session")})`}
-            aria-label="New session"
+            title={`${NEW_SESSION} (${hint("new-session")})`}
+            aria-label={NEW_SESSION}
             onClick={() => onSelectSession(null)}
           >
             <Plus />
@@ -242,7 +253,7 @@ export function SessionTab({
   const progress = useHost((s) => hasCapability(s.connection.compat, "agent.progress"));
   const state = sessionState(session, view);
   const dot = STATE_DOT[state];
-  const label = session.title || "Untitled session";
+  const label = session.title || UNTITLED_SESSION;
   // While the agent works through a plan: its ring and tasks left of the total, as the Tasks button shows.
   const count = progress && state === "working" ? planCount(view) : null;
   const tasks = count && !count.done && !count.stopped ? count : null;
@@ -393,7 +404,7 @@ export function DeleteSession({
         }}
       >
         <p>
-          Delete <span className="font-medium">{session.title || "Untitled session"}</span>? Its conversation will no
+          Delete <span className="font-medium">{session.title || UNTITLED_SESSION}</span>? Its conversation will no
           longer be available.
         </p>
         {error && <p className="text-destructive">{error}</p>}

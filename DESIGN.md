@@ -1218,6 +1218,46 @@ scoped per surface, so one surface's `.row` never styles another's.
    right panel's tabs are 13px words 16px apart, the one shown medium over a
    2px underline, the Diff count in a small badge.
 
+### Editor
+
+A worktree has two views: Chat, and **Editor**, for people who read and change the code with the agent
+beside them. It is a view of one worktree, remembered per worktree on this computer, never a mode of the app. A
+worktree that is archived, or a read-only repository root, has no Editor.
+
+1. **The switch.** An outline button, `Editor`, at the end of the right panel's tabs; with the panel closed, at the
+   end of the center's bar. `Back to chat` takes the same corner. ⌥⌘E goes both ways. A switch or a resize never
+   remounts the chat or an open file: text typed in either, attached files, scroll and framed pages stay.
+2. **The composer never hides**, at any width. Everything else gives way to it.
+3. **Widths.** The code keeps at least 480.
+
+   | Room | Explorer | Conversation |
+   | --- | --- | --- |
+   | the code keeps 480 beside a conversation of 320 or more (from 1128 at the default Explorer) | docked | beside the code, up to 400 (320 to 560) |
+   | 900 up to that | docked, 264 (200 to 420) | the composer docks under the code |
+   | under 900 | a drawer from the rail | the composer docks under the code |
+
+4. **Rail**, 64px, `sidebar`: a 20px icon over an 11px name, so nothing has to be learned. Worktrees (the sidebar, as a
+   drawer), then Changes, Files and Search (a vertical tablist; the shown one pressed again folds the Explorer), then
+   Browser and Terminal, with Keys and Settings at the foot. Changes carries the count of files not marked viewed, said
+   in its name ("Changes, 3 files not viewed"); Browser a dot when an agent opened a page.
+5. **Explorer.** Changes is the Diff list with its scope, without a review of its own: a row opens the file in its
+   changes, and its round button marks it viewed (Space on the row). A file whose lines
+   change is no longer viewed, even if as many did (one that cannot be compared, after any change). A deleted file opens on its removed lines. Files is the Files list. Search lists matching lines by file; one opens the
+   file at that line, marked.
+6. **Files' bar**, 44px: back and forward through the files seen (⌘[ ⌘]), then a tab per open file and the browser's. A
+   dot marks typing not saved. Under the code, the terminals: folded to their 36px bar or open to 60% of the window's
+   height at most. A page an agent opens never takes the code's place.
+7. **The conversation** beside the code has its own bar: the worktree's sessions, New session, Hide conversation, Back
+   to chat. Docked, the composer is one line tall to start with its controls on that line, under one line that says what
+   the agent asks ("Needs you"), is doing ("Step 3 of 5"), or said last. That line opens the conversation over the code,
+   up to 420px; the composer does not move. Esc, a press in the code,
+   or opening a file closes it; Esc never answers a card while the conversation is open. Approval cards show over the
+   composer with the conversation closed.
+8. **Keyboard.** F6 and ⇧F6 go round the parts on screen; Esc in the Explorer or an idle composer goes back to the
+   code. Skip to code and Skip to composer are the first two stops. Rail, Explorer, Code, Conversation and Terminal are
+   named landmarks or regions, and the open file's name is the page's heading.
+9. Git's graph stays in the Chat view: ⌘⇧G goes there.
+
 ### Shortcuts
 
 Mac only. One registry (`lib/shortcuts.ts`) feeds the ⌘K palette rows, the ⌘/ sheet, the menu bar
@@ -1234,7 +1274,8 @@ shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 3. ⌘1–9 go to tab, ⌃Tab / ⌃⇧Tab, ⌘⌥↓ / ↑ worktree
 4. ⌘J jump to what needs you
 5. ⌘B sidebar, ⌘⌥B right panel
-6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal
+6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal. ⌥⌘E the Editor or chat; in the Editor also ⌘⇧F
+   search in files, ⌘[ / ⌘] back and forward, F6 / ⇧F6 next and previous area
 7. ⌘⇧A agents, ⌘. model picker, ⇧Tab mode, ⌘⇧L task list
 8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
 9. Esc stops the agent when the composer has focus and no approval card is open
@@ -1258,7 +1299,7 @@ the count said politely. While it is open it holds the app's other shortcuts.
 
 **⌘/ sheet.** Every shortcut in the registry, 1040 wide (`max-w-sheet`): a header with the title,
 a search field and the close button, then three columns of sections (Anywhere and Sessions and
-worktrees; Composer and Diff; Panels and Terminal). Each row is the label, its focus note in small
+worktrees; Composer, Diff and Editor; Panels and Terminal). Each row is the label, its focus note in small
 muted type ("In the terminal", "In the page: closes its tab") and its keys as `Kbd`. A footer says
 that shortcuts follow focus. ⌘/ toggles it and it takes the palette's place.
 
@@ -1994,3 +2035,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Mobile: the Sessions tab has no title or header +; its create button is a start row at the top of each view | User call on the phone: the large "Sessions" heading repeated the tab bar and the + in its corner was far from the thumb and from what it made. The switch now opens the page, and the first row of each list starts there: "New session in zwiim · fix-auth", or "New chat". It is the page's one accent. An empty view keeps the row and says what is missing in a quiet line, so there are never two create buttons. The "n working · n waiting" line under the title went with it: the sections and the switch's count say it. |
 | 2026-12-24 | Desktop: the agent's own modes, by its names | Ask/Plan/Auto hid real modes (Claude's Accept edits and Auto read Ask; Codex's Read-only and Auto review were unreachable; Gemini had none, and its yolo read Ask). The picker lists exactly what the agent offers; kind only styles the full-access warning. New chats no longer default to full access. Supersedes 2026-10-17 |
 | 2026-12-24 | Phone: the agent's own modes in a list sheet | A three-segment switch can't hold Claude Code's five or Codex's four modes; a list shows each by the agent's name and description. Only the agent's full-access mode asks first and turns the border amber; untagged modes (Gemini's yolo) carry no warning because the agent gave no kind |
+| 2026-12-27 | Desktop: Editor, a second view of a worktree; the composer never hides in it | Some people will not ship code they have not read, and a chat with a panel lets them see changes but not work in them. A view per worktree, not an app mode, so the rest of Zwiim stays as it is. Its button sits with Files, Diff, Git and Browser, where people already look for the code. An early mockup hid the composer behind a Chat button in narrow windows, and the user turned it down: driving the agent from the code is the point, so the composer docks under the code instead. A simpler, review-only version was turned down too: review aids are added to the editor, never in place of it |

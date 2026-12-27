@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, type DiffFile, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
 import { DiffPanel } from "@/panels/DiffPanel";
+import { RECHECK_EVERY_MS } from "@/panels/diff/viewed";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 const BASE = "3f9e1a2".padEnd(40, "b");
@@ -470,5 +471,63 @@ describe("review rows", () => {
   it("keeps the list in its own stacking context, under the header's menus", async () => {
     await mount(host([file("a.rs")]), <DiffPanel workspace={worktree()} review />);
     expect(screen.getByRole("list", { name: "Changes" }).parentElement!.className).toContain("isolate");
+  });
+
+  it("is not viewed once its lines change, though as many did", async () => {
+    let line = "seen";
+    const t = host([file("a.rs"), file("b.rs")]);
+    const diff = t.handlers["git.diff"]!;
+    t.handlers["git.diff"] = (p) => ({
+      ...(diff(p) as object),
+      ...(p.file ? { patch: `@@ -1 +1 @@\n-old\n+${p.file === "a.rs" ? line : "same"}\n` } : {}),
+    });
+    const ws = worktree();
+    await mount(t, <DiffPanel workspace={ws} place="editor" />);
+    const mark = (path: string) => screen.getByRole("button", { name: `Viewed: ${path}` });
+    for (const path of ["a.rs", "b.rs"]) fireEvent.click(mark(path));
+    await tick();
+    const changed = async () => {
+      await t.feedEvent("workspace.diff_changed", { workspace_id: ws.workspace_id });
+      await act(() => new Promise((done) => setTimeout(done, RECHECK_EVERY_MS + 20)));
+      await tick();
+    };
+    // Something else in the worktree changed: both still read as they did.
+    await changed();
+    expect([mark("a.rs"), mark("b.rs")].map((b) => b.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    // One line for another: the counts are the same, the code is not.
+    line = "rewritten";
+    await changed();
+    expect([mark("a.rs"), mark("b.rs")].map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+  });
+
+  it("drops a mark when the file changed while the mark was being read", async () => {
+    const t = host([file("a.rs")]);
+    const diff = t.handlers["git.diff"]!;
+    let answer = () => {};
+    t.handlers["git.diff"] = (p) => (p.file ? new Promise((done) => (answer = () => done(diff(p)))) : diff(p));
+    const ws = worktree();
+    await mount(t, <DiffPanel workspace={ws} place="editor" />);
+    const mark = () => screen.getByRole("button", { name: "Viewed: a.rs" });
+    fireEvent.click(mark());
+    await t.feedEvent("workspace.diff_changed", { workspace_id: ws.workspace_id });
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    await act(async () => answer());
+    await tick();
+    expect(mark().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("does not vouch for a file whose change cannot be read back", async () => {
+    const t = host([file("logo.png", { binary: true, additions: null, deletions: null })]);
+    const diff = t.handlers["git.diff"]!;
+    t.handlers["git.diff"] = (p) => ({ ...(diff(p) as object), ...(p.file ? { patch: null } : {}) });
+    const ws = worktree();
+    await mount(t, <DiffPanel workspace={ws} place="editor" />);
+    const mark = () => screen.getByRole("button", { name: "Viewed: logo.png" });
+    fireEvent.click(mark());
+    await tick();
+    expect(mark().getAttribute("aria-pressed")).toBe("true");
+    await t.feedEvent("workspace.diff_changed", { workspace_id: ws.workspace_id });
+    await act(() => new Promise((done) => setTimeout(done, RECHECK_EVERY_MS + 20)));
+    expect(mark().getAttribute("aria-pressed")).toBe("false");
   });
 });

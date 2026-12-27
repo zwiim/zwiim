@@ -6,13 +6,13 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { NEW_CHAT } from "@/constants";
+import { EDITOR_LABEL, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
 export type ShortcutScope = "app" | "composer" | "review" | "terminal";
 /** The sections of the ⌘/ sheet. */
-export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Terminal";
+export type ShortcutGroup = "Anywhere" | "Sessions and worktrees" | "Composer" | "Panels" | "Diff" | "Editor" | "Terminal";
 
 type TabNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -40,10 +40,12 @@ export type ShortcutId =
   | "jump"
   | "toggle-sidebar"
   | "toggle-panel"
+  | "toggle-editor"
   | "show-files"
   | "show-review"
   | "show-git"
   | "show-browser"
+  | "search-files"
   | "toggle-terminal"
   | "model-picker"
   | "cycle-mode"
@@ -56,6 +58,10 @@ export type ShortcutId =
   | "review-prev"
   | "review-viewed"
   | "review-open"
+  | "next-area"
+  | "prev-area"
+  | "go-back"
+  | "go-forward"
   | "terminal-find"
   | "terminal-clear";
 
@@ -146,7 +152,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: "new-session",
     combo: "Mod+N",
-    label: "New session",
+    label: NEW_SESSION,
     group: "Sessions and worktrees",
     scope: "app",
   },
@@ -245,6 +251,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     scope: "app",
   },
   {
+    id: "toggle-editor",
+    combo: "Mod+Alt+E",
+    label: `${EDITOR_LABEL} or chat`,
+    group: "Panels",
+    scope: "app",
+  },
+  {
     id: "show-files",
     combo: "Mod+Shift+E",
     label: "Files",
@@ -271,6 +284,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Browser",
     group: "Panels",
     scope: "app",
+  },
+  {
+    id: "search-files",
+    combo: "Mod+Shift+F",
+    label: SEARCH_IN_FILES,
+    group: "Panels",
+    scope: "app",
+    note: "In the Editor",
   },
   {
     id: "toggle-terminal",
@@ -360,6 +381,36 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Open the file",
     group: "Diff",
     scope: "review",
+  },
+  {
+    id: "next-area",
+    combo: "F6",
+    label: "Next area",
+    group: "Editor",
+    scope: "app",
+  },
+  {
+    id: "prev-area",
+    combo: "Shift+F6",
+    label: "Previous area",
+    group: "Editor",
+    scope: "app",
+  },
+  {
+    id: "go-back",
+    combo: "Mod+[",
+    label: "Go back",
+    group: "Editor",
+    scope: "app",
+    note: "In the page: its history",
+  },
+  {
+    id: "go-forward",
+    combo: "Mod+]",
+    label: "Go forward",
+    group: "Editor",
+    scope: "app",
+    note: "In the page: its history",
   },
   // A focused terminal reads these from its own key handler (it keeps ⌘K, `terminalKeeps`).
   {
@@ -654,6 +705,7 @@ export const MENU_BAR: readonly { title: string; items: readonly (ShortcutId | "
       "show-chats",
       "toggle-sidebar",
       "toggle-panel",
+      "toggle-editor",
       "show-files",
       "show-review",
       "show-git",

@@ -78,3 +78,23 @@ export const CONNECTORS_NOT_ALLOWED_ANYWHERE = "Not allowed anywhere yet";
 export const CONNECTORS_EVERY_WORKSPACE_AND_CHATS = "All workspaces and chats";
 export const CONNECTORS_CHATS_RULE = "Chats use the connectors that are on for every workspace.";
 export const CONNECTORS_AGENTS_IN_CHATS = "Agents in chats and every workspace";
+
+/** The view of a worktree around its code. */
+export const EDITOR_LABEL = "Editor";
+/** The Editor's code area, and its strip of the worktree's sessions. */
+export const CODE_LABEL = "Code";
+export const SESSIONS_LABEL = "Sessions";
+/** The Editor's side pane and the tools that fill it, as the rail and the pane name them. */
+export const EXPLORER_LABEL = "Explorer";
+export const EXPLORER_PANE = "editor-explorer";
+export const SEARCH_IN_FILES = "Search in files";
+
+/** What starting a session is called, and one with no title. */
+export const NEW_SESSION = "New session";
+export const UNTITLED_SESSION = "Untitled session";
+
+/** Every edge that sizes a column or the terminals says this. */
+export const DRAG_TO_RESIZE = "Drag to resize";
+/** How far one arrow key moves the terminals' edge, and the height of their folded bar. */
+export const TERMINAL_STEP = 0.05;
+export const TERMINAL_BAR = "2.25rem";

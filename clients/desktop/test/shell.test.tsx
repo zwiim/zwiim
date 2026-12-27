@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_CAPABILITIES,
   CLIENT_REVISION,
-  HostClient,
-  HostController,
   ZwiimClientError,
   type SidebarEntry,
   type WorkspaceInfo,
@@ -13,7 +11,7 @@ import {
 } from "@zwiim/sdk";
 import { Workbench } from "@/App";
 import { bootHost, type BootPhase } from "@/lib/boot";
-import type { DesktopUpdateStatus, DiscoveredHost, NativeBridge } from "@/lib/bridge";
+import type { DesktopUpdateStatus, NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { platform } from "@/lib/platform";
 import { rememberSelection } from "@/lib/prefs";
@@ -25,6 +23,7 @@ import { BLIP_MS } from "@/panels/launch/ConnectionStrip";
 import { DESKTOP_CHECK_MS, UpdateCard, useUpdates } from "@/panels/UpdateCard";
 import pkg from "../package.json";
 import { FakeTransport, hostHello, tick } from "./fakes";
+import { bridge, host, mount, workbenchHost, ws } from "./workbench";
 
 // jsdom cannot render xterm; only the terminal list matters here.
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
@@ -38,46 +37,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-const host: DiscoveredHost = { host_id: "h1", url: "http://127.0.0.1:1", token: "t", pid: 7, running: true };
-
-function bridge(overrides: Partial<NativeBridge> = {}): NativeBridge {
-  return {
-    discover: vi.fn(async () => host),
-    startHost: vi.fn(async () => {}),
-    pickFolder: vi.fn(async () => null),
-    accountStatus: vi.fn(async () => ({ available: false, account: null })),
-    signIn: vi.fn(async () => ({ user_id: "u1", email: "me@example.com" })),
-    cancelSignIn: vi.fn(async () => {}),
-    signOut: vi.fn(async () => {}),
-    ...overrides,
-  };
-}
-
-const ws = (id: string): WorkspaceInfo => ({
-  workspace_id: id,
-  name: `repo-${id}`,
-  alias: null,
-  kind: "root",
-  parent_workspace_id: null,
-  branch: "main",
-  base_branch: null,
-  base_commit: null,
-  removed: false,
-  checkout_kept: false,
-  is_git_repo: true,
-  display_path: null,
-});
-
-async function mount(t: FakeTransport, ui: React.ReactNode) {
-  const client = new HostClient({ transport: t, random: () => 0.5 });
-  const controller = new HostController(client);
-  client.start();
-  await tick();
-  render(<HostProvider value={controller}>{ui}</HostProvider>);
-  await tick();
-  return controller;
-}
 
 describe("compatibility", () => {
   it("introduces this app, and blocks a host that needs a newer one", async () => {
@@ -424,39 +383,6 @@ describe("agent picker", () => {
 });
 
 describe("workbench", () => {
-  /** Root workspaces a click selects: a Host from before publishing (a root's click opens a worktree since, in publish.test). */
-  function workbenchHost() {
-    const t = new FakeTransport();
-    t.handlers["host.hello"] = () =>
-      hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.publish") });
-    t.handlers["workspace.list"] = () => [ws("w1"), ws("w2")];
-    t.handlers["session.list"] = (p) =>
-      p.workspace_id === "w2"
-        ? [
-            {
-              session_id: "s9",
-              workspace_id: null,
-              title: "old task",
-              agent: "claude_code",
-              status: "pending_review",
-              live: false,
-              created_at: "",
-              updated_at: "",
-            },
-          ]
-        : [];
-    t.handlers["workspace.tree"] = () => [{ name: "a.txt", path: "a.txt", kind: "file" }];
-    t.handlers["files.read"] = (p) => ({
-      path: p.path,
-      content: "hello from a",
-      etag: "e",
-      truncated: false,
-      binary: false,
-      size: 12,
-    });
-    return t;
-  }
-
   it("shows the session, workspace views and terminal side by side", async () => {
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);

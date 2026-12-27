@@ -3,6 +3,7 @@
 // the chats to pick up again, and the keys worth knowing. It replaces "No
 // worktree open".
 
+import { NEW_SESSION, UNTITLED_SESSION } from "@/constants";
 import { useMemo } from "react";
 import type { WorkspaceInfo } from "@zwiim/sdk";
 import { Kbd } from "@/components/ui/kbd";
@@ -16,7 +17,7 @@ import { worktreeLabel } from "@/panels/Sidebar";
 const RECENT_CHATS = 3;
 
 const KEYS: { id: ShortcutId; label: string }[] = [
-  { id: "new-session", label: "New session" },
+  { id: "new-session", label: NEW_SESSION },
   { id: "palette", label: "Commands" },
   { id: "open-file", label: "Open a file" },
   { id: "settings", label: "Settings" },
@@ -63,7 +64,7 @@ export function Home({
                 onClick={() => onOpenChat(w.workspace_id, s.session_id)}
               >
                 <span className="text-muted-foreground w-28 shrink-0 truncate font-mono text-xs">{worktreeLabel(w)}</span>
-                <span className="min-w-0 flex-1 truncate">{s.title || "Untitled session"}</span>
+                <span className="min-w-0 flex-1 truncate">{s.title || UNTITLED_SESSION}</span>
                 <span className="text-muted-foreground shrink-0 text-xs">{relativeTime(s.updated_at)}</span>
               </button>
             ))}
