@@ -1,6 +1,7 @@
 // Driving the agent from the code: what it is told about selected lines.
 import { describe, expect, it } from "vitest";
 import { QUOTED_CHARS } from "@/constants";
+import { rebase } from "@/panels/editor/drive/merge";
 import { linesText, reference, type Lines } from "@/panels/editor/drive/lines";
 
 const row = (kind: "ctx" | "add" | "del") => (text: string) => ({ kind, text });
@@ -37,4 +38,18 @@ describe("selected lines, as the agent gets them", () => {
       "Why?\n\n`a.ts`, lines 1–5000. Too long to quote: read them in the file.",
     );
   });
+});
+
+describe("a change moved onto a newer text", () => {
+  it.each<[string, string, string, string, string | null]>([
+    ["changed elsewhere", "a\nb\nc\nd\n", "a\nB\nc\nd\n", "a\nb\nc\nD\n", "a\nB\nc\nD\n"],
+    ["lines put in above", "a\nb\n", "a\nB\n", "x\ny\na\nb\n", "x\ny\na\nB\n"],
+    ["the same line", "a\nb\n", "a\nB\n", "a\nX\n", null],
+    ["lines put in at one place", "a\n", "a\nx\n", "a\ny\n", null],
+    ["the very same change", "a\nb\n", "a\nB\n", "a\nB\n", "a\nB\n"],
+    ["nothing changed since", "a\nb", "A\nb", "a\nb", "A\nb"],
+    ["the last newline", "a\nb", "a\nb\n", "A\nx\nb", "A\nx\nb\n"],
+    ["Windows line endings", "a\r\nb\r\nc\r\n", "A\r\nb\r\nc\r\n", "a\r\nb\r\nC\r\n", "A\r\nb\r\nC\r\n"],
+    ["an emptied file", "", "a\n", "", "a\n"],
+  ])("%s", (_, base, mine, theirs, out) => expect(rebase(base, mine, theirs)).toBe(out));
 });
