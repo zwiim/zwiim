@@ -304,3 +304,77 @@ describe("file viewer", () => {
     expect(onAddToChat).toHaveBeenCalledWith("a.txt");
   });
 });
+
+describe("a file opened somewhere in particular", () => {
+  const diffOf = (t: FakeTransport, change: string, patch: string | null) => {
+    t.handlers["git.diff"] = () => ({
+      base_commit: null,
+      truncated: false,
+      files: [{ path: "a.txt", change, additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+      patch,
+      whole_file: true,
+    });
+  };
+
+  it("opens in its changes, with File one press away", async () => {
+    const { t } = textHost("a.txt", "new\n", { git: true });
+    diffOf(t, "modified", "@@ -1 +1 @@\n-old\n+new\n");
+    const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ view: "changes", n: 1 }} />);
+    expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
+    fireEvent.click(screen.getByRole("radio", { name: "File" }));
+    expect(screen.queryByTestId("file-changes-view")).toBeNull();
+    c.dispose();
+  });
+
+  it("opens at a line: marked, and scrolled to", async () => {
+    const scrolled: (string | null)[] = [];
+    const had = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function () {
+      scrolled.push(this.textContent);
+    };
+    try {
+      const { t } = textHost("a.txt", "one\ntwo\nthree\n");
+      const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ line: 2, n: 1 }} />);
+      expect(lines()[1]!.getAttribute("aria-current")).toBe("true");
+      expect(lines().filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
+      expect(scrolled).toEqual(["two"]);
+      c.dispose();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = had;
+    }
+  });
+
+  it("opens a Markdown file at a line in its source", async () => {
+    const { t } = textHost("a.md", "# One\n\ntwo\n");
+    const c = await mount(t, <FileView workspaceId="w1" path="a.md" at={{ line: 3, n: 1 }} />);
+    expect(lines()[2]!.getAttribute("aria-current")).toBe("true");
+    c.dispose();
+  });
+
+  it("shows a deleted file's removed lines, and no error", async () => {
+    const { t } = textHost("a.txt", "");
+    const gone = () => {
+      throw new ZwiimClientError("not_found", "No such file.", 404);
+    };
+    t.handlers["workspace.list"] = () => [W];
+    t.handlers["files.read"] = gone;
+    diffOf(t, "deleted", "@@ -1 +0,0 @@\n-old a.txt\n");
+    const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ view: "changes", n: 1 }} />);
+    expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.txt");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/No such file/)).toBeNull();
+    c.dispose();
+  });
+
+  it("says so when a deleted file's lines cannot be listed", async () => {
+    const { t } = textHost("a.txt", "");
+    t.handlers["workspace.list"] = () => [W];
+    t.handlers["files.read"] = () => {
+      throw new ZwiimClientError("not_found", "No such file.", 404);
+    };
+    diffOf(t, "deleted", null);
+    const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ view: "changes", n: 1 }} />);
+    expect(screen.getByText("This file was deleted. Its lines can't be shown here.")).toBeTruthy();
+    c.dispose();
+  });
+});

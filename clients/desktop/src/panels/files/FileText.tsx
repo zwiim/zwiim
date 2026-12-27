@@ -86,6 +86,7 @@ export function FileText({
   flash,
   onChange,
   onCaret,
+  goTo,
   onDoubleClick,
 }: {
   text: string;
@@ -101,6 +102,8 @@ export function FileText({
   onChange?(text: string): void;
   /** Where the caret is, 1-based, as it moves. */
   onCaret?(line: number, column: number): void;
+  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
+  goTo?: { line: number; n: number };
   onDoubleClick?(): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -137,6 +140,10 @@ export function FileText({
   useEffect(() => {
     box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [matches, current]);
+  useEffect(() => {
+    if (goTo) box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo?.n, goTo?.line]);
   // Set through the element, not as a child, so the text is in the page once.
   const area = useRef<HTMLTextAreaElement>(null);
   const typed = useMemo(() => (onChange ? text.replace(/\r\n/g, "\n") : ""), [onChange, text]);
@@ -198,6 +205,7 @@ export function FileText({
                   key={flash?.has(i) ? `${i}:${flashKey}` : i}
                   text={line.text}
                   colors={colors}
+                  here={goTo?.line === i + 1}
                   className={cn(
                     "px-3",
                     tint && changes?.added.has(i) && "bg-add",
@@ -284,16 +292,19 @@ export function lineColorer(tokens: ThemedToken[][] | null): (i: number, line: s
 const FileLine = memo(function FileLine({
   text,
   colors,
+  here,
   className,
   children,
 }: {
   text: string;
   colors: ThemedToken[] | null;
+  /** The line that was gone to. */
+  here: boolean;
   className: string;
   children?: React.ReactNode;
 }) {
   return (
-    <div className={className} data-line>
+    <div className={cn(className, here && "bg-accent")} aria-current={here || undefined} data-line>
       {children ?? (colors && text ? <TokenLine tokens={colors} /> : text || " ")}
     </div>
   );

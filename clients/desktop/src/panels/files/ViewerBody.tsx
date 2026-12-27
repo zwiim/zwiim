@@ -135,6 +135,7 @@ export function TextBody({
     current: number;
     onChange?(text: string): void;
     onCaret(line: number, col: number): void;
+    goTo?: { line: number; n: number };
   };
   /** Double-click starts editing; null while editing or when it can't be edited. */
   editable: (() => void) | null;

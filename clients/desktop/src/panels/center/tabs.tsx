@@ -23,6 +23,15 @@ export interface OpenDoc {
   /** The comparison its changes come from: the Diff list's scope (a commit, the last commit, uncommitted or the
       branch) and whitespace choice. The last ask wins, so a file opened from two scopes never shows a stale one. */
   diff?: DiffRequest;
+  /** Where in it to open. */
+  at?: OpenAt;
+}
+
+/** What an open file is asked to show: its changes or itself, or a line (1-based); a new `n` asks again. */
+export interface OpenAt {
+  view?: "file" | "changes";
+  line?: number;
+  n: number;
 }
 
 export const docKey = (d: OpenDoc) => d.id;

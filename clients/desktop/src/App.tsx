@@ -721,7 +721,8 @@ export function Workbench({
   function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
     const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
     if (open) {
-      if (doc.diff) setDocs((all) => all.map((d) => (d === open ? { ...d, diff: doc.diff } : d)));
+      if (doc.diff || doc.at)
+        setDocs((all) => all.map((d) => (d === open ? { ...d, diff: doc.diff ?? d.diff, at: doc.at ?? d.at } : d)));
       return setActiveDoc(docKey(open));
     }
     const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
@@ -1419,6 +1420,7 @@ export function Workbench({
                         workspaceId={d.workspaceId}
                         path={d.path}
                         changesFrom={d.diff}
+                        at={d.at}
                         active={current === d}
                         onDirty={onDirty}
                         onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}

@@ -26,6 +26,7 @@ import { isModKey } from "@/lib/platform";
 import { diffLayout, markdownStyle } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { usePref } from "@/lib/use-pref";
+import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
@@ -46,6 +47,9 @@ import { PreviewBody, TextBody } from "./ViewerBody";
 import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
+
+/** What a file with no lines of its own hands the text body. */
+const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
 
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
@@ -73,6 +77,7 @@ export function FileView({
   actions,
   startEditing = false,
   changesFrom,
+  at: openAt,
   onStopEditing,
   onDirty,
   onReveal,
@@ -89,6 +94,8 @@ export function FileView({
   startEditing?: boolean;
   /** The comparison its changes come from (the Diff list's scope); the branch's by default. */
   changesFrom?: DiffRequest;
+  /** Where to open it. Typing under way stays as it is. */
+  at?: OpenAt;
   /** Done leaves editing through this, rather than staying in the viewer. */
   onStopEditing?(): void;
   /** Whether there are unsaved edits, as that changes. */
@@ -105,7 +112,7 @@ export function FileView({
   const [openError, setOpenError] = useState<string | null>(null);
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const markdownFile = isMarkdown(path);
-  const [md, setMd] = useState<"preview" | "source" | "split">("preview");
+  const [md, setMd] = useState<"preview" | "source" | "split">(openAt?.line ? "source" : "preview");
   // A CSV/TSV being edited: the table, and the text and etag it was read at.
   const [sheetEdit, setSheetEdit] = useState<{ table: DelimitedTable; source: string; etag: string } | null>(null);
   // Typing is on; `textEdit` holds what was typed, once it differs from the file.
@@ -117,7 +124,7 @@ export function FileView({
   const [savedOnce, setSavedOnce] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [wholeLarge, setWholeLarge] = useState(false);
-  const [view, setView] = useState<"file" | "changes">("file");
+  const [view, setView] = useState<"file" | "changes">(openAt?.view ?? "file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
@@ -147,6 +154,7 @@ export function FileView({
   });
 
   // What changed in the file, for its change bars and the Changes view: on the branch, or as the review compared it.
+  // Null until it is known; a comparison that failed names no file.
   const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null } | null>(null);
   const scopeKey = changesFrom ? JSON.stringify(changesFrom) : "";
   // A commit's change (one commit, or the last) ends at that commit, not at the working copy, so it shows as its
@@ -157,13 +165,24 @@ export function FileView({
     let live = true;
     controller.loadDiff(workspaceId, path, changesFrom ?? {}).then(
       (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null }),
-      () => live && setDiff(null),
+      () => live && setDiff({ file: null, patch: null }),
     );
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller, workspaceId, path, isGitRepo, kind, given, revision, scopeKey]);
+
+  // Asked again for a file already open.
+  const askedAt = useRef(openAt?.n);
+  useEffect(() => {
+    if (!openAt || openAt.n === askedAt.current) return;
+    askedAt.current = openAt.n;
+    if (editing || sheetEdit) return;
+    setView(openAt.view ?? "file");
+    if (openAt.line) setMd("source");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openAt]);
 
   async function openElsewhere() {
     setOpening(true);
@@ -206,6 +225,8 @@ export function FileView({
   const sheet = shown && "sheets" in shown ? shown.sheets[0] : undefined;
   const sheetEditable = !!delimiter && !!sheet && !sheet.truncated && canWrite;
   const read = shown && "text" in shown ? shown.text : null;
+  // Gone from disk: all there is to show is what its change removed.
+  const gone = !read && !!failure && diff?.file?.change === "deleted" ? diff : null;
   const markdown = markdownFile && !!read;
   // Each line is a row on the page: past the caps only the start shows, read only.
   const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
@@ -427,21 +448,26 @@ export function FileView({
           : inEdit
             ? "Editing · no changes yet"
             : null;
-  const changed = !given && diff?.file && read ? diff.file : null;
+  const changed = !given && diff?.file && (read || gone) ? diff.file : null;
   const { comparing } = conflictActions;
   const compareLines = useMemo(
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  const changesLines = useMemo(
-    () =>
-      view === "changes" && diff?.file && read
-        ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
-        : null,
-    [view, diff, read, pastImage],
-  );
+  const changesLines = useMemo(() => {
+    if (gone) return fullFile(gone.patch, null);
+    return view === "changes" && diff?.file && read
+      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : read.content)
+      : null;
+  }, [view, diff, read, gone, pastImage]);
 
   const body = () => {
+    if (gone && changesLines?.length)
+      return <TextBody path={path} text="" layout={layout} compare={null} changes={changesLines} markdown={null} book={false} lines={NO_LINES} editable={null} />;
+    if (gone)
+      return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
+    // It may be gone because it was deleted: that is known once its change is.
+    if (failure && openAt?.view === "changes" && isGitRepo && kind === "text" && !diff) return <PreviewLoading />;
     const preview_ = PreviewBody({
       workspaceId,
       path,
@@ -482,6 +508,7 @@ export function FileView({
           current: at(find, matches.length),
           onChange: typing ? (v) => edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v) : undefined,
           onCaret: (line, col) => setCaret({ line, col }),
+          goTo: openAt?.line ? { line: openAt.line, n: openAt.n } : undefined,
         }}
         editable={editable && !inEdit ? startEdit : null}
       />
@@ -498,7 +525,7 @@ export function FileView({
         {changed && !inEdit && (
           <>
             <ChangeChip letter={LETTER[changed.change]} additions={changed.additions} deletions={changed.deletions} />
-            {!markdown && (
+            {!gone && (!markdown || view === "changes") && (
               <SegmentedControl
                 label="Show"
                 value={view}
