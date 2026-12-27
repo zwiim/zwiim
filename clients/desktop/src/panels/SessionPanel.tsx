@@ -68,6 +68,7 @@ import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
 import { ChatCards } from "./agent-ui/AgentUiCard";
 import { mergeCards, placeCards } from "./connector-ui/cards";
 import { prefersReducedMotion } from "@/lib/motion";
+import { answerRequest, clearReceipts, useAnswers } from "@/lib/answers";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
 import { hint, matches, shortcut, useShortcut } from "@/lib/shortcuts";
@@ -120,7 +121,7 @@ import {
   type KeptState,
 } from "./Transcript";
 import { FoldAllContext, type FoldAll } from "./activity/TurnFold";
-import { receiptOf, ReceiptLine, type Receipt } from "./activity/Receipt";
+import { ReceiptLine } from "./activity/Receipt";
 
 const UNAVAILABLE: Record<string, string> = {
   not_installed: "not installed",
@@ -782,7 +783,7 @@ function OpenSession({
   const [kept] = useState<KeptState>(() => new Map());
   // What the person answered the agent's approvals with, this turn: a line each in the live chat,
   // never saved, so a reload shows none.
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const { receipts, sent: answered } = useAnswers(sessionId);
   // ⌥-click on a turn's line folds or opens every turn, kept while the session is open.
   const [foldAllState, setFoldAll] = useState<FoldAll["state"]>(null);
   const foldAll = useMemo<FoldAll>(
@@ -800,9 +801,9 @@ function OpenSession({
     const id = liveSent?.message_id;
     if (!id || id === receiptTurn.current) return;
     receiptTurn.current = id;
-    setReceipts([]);
+    clearReceipts(controller, sessionId);
   }, [liveSent?.message_id]);
-  useEffect(() => setReceipts([]), [sessionId]);
+  useEffect(() => () => clearReceipts(controller, sessionId), [controller, sessionId]);
   const settledSent = view?.settled?.userMessage ?? null;
   const before = useMemo(
     () => (history ? historyBefore(history, [liveSent, settledSent]) : NO_TURNS),
@@ -992,18 +993,11 @@ function OpenSession({
       <RequestCard
         key={view.pendingRequest.request_id}
         request={view.pendingRequest}
-        disabled={!online}
+        disabled={!online || answered === view.pendingRequest.request_id}
         handOff={handOff}
         onAnswer={async (answer) => {
-          const request = view.pendingRequest!;
-          const result = await controller.client.request("session.respond", {
-            session_id: sessionId,
-            request_id: request.request_id,
-            ...answer,
-          });
-          const receipt = receiptOf(request, answer);
-          if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
-          if (result.session_id) onSessionStarted(result.session_id);
+          const started = await answerRequest(controller, sessionId, view.pendingRequest!, answer);
+          if (started) onSessionStarted(started);
         }}
       />
     </div>
