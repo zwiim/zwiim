@@ -6,7 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { EDITOR_LABEL, NEW_CHAT } from "@/constants";
+import { EDITOR_LABEL, NEW_CHAT, SEARCH_IN_FILES } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
@@ -45,6 +45,7 @@ export type ShortcutId =
   | "show-review"
   | "show-git"
   | "show-browser"
+  | "search-files"
   | "toggle-terminal"
   | "model-picker"
   | "cycle-mode"
@@ -279,6 +280,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: "Browser",
     group: "Panels",
     scope: "app",
+  },
+  {
+    id: "search-files",
+    combo: "Mod+Shift+F",
+    label: SEARCH_IN_FILES,
+    group: "Panels",
+    scope: "app",
+    note: "In the Editor",
   },
   {
     id: "toggle-terminal",

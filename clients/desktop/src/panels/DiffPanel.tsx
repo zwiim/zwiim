@@ -83,6 +83,10 @@ export function DiffPanel({
   focus = null,
   onOpenFile,
   onMissing,
+  place = "panel",
+  showing = null,
+  onUnviewed,
+  paused = false,
 }: {
   workspace: WorkspaceInfo;
   /** How many files changed, once known; null while loading or with no Git. */
@@ -98,6 +102,14 @@ export function DiffPanel({
   onOpenFile?(path: string, diff: DiffRequest): void;
   /** `focus` named a file with no changes here. */
   onMissing?(path: string): void;
+  /** In the Editor's Explorer files are read in the code area: the list marks them viewed, and has no review of its own. */
+  place?: "panel" | "editor";
+  /** The file open beside the list, to mark in it. */
+  showing?: string | null;
+  /** How many files are not marked viewed, once known; null while loading or with no Git. */
+  onUnviewed?(n: number | null): void;
+  /** Out of view behind another list of the same changes: nothing is asked of the Host. */
+  paused?: boolean;
 }) {
   const controller = useController();
   const workspaceId = workspace.workspace_id;
@@ -125,6 +137,8 @@ export function DiffPanel({
   useEffect(() => {
     onCount?.(count === null ? null : { count, truncated });
   }, [onCount, count, truncated]);
+  const unviewed = count === null ? null : files.filter((f) => !viewed.has(f)).length;
+  useEffect(() => onUnviewed?.(unviewed), [onUnviewed, unviewed]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const canDiscard =
@@ -185,7 +199,7 @@ export function DiffPanel({
   const hiddenAt = useRef(0);
   useEffect(() => {
     // A plain folder has no diff: Git is never asked.
-    if (!isRepo) return;
+    if (!isRepo || paused) return;
     if (active) {
       void refresh();
       return;
@@ -197,7 +211,7 @@ export function DiffPanel({
       void refresh(false);
     }, wait);
     return () => clearTimeout(timer);
-  }, [refresh, revision, isRepo, active]);
+  }, [refresh, revision, isRepo, active, paused]);
 
   // A file asked for from outside: reviewed here, or handed back once the list shows it has no changes.
   const focusN = focus?.n ?? 0;
@@ -274,18 +288,20 @@ export function DiffPanel({
               Review selected ({chosen.length})
             </Button>
           )}
-          <Button
-            size="xs"
-            variant="secondary"
-            title="Review every change in one place"
-            disabled={files.length === 0}
-            onClick={() => {
-              setOnly(null);
-              onReview?.(true);
-            }}
-          >
-            Review all
-          </Button>
+          {place === "panel" && (
+            <Button
+              size="xs"
+              variant="secondary"
+              title="Review every change in one place"
+              disabled={files.length === 0}
+              onClick={() => {
+                setOnly(null);
+                onReview?.(true);
+              }}
+            >
+              Review all
+            </Button>
+          )}
           {refreshButton}
         </PanelToolbar>
         {error && (
@@ -324,6 +340,8 @@ export function DiffPanel({
             }}
             onOpenFile={openFile}
             onDiscard={canDiscard ? (paths, kind) => setDiscarding({ paths, kind }) : undefined}
+            onViewed={place === "editor" ? (file, on) => viewed.set([file], on) : undefined}
+            showing={showing}
           />
           {diff?.truncated && <p className="text-muted-foreground p-2 text-xs">More files changed than can be listed.</p>}
         </section>

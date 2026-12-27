@@ -85,3 +85,7 @@ export const BACK_TO_CHAT = "Back to chat";
 /** The Editor's strip of open files, and its strip of the worktree's sessions. */
 export const OPEN_FILES = "Open files";
 export const SESSIONS_LABEL = "Sessions";
+/** The Editor's side pane and the tools that fill it, as the rail and the pane name them. */
+export const EXPLORER_LABEL = "Explorer";
+export const EXPLORER_PANE = "editor-explorer";
+export const SEARCH_IN_FILES = "Search in files";

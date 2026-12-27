@@ -116,7 +116,9 @@ import { ChatsCenter } from "@/panels/chats/ChatsCenter";
 import { MoveDialog } from "@/panels/chats/MoveDialog";
 import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 import { ChatHead } from "@/panels/editor/ChatHead";
+import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
+import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
 import { SwitchView } from "@/panels/editor/SwitchView";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -458,6 +460,8 @@ export function Workbench({
   const [showChange, setShowChange] = useState<{ workspaceId: string; path: string; n: number } | null>(null);
   /** The panel's Diff tab asked for, open (the palette's review suggestion); a new `n` shows it again. */
   const [showReview, setShowReview] = useState<{ workspaceId: string; n: number } | null>(null);
+  /** The panel's Git tab asked for, open (from the Editor, which has none); a new `n` shows it again. */
+  const [showGit, setShowGit] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -525,6 +529,7 @@ export function Workbench({
     setReveal(kept);
     setShowChange(kept);
     setShowReview(kept);
+    setShowGit(kept);
   }, [workspaceId]);
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
@@ -542,6 +547,47 @@ export function Workbench({
   useEffect(() => rememberEditorLayout(editorSize), [editorSize]);
   const editor = editorMode({ window: windowWidth, ...editorSize });
   const beside = editing && editor.chat === "side";
+  /** What the Explorer shows, and whether it is open as a drawer (in a window with no column for it). */
+  const [tool, setTool] = useState<Tool>("changes");
+  const [explorerDrawer, setExplorerDrawer] = useState(false);
+  useEffect(() => setExplorerDrawer(false), [workspaceId, editing, editor.explorer]);
+  const explorerDocked = editor.explorer === "docked";
+  const explorerShown = explorerDocked ? !editorSize.explorerHidden : explorerDrawer;
+  function showExplorer(on: boolean) {
+    if (explorerDocked) return setEditorSize((l) => (l.explorerHidden === !on ? l : { ...l, explorerHidden: !on }));
+    setExplorerDrawer(on);
+    if (on) setSideDrawer(false);
+  }
+  const [searchAsk, setSearchAsk] = useState(0);
+  /** Show a tool in the Explorer; the one that shows already folds it. */
+  function showTool(t: Tool) {
+    if (explorerShown && tool === t) return showExplorer(false);
+    setTool(t);
+    showExplorer(true);
+  }
+  const canSearch = useHost((s) => hasCapability(s.connection.compat, "files.search"));
+  useShortcut("show-files", () => showTool("files"), editing);
+  useShortcut("show-review", () => showTool("changes"), editing);
+  useShortcut(
+    "search-files",
+    () => {
+      setTool("search");
+      showExplorer(true);
+      setSearchAsk((n) => n + 1);
+    },
+    editing && canSearch,
+  );
+  // The Git graph is the Chat view's: the key goes there.
+  useShortcut(
+    "show-git",
+    () => {
+      setEditing(false, "key");
+      setShowGit((g) => ({ workspaceId: workspaceId!, n: (g?.n ?? 0) + 1 }));
+    },
+    editing,
+  );
+  /** Changed files not marked viewed, for the rail. */
+  const [unviewed, setUnviewed] = useState<number | null>(null);
   /** The conversation is open over the code (it has no column beside it). */
   const [convoOpen, setConvoOpen] = useState(false);
   useEffect(() => setConvoOpen(false), [workspaceId, editing, beside]);
@@ -569,6 +615,7 @@ export function Workbench({
     setReveal(null);
     setShowChange(null);
     setShowReview(null);
+    setShowGit(null);
     setSideDrawer(false);
     setPanelDrawer(false);
     // Back to chat shows the chat; the Editor remembers its file.
@@ -715,6 +762,16 @@ export function Workbench({
     setWorkspaceId(id);
     setSessionId(keep ? (last ?? null) : (sessions[0]?.session_id ?? null));
     setActiveDoc(null);
+  }
+
+  const opens = useRef(0);
+  /** Open a file from the Editor: in its changes or at a line, when asked. A drawer it was picked in is done with. */
+  function openInEditor(path: string, from: OpenFrom = {}) {
+    const { diff, view, line } = from;
+    openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, n: ++opens.current } : undefined });
+    if (!explorerDrawer) return;
+    center.current?.focus();
+    setExplorerDrawer(false);
   }
 
   /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
@@ -889,7 +946,8 @@ export function Workbench({
 
   // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
   const sidebarMode: SideMode = editing ? "overlay" : mode.sidebar;
-  const menu = sidebarMode === "overlay" && (
+  // The Editor's rail opens the worktrees itself.
+  const menu = !editing && sidebarMode === "overlay" && (
     <Button
       className="text-muted-foreground my-auto shrink-0"
       size="icon-sm"
@@ -1123,7 +1181,11 @@ export function Workbench({
           onOpenSetting={setSettings}
           onOpenReview={
             workspace && !readOnly && workspace.is_git_repo
-              ? () => setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }))
+              ? () => {
+                  if (!editing) return setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }));
+                  setTool("changes");
+                  showExplorer(true);
+                }
               : undefined
           }
           onAsk={ask}
@@ -1195,6 +1257,41 @@ export function Workbench({
             }
           />
         </main>
+      )}
+      {editing && (
+        <EditorRail
+          tool={tool}
+          explorerShown={explorerShown}
+          search={canSearch}
+          unviewed={unviewed}
+          onTool={(t, how) => {
+            if (how === "press") return showTool(t);
+            if (!explorerDocked) return;
+            setTool(t);
+            showExplorer(true);
+          }}
+          onWorktrees={() => openSideDrawer(true)}
+          onShortcuts={() => runCommand("shortcut-sheet")}
+          onSettings={() => setSettings({ tab: "general" })}
+        />
+      )}
+      {editing && (
+        <Explorer
+          key={workspace.workspace_id}
+          workspace={workspace}
+          tool={tool}
+          mode={editor.explorer}
+          shown={explorerShown}
+          width={editorSize.explorer}
+          searchAsk={searchAsk}
+          showing={current}
+          reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
+          onOpen={openInEditor}
+          onUnviewed={setUnviewed}
+          onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
+          onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
+          onClose={() => setExplorerDrawer(false)}
+        />
       )}
       {/* Hidden, not unmounted, behind the canvas: open files keep typing not yet saved. */}
       <main
@@ -1274,7 +1371,6 @@ export function Workbench({
                   unsaved={unsaved}
                   onSelect={setActiveDoc}
                   onClose={closeDoc}
-                  leading={menu}
                   trailing={beside ? null : <SwitchView to="chat" onClick={() => setEditing(false)} />}
                   shortcuts
                 />
@@ -1344,7 +1440,9 @@ export function Workbench({
                             open: (path) => openDoc({ workspaceId: workspace.workspace_id, path }),
                             // Changes review in the panel, beside the chat; a plain folder has none: the file opens as it is.
                             openDiff: (path) =>
-                              workspace.is_git_repo && !editing
+                              editing
+                                ? openInEditor(path, workspace.is_git_repo ? { view: "changes" } : {})
+                                : workspace.is_git_repo
                                 ? setShowChange((c) => ({ workspaceId: workspace.workspace_id, path, n: (c?.n ?? 0) + 1 }))
                                 : openDoc({ workspaceId: workspace.workspace_id, path }),
                           }
@@ -1423,7 +1521,12 @@ export function Workbench({
                         at={d.at}
                         active={current === d}
                         onDirty={onDirty}
-                        onReveal={(path) => setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }))}
+                        onReveal={(path) => {
+                          setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
+                          if (!editing) return;
+                          setTool("files");
+                          showExplorer(true);
+                        }}
                         onAddToChat={
                           chatFor(d.workspaceId) ? (path) => addToChat(d.workspaceId, fileBlock(path)) : undefined
                         }
@@ -1513,9 +1616,10 @@ export function Workbench({
             onOpen={(path, diff) => openDoc({ workspaceId: workspace.workspace_id, path, diff })}
             onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
             onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
-            reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
+            reveal={!editing && reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
             showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
+            showGit={showGit?.workspaceId === workspace.workspace_id ? showGit : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1575,6 +1679,7 @@ function WorkspacePanel({
   reveal: revealAt,
   showChange = null,
   showReview = null,
+  showGit = null,
   wide,
   onWide,
   layout,
@@ -1611,6 +1716,8 @@ function WorkspacePanel({
   showChange?: { path: string; n: number } | null;
   /** The Diff tab to show, open; a new `n` shows it again. */
   showReview?: { n: number } | null;
+  /** The Git tab to show, open; a new `n` shows it again. */
+  showGit?: { n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -1715,6 +1822,10 @@ function WorkspacePanel({
   };
   useSignal(showReview, () => {
     setTab("diff");
+    latestSetShown.current(true);
+  });
+  useSignal(showGit, () => {
+    setTab("git");
     latestSetShown.current(true);
   });
   useSignal(showChange, (c) => reviewChange(c.path));
@@ -1863,6 +1974,7 @@ function WorkspacePanel({
                 workspace={workspace}
                 onCount={setChanges}
                 active={tab === "diff"}
+                paused={parked}
                 review={reviewing}
                 onReview={(on) => {
                   setReviewing(on);

@@ -39,9 +39,9 @@ export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; vie
 }
 
 /** Arrow keys move between the rows; each row is one stop. */
-function moveRows(e: React.KeyboardEvent<HTMLElement>, onSpace: (row: HTMLElement) => void) {
+export function moveRows(e: React.KeyboardEvent<HTMLElement>, onSpace?: (row: HTMLElement) => void) {
   // Space on a row picks it, never opens it (a button acts on Space's keyup, which this keydown cancels).
-  if (e.key === " " && e.target instanceof HTMLElement && e.target.matches("[data-row]")) {
+  if (onSpace && e.key === " " && e.target instanceof HTMLElement && e.target.matches("[data-row]")) {
     e.preventDefault();
     return onSpace(e.target);
   }
@@ -63,6 +63,8 @@ export function DiffList({
   onReview,
   onOpenFile,
   onDiscard,
+  onViewed,
+  showing = null,
 }: {
   files: readonly DiffFile[];
   /** Viewed (marked in the review): the row dims. */
@@ -77,7 +79,12 @@ export function DiffList({
   onOpenFile(path: string): void;
   /** The row's paths with uncommitted changes: a rename's new path, and its old one too. */
   onDiscard?(paths: string[], kind: "new" | "changed"): void;
+  /** The Editor's list: a row's round button marks it viewed instead of picking it, and a deleted file opens too. */
+  onViewed?(file: DiffFile, on: boolean): void;
+  /** The file open beside the list. */
+  showing?: string | null;
 }) {
+  const toggle = (f: DiffFile) => (onViewed ? onViewed(f, !viewed(f)) : onSelect(f.path, !selected.has(f.path)));
   // The row Tab comes back to: the last one focused, while it is listed.
   const [stop, setStop] = useState<string | null>(null);
   return (
@@ -88,7 +95,8 @@ export function DiffList({
       onKeyDown={(e) =>
         moveRows(e, (row) => {
           const path = row.closest<HTMLElement>("[data-path]")?.dataset.path;
-          if (path) onSelect(path, !selected.has(path));
+          const file = files.find((f) => f.path === path);
+          if (file) toggle(file);
         })
       }
       // WebKit fires a button's click on Space's keyup, whatever its keydown did.
@@ -101,14 +109,17 @@ export function DiffList({
         // A rename is undone at both ends: the new path goes, the old one comes back.
         const paths = [f.path, ...(f.old_path && uncommitted.has(f.old_path) ? [f.old_path] : [])];
         const { letter, label, className } = LETTER[f.change];
-        const gone = f.change === "deleted";
-        const picked = selected.has(f.path);
+        const gone = f.change === "deleted" && !onViewed;
+        const picked = onViewed ? done : selected.has(f.path);
+        const pick = onViewed
+          ? { name: `Viewed: ${f.path}`, tip: done ? "Viewed (Space)" : "Mark viewed (Space)" }
+          : { name: `Select ${f.path}`, tip: picked ? "Selected for review" : "Select for review (Space)" };
         return (
           <div
             key={f.path}
             role="listitem"
             data-path={f.path}
-            className="group hover:bg-muted flex h-7 items-center gap-1 pr-1 transition-colors"
+            className={cn("group hover:bg-muted flex h-7 items-center gap-1 pr-1 transition-colors", showing === f.path && "bg-accent")}
           >
             <button
               type="button"
@@ -117,7 +128,8 @@ export function DiffList({
               onFocus={() => setStop(f.path)}
               className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left text-ui outline-none focus-visible:ring-2 focus-visible:ring-inset"
               title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
-              aria-label={`${f.path}, ${label.toLowerCase()}${done ? ", viewed" : ""}${picked ? ", selected" : ""}. ${gone ? "Review" : "Open"}`}
+              aria-label={`${f.path}, ${label.toLowerCase()}${done ? ", viewed" : ""}${picked && !onViewed ? ", selected" : ""}. ${gone ? "Review" : "Open"}`}
+              aria-current={showing === f.path || undefined}
               onClick={() => (gone ? onReview(f.path) : onOpenFile(f.path))}
             >
               <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)}>{letter}</span>
@@ -148,15 +160,15 @@ export function DiffList({
                 </Tooltip>
               </span>
             )}
-            <Tooltip content={picked ? "Selected for review" : "Select for review (Space)"}>
+            <Tooltip content={pick.tip}>
               {/* A 24px target around the 16px circle, so a near miss never opens the file. */}
               <button
                 type="button"
                 className="group/pick grid size-6 shrink-0 place-items-center"
-                aria-label={`Select ${f.path}`}
+                aria-label={pick.name}
                 aria-pressed={picked}
                 tabIndex={-1}
-                onClick={() => onSelect(f.path, !picked)}
+                onClick={() => toggle(f)}
               >
                 <span
                   className={cn(

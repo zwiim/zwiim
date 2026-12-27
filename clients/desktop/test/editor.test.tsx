@@ -1,7 +1,7 @@
 // The Editor: a worktree's other view (DESIGN.md "Editor"). The chat and the open files are the same mounted elements in
 // both views; these tests hold on to the nodes to prove it.
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import type { AgentRequest, SessionSnapshot } from "@zwiim/sdk";
+import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
@@ -333,6 +333,194 @@ describe("the composer in the Editor", () => {
     const starts = t.calls.filter((x) => x.op === "session.start");
     expect(starts).toHaveLength(1);
     expect(starts[0]!.params).toMatchObject({ workspace_id: "w1" });
+    c.dispose();
+  });
+});
+
+describe("the Editor's rail and Explorer", () => {
+  const rail = () => within(screen.getByRole("navigation", { name: "Tools" }));
+  const tool = (name: RegExp) => rail().getByRole("tab", { name });
+  const explorer = () => screen.queryByRole("complementary", { name: "Explorer" });
+  const change = (path: string, over: object = {}) => ({
+    path,
+    change: "modified",
+    additions: 1,
+    deletions: 1,
+    binary: false,
+    too_large: false,
+    untracked: false,
+    ...over,
+  });
+  /** A Host whose diff is `files()`, each file's patch `-old\n+new`. */
+  function changedHost(files: () => ReturnType<typeof change>[] = () => [change("a.rs"), change("b.rs")]) {
+    const t = workbenchHost();
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: "b".repeat(40),
+      truncated: false,
+      files: files().filter((f) => !p.file || f.path === p.file),
+      ...(p.file ? { patch: `@@ -1 +1 @@\n-old ${p.file}\n+new ${p.file}\n`, whole_file: true } : {}),
+    });
+    return t;
+  }
+  async function openWith(t = changedHost()) {
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await toggleEditor();
+    await tick();
+    return c;
+  }
+  const row = (path: string) => within(explorer()!).getByRole("button", { name: new RegExp(`^${path}, `) });
+
+  it("names every tool on the rail and folds the Explorer when its tool is pressed again", async () => {
+    const c = await openWith();
+    const tabs = rail().getByRole("tablist", { name: "Explorer" });
+    expect(tabs.getAttribute("aria-orientation")).toBe("vertical");
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Changes2", "Files", "Search"]);
+    for (const name of ["Worktrees", "Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
+    expect(tool(/^Changes/).getAttribute("aria-selected")).toBe("true");
+    act(() => tool(/^Changes/).focus());
+    await press({ key: "ArrowDown" });
+    expect(tool(/^Files/).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tool(/^Files/));
+    await click(tool(/^Files/));
+    expect(explorer()).toBeNull();
+    await click(tool(/^Files/));
+    expect(explorer()).toBeTruthy();
+    c.dispose();
+  });
+
+  it("opens the worktrees as a drawer from the rail", async () => {
+    const c = await openWith();
+    expect(screen.queryByRole("dialog", { name: "Sidebar" })).toBeNull();
+    await click(rail().getByRole("button", { name: "Worktrees" }));
+    expect(screen.getByRole("dialog", { name: "Sidebar" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("opens a changed file in its changes, and marks it viewed from the list", async () => {
+    const c = await openWith();
+    await click(row("a.rs"));
+    expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.rs");
+    await click(screen.getByRole("radio", { name: "File" }));
+    // Chosen again, its changes show again.
+    await click(row("a.rs"));
+    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
+    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 2 files not viewed");
+    await click(button("Viewed: a.rs"));
+    expect(button("Viewed: a.rs").getAttribute("aria-pressed")).toBe("true");
+    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 1 file not viewed");
+    expect(noButton(/^Review all/)).toBeNull();
+    c.dispose();
+  });
+
+  it("drops the viewed mark when the file changes again", async () => {
+    let additions = 1;
+    const t = changedHost(() => [change("a.rs", { additions }), change("b.rs")]);
+    const c = await openWith(t);
+    // Marks last as long as the window; the test before may have left one.
+    if (button("Viewed: a.rs").getAttribute("aria-pressed") === "false") await click(button("Viewed: a.rs"));
+    expect(button("Viewed: a.rs").getAttribute("aria-pressed")).toBe("true");
+    additions = 9;
+    await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
+    await tick();
+    expect(button("Viewed: a.rs").getAttribute("aria-pressed")).toBe("false");
+    c.dispose();
+  });
+
+  it("shows a deleted file's removed lines", async () => {
+    const t = changedHost(() => [change("gone.rs", { change: "deleted" })]);
+    t.handlers["files.read"] = () => {
+      throw new ZwiimClientError("not_found", "No such file.", 404);
+    };
+    const c = await openWith(t);
+    await click(row("gone.rs"));
+    await tick();
+    expect(screen.getByTestId("file-changes-view").textContent).toContain("old gone.rs");
+    expect(screen.queryByText(/No such file/)).toBeNull();
+    c.dispose();
+  });
+
+  it("opens a search hit at its line", async () => {
+    const t = changedHost();
+    t.handlers["files.read"] = (p) => ({
+      path: p.path,
+      content: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n"),
+      etag: "e",
+      truncated: false,
+      binary: false,
+      size: 1,
+    });
+    t.handlers["files.search"] = () => ({ matches: [{ path: "a.txt", line: 12, text: "line 12", start: 0, end: 4 }], truncated: false });
+    const c = await openWith(t);
+    await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
+    const box = screen.getByRole("textbox", { name: "Search in files" });
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "line" } });
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
+    await click(button("a.txt line 12: line 12"));
+    const lines = screen.getByTestId("file-content").querySelectorAll("[data-line]");
+    expect(lines[11]!.getAttribute("aria-current")).toBe("true");
+    c.dispose();
+  });
+
+  it("opens the Explorer as a drawer under 900px, and Esc gives focus back to the rail", async () => {
+    await resize(850);
+    const c = await openWith();
+    expect(explorer()).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
+    await click(tool(/^Files/));
+    const drawer = screen.getByRole("dialog", { name: "Explorer" });
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await press({ key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
+    expect(document.activeElement).toBe(tool(/^Files/));
+    // Choosing a file is done with it.
+    await click(tool(/^Changes/));
+    await click(within(screen.getByRole("dialog", { name: "Explorer" })).getByRole("button", { name: /^a\.rs, / }));
+    expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
+    expect(screen.getByTestId("file-changes-view")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("says a plain folder has no changes to show, with Files working", async () => {
+    const t = workbenchHost();
+    t.handlers["workspace.list"] = () => [{ ...ws("w1"), is_git_repo: false }];
+    const c = await openWith(t);
+    expect(within(explorer()!).getByText("Not a Git repository")).toBeTruthy();
+    await click(tool(/^Files/));
+    expect(within(explorer()!).getByText("a.txt")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("shows Files, Changes and Search with ⌘⇧E, ⌘⇧R and ⌘⇧F", async () => {
+    const c = await openWith();
+    for (const [key, name] of [
+      ["E", /^Files/],
+      ["R", /^Changes/],
+      ["F", /^Search/],
+    ] as const) {
+      await press({ key, code: `Key${key}`, shiftKey: true, ...MOD });
+      expect(tool(name).getAttribute("aria-selected")).toBe("true");
+    }
+    c.dispose();
+  });
+
+  it("goes to the Chat view's Git tab with ⌘⇧G", async () => {
+    const t = changedHost();
+    t.handlers["git.log"] = () => ({ entries: [] });
+    const c = await openWith(t);
+    await press({ key: "G", code: "KeyG", shiftKey: true, ...MOD });
+    expect(button("Editor")).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: "Git" }).getAttribute("aria-current")).toBe("page");
+    c.dispose();
+  });
+
+  it("shows a breadcrumb's folder in the Editor's Files", async () => {
+    const c = await openWith();
+    await click(row("a.rs"));
+    await click(within(screen.getByRole("navigation", { name: "Path" })).getByRole("button", { name: "a.rs" }));
+    expect(tool(/^Files/).getAttribute("aria-selected")).toBe("true");
     c.dispose();
   });
 });
