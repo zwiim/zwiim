@@ -24,6 +24,8 @@ describe("the Editor's widths", () => {
   it("opens the Explorer as a drawer under 900", () => {
     expect(at(900).explorer).toBe("docked");
     expect(at(899).explorer).toBe("drawer");
+    // Its column going does not bring the conversation back beside the code: narrower never shows more.
+    for (const window of [899, 864, 720]) expect(at(window).chat).toBe("dock");
   });
 });
 

@@ -84,7 +84,8 @@ export function editorMode({
   const beyond = window - EDITOR_RAIL - CENTER_MIN;
   const explorerWidth = docks ? Math.max(EXPLORER.min, Math.min(explorer, beyond)) : explorer;
   const room = beyond - (docks && !explorerHidden ? explorerWidth : 0);
-  const beside = !chatHidden && room >= EDITOR_CHAT.min;
+  // Too narrow for the Explorer is too narrow for the conversation, though its column went.
+  const beside = docks && !chatHidden && room >= EDITOR_CHAT.min;
   return {
     explorer: docks ? "docked" : "drawer",
     chat: beside ? "side" : "dock",
