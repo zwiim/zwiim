@@ -11,7 +11,7 @@ import { wordHighlights } from "@/panels/diff/word-diff";
 import { useLineColors } from "@/panels/FileChanges";
 import { WORD_ADDED, WORD_REMOVED } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
-import { BOX_ROOM, driving, pickedLines, setBox, type Drive } from "../drive/attach";
+import { driving, isDragging, pickedLines, setBox, setGap, type Drive } from "../drive/attach";
 import { setColors, type LineColors } from "./colors";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
@@ -166,7 +166,7 @@ export function CodeChanges({
   const pick = (v: EditorView) => {
     const own = v.state.facet(viewRows);
     const [a, b] = pickedLines(v.state).map((n) => own[n - 1]);
-    if (!a || !b || !now.current.drive) return;
+    if (!a || !b || !now.current.drive || isDragging(v.state)) return;
     const last = b.kind === "fold" ? b.i + b.count - 1 : b.i;
     const all = now.current.lines;
     const hidden = views.current.length < 2 ? null : v === views.current[0] ? "add" : "del";
@@ -264,7 +264,7 @@ export function CodeChanges({
         for (const other of views.current)
           if (other !== u.view && !other.state.selection.main.empty) other.dispatch({ selection: { anchor: other.state.selection.main.head } });
       }
-      if ((u.selectionSet || u.docChanged) && u.view === (views.current[side.current] ?? views.current.at(-1))) pick(u.view);
+      if ((u.selectionSet || u.docChanged || (isDragging(u.startState) && !isDragging(u.state))) && u.view === (views.current[side.current] ?? views.current.at(-1))) pick(u.view);
     }),
   ];
 
@@ -331,9 +331,26 @@ export function CodeChanges({
       v.dispatch({
         effects:
           boxOpen && v === at
-            ? [setBox.of(true), EditorView.scrollIntoView(v.state.selection.main.to, { y: "nearest", yMargin: BOX_ROOM })]
+            ? [setBox.of(true), EditorView.scrollIntoView(v.state.selection.main.to)]
             : setBox.of(false),
       });
+    const other = views.current.find((v) => v !== at);
+    if (!boxOpen || !at || !other) return;
+    // The other side makes as much room at the same line.
+    const row = at.state.facet(viewRows)[pickedLines(at.state)[1] - 1];
+    const line = row ? rowAt(other.state.facet(viewRows), row.i) + 1 : 1;
+    const { box: el } = now.current.drive!;
+    const level = () => {
+      const { height } = el.getBoundingClientRect();
+      if (other.dom.isConnected) other.dispatch({ effects: setGap.of(height ? { line, height } : null) });
+    };
+    level();
+    const sized = new ResizeObserver(level);
+    sized.observe(el);
+    return () => {
+      sized.disconnect();
+      if (other.dom.isConnected) other.dispatch({ effects: setGap.of(null) });
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxOpen, split, split ? rows : null]);
 

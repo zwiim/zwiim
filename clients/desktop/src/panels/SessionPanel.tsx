@@ -494,6 +494,8 @@ export function SessionPanel(props: {
   dock?: ConvoDock | null;
   /** Shows what an approval would change on the code (the Editor), when it changes files there. */
   onShowChange?(): void;
+  /** It is on the code already. */
+  onCode?: boolean;
   /** A message went from the composer. */
   onSent?(): void;
 }) {
@@ -548,6 +550,7 @@ export function SessionPanel(props: {
       onNewChat={props.onNewChat}
       dock={props.dock}
       onShowChange={props.onShowChange}
+      onCode={props.onCode}
       onSent={props.onSent}
     />
   );
@@ -719,6 +722,7 @@ function OpenSession({
   onNewChat,
   dock = null,
   onShowChange,
+  onCode,
   onSent,
 }: {
   /** Null: a free session, which has no workspace. */
@@ -738,6 +742,8 @@ function OpenSession({
   onNewChat?(agent: string, request: OptionsRequest): void;
   dock?: ConvoDock | null;
   onShowChange?(): void;
+  /** It is on the code already. */
+  onCode?: boolean;
   onSent?(): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
@@ -1006,6 +1012,8 @@ function OpenSession({
         disabled={!online || answered === view.pendingRequest.request_id}
         handOff={handOff}
         onShowChange={onShowChange}
+        onCode={onCode}
+        row={!!dock && !dock.open}
         onAnswer={async (answer) => {
           const started = await answerRequest(controller, sessionId, view.pendingRequest!, answer);
           if (started) onSessionStarted(started);

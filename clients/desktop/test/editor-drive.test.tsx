@@ -302,6 +302,20 @@ describe("the lines selected, in the composer", () => {
     c.dispose();
   });
 
+  it("waits for the mouse to be done selecting", async () => {
+    const { c } = await drive();
+    fireEvent.mouseDown(codeView(CODE).contentDOM, { button: 0 });
+    selectLines(CODE, 2, 3);
+    await tick();
+    expect(chip()).toBeNull();
+    expect(bar()).toBeNull();
+    act(() => void window.dispatchEvent(new MouseEvent("mouseup")));
+    selectLines(CODE, 2, 3);
+    expect(chip()).toBe("a.txt:2–3");
+    expect(bar()).toBeTruthy();
+    c.dispose();
+  });
+
   it("sends them after the text, once", async () => {
     const { t, c } = await drive();
     selectLines(CODE, 2, 2);
@@ -561,7 +575,11 @@ describe("approving an edit on the code", () => {
     expect(region()!.textContent).toContain("Claude Code wants to change this file. Nothing is written yet.");
     expect(within(region()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow", "Always allow", "Reject"]);
     expect(codeView(PROPOSED).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
-    expect(screen.getByTestId("request-card")).toBeTruthy();
+    // The card keeps its answers, and leaves the change to the code.
+    const card = screen.getByTestId("request-card");
+    expect(card.textContent).toContain("The change is on the code.");
+    expect(within(card).queryByTestId("permission-tool")).toBeNull();
+    expect(within(card).getByRole("button", { name: "Allow" })).toBeTruthy();
     await click(inRegion("Allow"));
     expect(answers(t)).toEqual([{ option_id: "once" }]);
     c.dispose();

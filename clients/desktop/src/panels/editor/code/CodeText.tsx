@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { COLOR_SETTLE_MS, lineColorer, useSettled, type FileTextProps } from "@/panels/files/FileText";
 import { CHANGE_BAR, LINE_FLASH, REMOVAL_RULE } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
-import { BOX_ROOM, driving, pickedLines, setBox, type Drive } from "../drive/attach";
+import { driving, isDragging, pickedLines, setBox, type Drive } from "../drive/attach";
 import { setColors } from "./colors";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
 import { changesBetween, indentOf, toDoc, toDocOffsets } from "./text";
@@ -68,6 +68,7 @@ export function CodeText({
   latest.current = { how, look };
 
   const pick = (state: EditorState) => {
+    if (isDragging(state)) return;
     const [from, to] = pickedLines(state);
     const rows = Array.from({ length: to - from + 1 }, (_, i) => ({ kind: "ctx" as const, text: state.doc.line(from + i).text }));
     calls.current.drive?.onPick({ from, to, rows, caret: state.selection.main.empty });
@@ -93,8 +94,8 @@ export function CodeText({
           const column = head - line.from + 1;
           place.current = { ...START, ...place.current, line: line.number, column };
           calls.current.onCaret?.(line.number, column);
-          pick(u.state);
         }
+        if (u.docChanged || u.selectionSet || (isDragging(u.startState) && !isDragging(u.state))) pick(u.state);
         if (u.docChanged && !u.transactions.every((t) => t.annotation(Transaction.remote))) calls.current.onChange?.(u.state.doc.toString());
       }),
     ];
@@ -163,7 +164,7 @@ export function CodeText({
   useLayoutEffect(() => {
     const v = view.current!;
     const { to } = v.state.selection.main;
-    v.dispatch({ effects: [setBox.of(open), ...(open ? [EditorView.scrollIntoView(to, { y: "nearest", yMargin: BOX_ROOM })] : [])] });
+    v.dispatch({ effects: [setBox.of(open), ...(open ? [EditorView.scrollIntoView(to)] : [])] });
   }, [open, epoch]);
 
   // Colored once typing settles, the whole file at once.

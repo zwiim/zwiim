@@ -18,6 +18,8 @@ export function RequestCard({
   disabled = false,
   handOff = false,
   onShowChange,
+  onCode = false,
+  row = false,
 }: {
   request: AgentRequest;
   onAnswer(answer: RequestAnswer): Promise<void>;
@@ -27,6 +29,10 @@ export function RequestCard({
   handOff?: boolean;
   /** Shows the files it would change on the code itself (the Editor); absent where that cannot be. */
   onShowChange?(): void;
+  /** The change is on the code beside the card, so the card does not say it again. */
+  onCode?: boolean;
+  /** With the change on the code right over it, the card is one row: what is asked, and the answers. */
+  row?: boolean;
 }) {
   /** The answer being sent: its button shows a spinner. */
   const [sending, setSending] = useState<string | null>(null);
@@ -61,21 +67,25 @@ export function RequestCard({
   return (
     <div
       // "Needs you": the accent rule on the card's leading edge.
-      className="bg-card animate-enter flex flex-col gap-3 rounded-lg p-4 shadow-[inset_2px_0_0_var(--brand)] motion-reduce:animate-none"
+      className={cn(
+        "bg-card animate-enter flex rounded-lg shadow-[inset_2px_0_0_var(--brand)] motion-reduce:animate-none",
+        row && onCode ? "flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5" : "flex-col gap-3 p-4",
+      )}
       data-testid="request-card"
       data-answer-keys
     >
       {request.kind === "permission" && (
         <>
-          <p className="font-medium">{isPlan ? "The agent has a plan" : "Permission requested"}</p>
+          <p className={cn("font-medium", row && onCode && "sr-only")}>{isPlan ? "The agent has a plan" : "Permission requested"}</p>
           {/* A plan already in the transcript is only asked about here. */}
           {request.title && !request.plan_markdown && (
-            <p className={cn("text-muted-foreground text-xs", !isPlan && "font-mono break-all")}>{request.title}</p>
+            <p className={cn("text-muted-foreground text-xs", !isPlan && "font-mono break-all", row && onCode && "min-w-0 flex-1 truncate")}>{request.title}</p>
           )}
           {request.plan_markdown ? (
             <PlanText text={request.plan_markdown} />
           ) : (
-            request.tool && <ToolDetails tool={request.tool} />
+            request.tool &&
+            (onCode ? <p className={cn("text-muted-foreground text-xs", row && "sr-only")}>The change is on the code.</p> : <ToolDetails tool={request.tool} />)
           )}
           <div className="flex flex-wrap gap-2">
             {request.options.map((o, i) => (
@@ -91,7 +101,7 @@ export function RequestCard({
                 {o.name}
               </Button>
             ))}
-            {onShowChange && (
+            {onShowChange && !onCode && (
               <Button size="sm" variant="ghost" onClick={onShowChange}>
                 {SHOW_THE_CHANGE}
               </Button>

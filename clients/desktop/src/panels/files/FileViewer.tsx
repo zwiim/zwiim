@@ -31,6 +31,7 @@ import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
+import { focusOn } from "../editor/code/focus";
 import { hasSides, sameLines } from "../editor/code/rows";
 import { fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
 import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
@@ -317,7 +318,7 @@ export function FileView({
   function focusCode() {
     requestAnimationFrame(() => {
       const at = (mark: string) => root.current?.querySelector<HTMLElement>(`[${mark}]`);
-      (at(FILE_EDITOR) ?? at(CODE_SCROLL))?.focus();
+      focusOn(at(FILE_EDITOR) ?? at(CODE_SCROLL));
     });
   }
 
@@ -763,7 +764,8 @@ export function FileView({
         {inEdit && <EditingPill />}
         <span className="flex-1" />
         {actions}
-        {changed && !inEdit && (
+        {/* What the agent did or proposes takes the place of both views. */}
+        {changed && !inEdit && !over && (
           <>
             <ChangeChip letter={LETTER[changed.change]} additions={changed.additions} deletions={changed.deletions} />
             {!gone && (!markdown || view === "changes") && (

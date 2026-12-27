@@ -1628,6 +1628,7 @@ export function Workbench({
                   onOpenSession={openChatIn}
                         onSent={() => setFollowing(true)}
                         onShowChange={toChange.length ? showProposal : undefined}
+                        onCode={!!current && toChange.includes(current.path)}
                         onNewChat={(agent, request) => {
                           selectSession(null);
                           setNewChat({ workspaceId, agent, request });

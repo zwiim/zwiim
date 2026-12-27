@@ -215,7 +215,7 @@ export function useSelectionBox({
             role="group"
             aria-label={`${asked.label} about ${name}`}
             {...{ [LINE_BOX]: "" }}
-            className="bg-popover shadow-pop rounded-card sticky left-12 my-1.5 flex w-[min(36rem,calc(100cqw-4.5rem))] flex-col gap-2 border p-2 font-sans whitespace-normal"
+            className="bg-popover shadow-pop rounded-card sticky left-[calc(var(--numbers)+0.5rem)] ml-2 flex w-[min(36rem,calc(100cqw-var(--numbers)-1.5rem))] flex-col gap-2 border p-2 font-sans whitespace-normal"
             onKeyDown={(e) => {
               if (e.key !== "Escape" || e.defaultPrevented) return;
               e.preventDefault();
