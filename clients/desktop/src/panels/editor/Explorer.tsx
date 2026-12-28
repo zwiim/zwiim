@@ -231,6 +231,7 @@ export function Explorer({
                   onAddToChat={onAddToChat}
                   onMoved={onMoved}
                   reveal={reveal}
+                  place="editor"
                   active={shown && tool === "explorer" && !folded.files}
                 />
               </Section>

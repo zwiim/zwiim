@@ -1244,7 +1244,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
    key are a tooltip beside each (at once on keyboard focus) and its accessible name. Files and changes, then Search (a vertical
    tablist; the shown one pressed again folds the Explorer), then Browser, with Keys and Settings at the foot. The first carries the
    count of files to review, or not marked viewed, said in its name; Browser a dot when an agent opened a page.
-5. **Explorer.** One column: Files over the changes, each under a 32px heading that folds it, remembered. The changes are as tall as
+5. **Explorer.** One column: Files over the changes (so Files has no `Changed` filter here: its filter box has the row, and drops its key
+   before its words), each under a 32px heading that folds it, remembered. The changes are as tall as
    their rows, up to 45% of the column. ⌘⇧E and ⌘⇧R go to each, unfolding it; pressed again in it they fold the Explorer. The second is
    headed `To review` with its count while something is left, else `Changes`; its `⋯` chooses between what is left and `All changes`,
    which has the scope. A row opens the file in its

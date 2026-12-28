@@ -645,6 +645,14 @@ describe("the Editor's rail and Explorer", () => {
     c.dispose();
   });
 
+  it("gives the Explorer's file filter the row, with the changes listed under it", async () => {
+    const c = await openWith();
+    const bar = within(explorer()!).getByRole("toolbar", { name: "Files" });
+    expect(within(bar).getByRole("textbox", { name: "Filter files" })).toBeTruthy();
+    expect(within(bar).queryByRole("button", { name: /Changed/ })).toBeNull();
+    c.dispose();
+  });
+
   it("shows a breadcrumb's folder in the Editor's Files", async () => {
     const c = await openWith();
     await click(row("a.rs"));
