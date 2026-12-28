@@ -423,7 +423,8 @@ describe("the list of changes", () => {
     const { c } = await review({ open: false });
     await click(button("Start with a.txt"));
     expect(inBar("Keep file")).toBeTruthy();
-    expect(within(bar()).getByTestId("file-status").textContent).toContain("Ln ");
+    // The file says how it stands in the window's last row, once.
+    expect(within(screen.getByRole("contentinfo")).getByTestId("file-status").textContent).toContain("Ln ");
     expect(screen.getAllByTestId("file-status")).toHaveLength(1);
     c.dispose();
   });

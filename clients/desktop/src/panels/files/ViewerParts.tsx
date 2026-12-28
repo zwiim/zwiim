@@ -150,7 +150,7 @@ export interface FileStatus {
   readOnly: boolean;
 }
 
-/** The status line's words, on a bar of their own or in the review's. */
+/** The status line's words, on a bar of their own or in the Editor's last row. */
 export function StatusFacts({ facts, state, readOnly, className }: FileStatus & { className?: string }) {
   return (
     <div className={cn("text-muted-foreground flex items-center gap-3 text-xs whitespace-nowrap tabular-nums", className)} data-testid="file-status">
@@ -160,15 +160,11 @@ export function StatusFacts({ facts, state, readOnly, className }: FileStatus & 
           Read only
         </span>
       )}
-      {/* In the review's bar only the caret's place, and where the decisions need the room nothing: the bar never
-          grows a row as the agent writes, and Save is in the file's own bar. */}
-      {facts.map((f, i) => (
-        <span key={f} className={i ? "@max-[840px]/review:hidden" : "@max-[600px]/review:hidden"}>
-          {f}
-        </span>
+      {facts.map((f) => (
+        <span key={f}>{f}</span>
       ))}
       {state && (
-        <span className="ml-auto @max-[600px]/review:sr-only" role="status" data-testid="file-saved">
+        <span className="ml-auto" role="status" data-testid="file-saved">
           {state}
         </span>
       )}

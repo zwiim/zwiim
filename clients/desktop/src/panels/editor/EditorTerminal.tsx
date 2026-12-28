@@ -16,7 +16,7 @@ const clamp = (share: number) => Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, s
 export const useHasTerminal = (workspaceId: string | null, hidden: ReadonlySet<string>) =>
   useHost((s) => Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hidden.has(t.terminal_id)));
 
-/** The worktree's terminals under the Editor's code: open at the height the panel's dock has, folded to their bar, or, with none, not there until asked for. */
+/** The worktree's terminals under the Editor's code: open at the height the panel's dock has, or away, with no bar left behind. */
 export function EditorTerminal({
   workspaceId,
   hidden,
@@ -47,9 +47,9 @@ export function EditorTerminal({
   const bar = layout.terminalCollapsed || !hasTerminal;
   const [dragging, setDragging] = useState(false);
   const fold = (folded: boolean) => onLayout((l) => (l.terminalCollapsed === folded ? l : { ...l, terminalCollapsed: folded }));
-  // With none to show, the code keeps the room: the key, or the rail, brings the bar and its New terminal, and puts it away.
-  // Out of sight it stays mounted, so what a start came to is still there to read.
-  const away = !hasTerminal && !asked;
+  // Away, the code keeps the room; with no terminal yet, asking for it brings a bar with New terminal. Out of sight it stays
+  // mounted, so its shells go on and what a start came to is still there to read.
+  const away = hasTerminal ? layout.terminalCollapsed : !asked;
   useEffect(() => {
     if (asked) root.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
   }, [asked]);
@@ -61,6 +61,10 @@ export function EditorTerminal({
     if (had.current && !hasTerminal && (!at || at === document.body || root.current?.contains(at))) focusArea("code");
     had.current = hasTerminal;
   }, [hasTerminal, asked, onAsked]);
+  // Put away with focus in it: the code has it next.
+  useLayoutEffect(() => {
+    if (away && root.current?.contains(document.activeElement)) focusArea("code");
+  }, [away]);
   useShortcut(
     "toggle-terminal",
     () => {

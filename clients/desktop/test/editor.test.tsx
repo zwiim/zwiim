@@ -717,7 +717,9 @@ describe("the Editor's terminal and browser", () => {
     // Folded and unfolded from the title row.
     expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
     await click(panel("Terminal"));
-    expect(screen.getByRole("region", { name: "Terminal" }).style.height).toBe("2.25rem");
+    // Away it leaves no bar behind, and its shell stays mounted.
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     await press({ key: "`", code: "Backquote", ctrlKey: true });
     expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
     await backToChat();
@@ -765,6 +767,43 @@ describe("the Editor's terminal and browser", () => {
     const tabs = within(screen.getByRole("navigation", { name: "Open tabs" }));
     expect(tabs.getByRole("button", { name: "old task" }).getAttribute("aria-current")).toBe("page");
     expect(tabs.queryByRole("button", { name: "Browser" })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("the Editor's status bar", () => {
+  const status = () => within(screen.getByRole("contentinfo"));
+
+  it("says the branch, and how the file on screen stands", async () => {
+    const t = workbenchHost();
+    t.handlers["workspace.tree"] = () => ["a.txt", "b.ts"].map((name) => ({ name, path: name, kind: "file" }));
+    t.handlers["files.read"] = (p) => ({ path: p.path, content: p.path === "b.ts" ? "if (a) {\n    b();\n}\n" : "hello from a", etag: "e", truncated: false, binary: false, size: 12 });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openEditor();
+    expect(status().queryByTestId("file-status")).toBeNull();
+    await openFile("a.txt");
+    expect(status().getByTestId("file-status").textContent).toBe("Ln 1, Col 12 spacesLF");
+    await openFile("b.ts");
+    expect(status().getByTestId("file-status").textContent).toContain("4 spaces");
+    // One file speaks at a time, and nowhere else.
+    expect(screen.getAllByTestId("file-status")).toHaveLength(1);
+    await click(status().getByRole("button", { name: "Git, on main" }));
+    expect(chatChoice()).toBeNull();
+    c.dispose();
+  });
+
+  it("gives the focus to the code when the terminal is put away from inside it", async () => {
+    const t = workbenchHost();
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
+    await openEditor();
+    await openFile("a.txt");
+    const hide = within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "Hide terminal" });
+    act(() => hide.focus());
+    await click(hide);
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(document.activeElement?.closest("[data-editor-area]")?.getAttribute("data-editor-area")).toBe("code");
     c.dispose();
   });
 });

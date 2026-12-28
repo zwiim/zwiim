@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Columns2, Loader2, Pencil, Search, WrapText } from "lucide-react";
 import {
   delimitedEditable,
@@ -23,6 +24,7 @@ import { CHANGES_LABEL, SIDE_BY_SIDE, SPLIT_ROOM, WRAP_LINES } from "@/constants
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
+import { plural } from "@/lib/utils";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
 import { codeWrap, diffLayout, markdownStyle, rememberCodeWrap, rememberDiffLayout } from "@/lib/prefs";
@@ -31,7 +33,7 @@ import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
-import { toDoc } from "../editor/code/text";
+import { indentOf, toDoc } from "../editor/code/text";
 import { focusOn } from "../editor/code/focus";
 import { hasSides, sameLines } from "../editor/code/rows";
 import { movedLine } from "../editor/drive/merge";
@@ -58,7 +60,7 @@ import {
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 import { useWriting, writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
-import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, ViewerMenu } from "./ViewerParts";
+import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, StatusFacts, ViewerMenu } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 
@@ -117,6 +119,7 @@ export function FileView({
   onAddToChat,
   driveTo = null,
   follow = false,
+  statusSlot = null,
 }: {
   workspaceId: string;
   path: string;
@@ -145,6 +148,8 @@ export function FileView({
   driveTo?: DriveTo | null;
   /** Goes to the lines the agent changes, as they change. */
   follow?: boolean;
+  /** In the Editor, where the file on screen says how it stands; elsewhere it has a line of its own. */
+  statusSlot?: HTMLElement | null;
 }) {
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
@@ -698,6 +703,12 @@ export function FileView({
   const canSave = inEdit || (code && dirty);
   const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
   const language = languageFor(path);
+  const saved = read?.content ?? null;
+  const indent = useMemo(() => {
+    if (!code || !saved) return null;
+    const unit = indentOf(saved, language);
+    return unit === "\t" ? "Tabs" : plural(unit.length, "space", "spaces");
+  }, [code, saved, language]);
   const facts: string[] = [];
   if (shown && "image" in shown) {
     if (imageSize) facts.push(`${imageSize.w} × ${imageSize.h}`);
@@ -708,6 +719,7 @@ export function FileView({
   } else if (text !== null) {
     facts.push(typing || code ? `Ln ${caret.line}, Col ${caret.col}` : `${lines} ${lines === 1 ? "line" : "lines"}`);
     if (language) facts.push(language[0]!.toUpperCase() + language.slice(1));
+    if (code && indent) facts.push(indent);
     if (read) facts.push(lineEnding(read.content) === "\r\n" ? "CRLF" : "LF");
   }
   const state = saving
@@ -1074,7 +1086,11 @@ export function FileView({
         {lineBox}
         {reviewLines && reviewUi.rows}
       </div>
-      {reviewUi.bar(text !== null || (shown && "image" in shown) ? { facts, state, readOnly: readOnly && !preview } : null)}
+      {reviewUi.bar}
+      {(text !== null || (shown && "image" in shown)) &&
+        (code
+          ? active && statusSlot && createPortal(<StatusFacts facts={facts} state={state} readOnly={readOnly && !preview} />, statusSlot)
+          : <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />)}
     </div>
   );
 }

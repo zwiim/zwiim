@@ -128,6 +128,7 @@ import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
 import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
 import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
+import { EditorStatus } from "@/panels/editor/EditorStatus";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
 import { EditorTitle } from "@/panels/editor/EditorTitle";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
@@ -581,6 +582,8 @@ export function Workbench({
     if (on) setSideDrawer(false);
   }
   const [searchAsk, setSearchAsk] = useState(0);
+  /** Where the open file says how it stands, in the Editor's last row. */
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
   /** The worktree whose terminal bar was asked for while it has no terminal. */
   const [terminalAsked, setTerminalAsked] = useState<string | null>(null);
   /** One of the Explorer's lists asked for: it unfolds and takes the focus. A new `n` asks again. */
@@ -1177,8 +1180,9 @@ export function Workbench({
   }
 
   const view = (
-    // In the Editor its title row stands over every part, in the room left for it here: nothing is mounted again for it.
-    <div className={cn("relative flex h-full", editing && "pt-10")}>
+    // In the Editor its title row and its status stand over and under every part, in the room left for them here: nothing is
+    // mounted again for them.
+    <div className={cn("relative flex h-full", editing && "pt-10 pb-6")}>
       <SidebarFrame
         layout={sideLayout}
         onLayout={setSideLayout}
@@ -1763,6 +1767,7 @@ export function Workbench({
                         active={current === d}
                         code={inEditorView}
                         follow={editing && following && working}
+                        statusSlot={statusSlot}
                         onDirty={onDirty}
                         driveTo={editing && d.workspaceId === workspaceId ? { sessionId, agent: agentName, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path) => openInEditor(path, { view: "changes" }), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
@@ -1878,6 +1883,9 @@ export function Workbench({
           </ShortcutsOn.Provider>
         </div>
       </main>
+      {editing && (
+        <EditorStatus branch={workspace.branch} onGit={workspace.is_git_repo ? () => runCommand("show-git") : undefined} slot={setStatusSlot} />
+      )}
       {workspace && !readOnly && (
         // Mounted but parked in the Editor, whose own parts stand in for it: its lists and open terminals keep their state.
         <div

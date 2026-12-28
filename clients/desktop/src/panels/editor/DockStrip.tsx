@@ -21,7 +21,7 @@ export interface ConvoDock {
 
 /** Where the opened conversation shows: in place of the code, down to the composer's row. Closed it stays laid out, so its scroll stays. */
 export const convoLayer = (open: boolean) =>
-  cn("bg-background absolute inset-x-0 bottom-full z-10 flex h-[calc(100vh-9rem)] flex-col overflow-hidden border-b", !open && "invisible");
+  cn("bg-background absolute inset-x-0 bottom-full z-10 flex h-[calc(100vh-7.75rem)] flex-col overflow-hidden border-b", !open && "invisible");
 
 /**
  * Esc anywhere in the session closes its opened conversation, once nothing in it wanted the key. It is always used up

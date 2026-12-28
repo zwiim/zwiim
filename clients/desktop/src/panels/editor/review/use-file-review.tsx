@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { fullFile, type FileLine, type ReviewChange, type ReviewTarget } from "@zwiim/sdk";
 import { useController, useOnline } from "@/lib/host-context";
-import { StatusBar, type FileStatus } from "../../files/ViewerParts";
 import { sameLines } from "../code/rows";
 import type { Drive } from "../drive/attach";
 import { LINE_BOX, type Ask } from "../drive/SelectionBox";
@@ -64,7 +63,7 @@ export function useReviewUi({
   onAsk(ask: Ask): void;
   onFile(path: string): void;
   focusCode(): void;
-}): { marks: Marks | null; rows: ReactNode; bar(status: FileStatus | null): ReactNode; onKeyDown(e: KeyboardEvent): void } {
+}): { marks: Marks | null; rows: ReactNode; bar: ReactNode; onKeyDown(e: KeyboardEvent): void } {
   const controller = useController();
   const online = useOnline();
   const handle = useRef<Handle | null>(null);
@@ -134,10 +133,8 @@ export function useReviewUi({
         )}
       </>
     ),
-    // One bar under the code: with a review in it, the file's status is on it too.
-    bar: (status) => review && active && (review.files?.length || review.said) ? (
+    bar: review && active && (review.files?.length || review.said) ? (
       <ReviewBar
-        status={status}
         workspaceId={workspaceId}
         review={review}
         path={path}
@@ -151,9 +148,7 @@ export function useReviewUi({
         onStep={step}
         onFile={onFile}
       />
-    ) : (
-      status && <StatusBar {...status} />
-    ),
+    ) : null,
     onKeyDown(e) {
       if (!marks || blocked || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const on = e.target as Element;

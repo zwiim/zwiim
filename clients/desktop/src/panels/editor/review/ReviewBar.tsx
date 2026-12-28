@@ -8,13 +8,11 @@ import { useController, useOnline } from "@/lib/host-context";
 import { hint } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
 import { decide, putBack, type Review } from "./store";
-import { StatusFacts, type FileStatus } from "../../files/ViewerParts";
 import { UndoDialog } from "./UndoDialog";
 import { ALL_CHANGES, changeName, NOT_CONNECTED, NOTHING_LEFT, PUT_BACK, SAVE_FIRST, TO_REVIEW, YOURS } from "./words";
 
 /** Where the person is in the review, and the decisions on more than one change. Under the code. */
 export function ReviewBar({
-  status,
   workspaceId,
   review,
   path,
@@ -28,8 +26,6 @@ export function ReviewBar({
   onStep,
   onFile,
 }: {
-  /** The file's status, which has no bar of its own under this one; null while there is none. */
-  status: FileStatus | null;
   workspaceId: string;
   review: Review;
   /** The file on screen. */
@@ -95,7 +91,6 @@ export function ReviewBar({
         {[said?.text, !files.length && `${NOTHING_LEFT}.`].filter(Boolean).join(" ")}
       </p>
       {said?.putBack && button(PUT_BACK, cannot ?? (unsaved ? SAVE_FIRST : null), () => void putBack(controller, workspaceId))}
-      {status && <StatusFacts {...status} className="shrink-0 px-2" />}
       {file && (
         <>
           {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), () => (file.yours ? setAsking({ what: "file", target: whole, files: 1 }) : undoFile(whole)))}
