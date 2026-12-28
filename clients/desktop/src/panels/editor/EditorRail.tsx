@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
-import { Files, Globe, Keyboard, Search, Settings } from "lucide-react";
+import { Files, GitBranch, Globe, Keyboard, Search, Settings } from "lucide-react";
 import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EDITOR_RAIL } from "@/lib/shell";
@@ -42,6 +42,7 @@ export function EditorRail({
   toReview = null,
   browserDot = false,
   onTool,
+  onGit,
   onBrowser,
   onShortcuts,
   onSettings,
@@ -58,6 +59,8 @@ export function EditorRail({
   browserDot?: boolean;
   /** `press` folds the Explorer when `t` already shows; `arrow` only passes over the tools, and never opens a drawer. */
   onTool(t: Tool, how: "press" | "arrow"): void;
+  /** Absent: a plain folder, with no Git. */
+  onGit?(): void;
   /** Absent: this Host has no browser. */
   onBrowser?(): void;
   onShortcuts(): void;
@@ -122,7 +125,15 @@ export function EditorRail({
           );
         })}
       </div>
-      {onBrowser && <span className="bg-sidebar-border h-px w-6 shrink-0" aria-hidden />}
+      {(onGit || onBrowser) && <span className="bg-sidebar-border h-px w-6 shrink-0" aria-hidden />}
+      {onGit && (
+        <Named name="Git" keys="show-git">
+          <button type="button" className={railButton()} onClick={onGit}>
+            <GitBranch aria-hidden />
+            <span className="sr-only">Git</span>
+          </button>
+        </Named>
+      )}
       {onBrowser && (
         <Named name={browserDot ? "Browser, an agent opened a page" : "Browser"} keys="show-browser">
           <button type="button" className={railButton()} onClick={onBrowser}>

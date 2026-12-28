@@ -1238,11 +1238,11 @@ worktree that is archived, or a read-only repository root, has no Editor.
 
    **Title row**, 40px, `sidebar`, over every part: the worktree (it opens the worktrees, as a drawer), `Go to file` (⌘P) in the
    middle, a toggle for each part that has a place (Explorer, Terminal ⌃`, Conversation ⌥⌘B; pressed while it shows), and the
-   switch. Panels meet at hairlines. **Status bar**, 24px, under every part: the branch (it goes to Git), and at its end how the open
+   switch. Panels meet at hairlines. **Status bar**, 24px, under every part: the branch (it opens Git's tab), and at its end how the open
    file stands: the caret's place, indent, language, line endings, whether it is saved. A file has no status line of its own here.
 4. **Rail**, 44px, `sidebar`: 20px icons in 36px buttons, no names under them, so the code keeps the width; the name and its
    key are a tooltip beside each (at once on keyboard focus) and its accessible name. Files and changes, then Search (a vertical
-   tablist; the shown one pressed again folds the Explorer), then Browser, with Keys and Settings at the foot. The first carries the
+   tablist; the shown one pressed again folds the Explorer), then Git and Browser, with Keys and Settings at the foot. The first carries the
    count of files to review, or not marked viewed, said in its name; Browser a dot when an agent opened a page.
 5. **Explorer.** One column: Files over the changes (so Files has no `Changed` filter here: its filter box has the row, and drops its key
    before its words), each under a 32px heading that folds it, remembered. The changes are as tall as
@@ -1253,7 +1253,7 @@ worktree that is archived, or a read-only repository root, has no Editor.
    change is no longer viewed, even if as many did (one that cannot be compared, after any change). A deleted file opens on its removed
    lines. Search takes the column's place and lists matching lines by file; one opens the file at that line, marked.
 6. **Files' bar**, 36px: back and forward through the files seen (⌘[ ⌘]), then a flat tab per open file, with its type's icon, and the
-   browser's; the one shown has the code's own background under a 2px `brand` rule. A
+   browser's and Git's; the one shown has the code's own background under a 2px `brand` rule. A
    dot marks typing not saved. Under the code, the terminals: open, up to 60% of the window's
    height, to the edges, or away with no bar left; their shells go on. With none yet, Terminal brings a bar with New terminal. A page an
    agent opens never takes the code's place.
@@ -1271,7 +1271,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
 8. **Keyboard.** F6 and ⇧F6 go round the parts on screen; Esc in the Explorer or an idle composer goes back to the
    code. Skip to code and Skip to composer are the first two stops. F6 starts at the title row; the status bar is not one of its stops. The title row, Rail, Explorer, Code, Conversation, Terminal and the status bar are
    named landmarks or regions, and the open file's name is the page's heading.
-9. Git's graph stays in the Chat view: ⌘⇧G goes there.
+9. **Git** is a tab over the code (⌘⇧G, the rail, or the branch in the status bar), with the graph and the commit form. A commit's
+   files are reviewed in that tab, and back goes to the commit. Nothing in the Editor leads to the Chat view but the switch.
 10. **The code** is an editor (CodeMirror), in the app's mono 13px on 21px lines (`text-code`) and the person's code theme, with a hairline guide for each step of the file's indent. A file that
     can be written is typed in at once: there is no Edit button, and Revert and Save show only while something is not saved.
     Undo is the person's own: what an agent writes is never a step of it, and it lasts through a switch of view. Tab types
@@ -2105,3 +2106,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-28 | Desktop: a change's buttons hang under it instead of standing on a row of their own; the docked composer is one plain card | After Cursor, at the user's ask. A row over every change pushed the code apart and drew the eye more than the change did. Covering the end of one line is the cost, so lines can be scrolled clear of the buttons, and they keep a row where that cannot work. Under the code a banner, a line and a box made four strips; the ring and the chip already said what the banner did |
 | 2026-12-28 | Desktop: in the Editor sessions are a title with a list, not tabs, and the composer stands under the terminals | People could not tell which session they were in, or find another: tabs in a 400px column showed a word each, and with the conversation hidden its way back was a bare arrow. The composer between the code and a terminal split the work area in two and moved whenever the terminal opened |
 | 2026-12-28 | Desktop: the Editor is laid out as a workbench: a title row and a status bar around rail, Explorer, code and conversation; a change has its row over it again | Chosen by the user from four clickable mockups, for parts that stand where VS Code and Cursor put them. The conversation now outlives the Explorer as a window narrows: people had lost sight of their session. The view switch and each part's toggle have one place, where they were spread over three bars. This takes back the same day's buttons hung under a change: over the end of a line they still hid code and read as clutter, and a row says which change it is and how big. Rows push the code apart; reading a change without anything on it is worth that |
+| 2026-12-28 | Desktop: Git is a tab of the Editor | The branch in the status bar and ⌘⇧G went to the Chat view, and people who pressed them lost the code they were reading. A tab, like the browser's, has the width the graph needs; the Explorer's column does not |

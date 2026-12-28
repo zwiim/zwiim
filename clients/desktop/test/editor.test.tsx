@@ -635,13 +635,64 @@ describe("the Editor's rail and Explorer", () => {
     c.dispose();
   });
 
-  it("goes to the Chat view's Git tab with ⌘⇧G", async () => {
+  /** A repository with one commit, which changed a.rs. */
+  function commitHost() {
     const t = changedHost();
-    t.handlers["git.log"] = () => ({ entries: [] });
+    const sha = "c".repeat(40);
+    const diffOf = t.handlers["git.diff"]!;
+    t.handlers["git.log"] = () => ({
+      entries: [{ hash: "ccccccc", full_hash: sha, author: "A", date: "2026-09-24T00:00:00Z", message: "Fix", files: [], pushed: true, parents: [], refs: [] }],
+      has_upstream: true,
+    });
+    t.handlers["git.diff"] = (p) => ({
+      ...(diffOf(p) as object),
+      ...(p.scope === "commit" ? { base_commit: null, commit: { sha: p.commit, subject: "Fix" }, files: [change("a.rs")] } : {}),
+    });
+    return t;
+  }
+  const openTabs = () => within(screen.getByRole("navigation", { name: "Open files" }));
+  const shownTab = (name: string) => openTabs().queryByRole("button", { name })?.getAttribute("aria-current");
+  const git = () => screen.queryAllByRole("toolbar", { name: "Git" }).filter(inView);
+
+  it.each([
+    ["the branch in the status bar", () => click(within(screen.getByRole("contentinfo")).getByRole("button", { name: "Git, on main" }))],
+    ["its icon on the rail", () => click(rail().getByRole("button", { name: "Git" }))],
+    ["⌘⇧G", () => press({ key: "G", code: "KeyG", shiftKey: true, ...MOD })],
+  ])("opens Git as a tab of the Editor, from %s", async (_, ask) => {
+    const c = await openWith(commitHost());
+    await click(row("a.rs"));
+    await ask();
+    await tick();
+    expect(chatChoice()).toBeTruthy();
+    expect(shownTab("Git")).toBe("page");
+    expect(git()).toHaveLength(1);
+    // Asked for again it is the same tab, and closed it gives the file back.
+    await ask();
+    expect(openTabs().getAllByRole("button", { name: "Git" })).toHaveLength(1);
+    await click(button("Close Git"));
+    expect(shownTab("Git")).toBeUndefined();
+    expect(shownTab("a.rs")).toBe("page");
+    expect(git()).toHaveLength(0);
+    c.dispose();
+  });
+
+  it("reviews a commit's file in the Editor's Git tab, and goes back to the commit", async () => {
+    const t = commitHost();
     const c = await openWith(t);
-    await press({ key: "G", code: "KeyG", shiftKey: true, ...MOD });
-    expect(button("Editor")).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: "Git" }).getAttribute("aria-current")).toBe("page");
+    await click(rail().getByRole("button", { name: "Git" }));
+    await tick();
+    await click(screen.getAllByRole("option", { name: /^Fix/ }).find(inView)!);
+    const details = () => screen.queryAllByRole("dialog", { name: "Commit details" }).find(inView);
+    await click(within(details()!).getByRole("button", { name: /a\.rs/ }));
+    await tick();
+    expect(chatChoice()).toBeTruthy();
+    expect(shownTab("Git")).toBe("page");
+    expect(details()).toBeUndefined();
+    const review = screen.getAllByTestId("diff-review").find(inView)!;
+    expect(t.calls.filter((x) => x.op === "git.diff").map((x) => x.params)).toContainEqual(expect.objectContaining({ scope: "commit", commit: "c".repeat(40) }));
+    await click(within(review).getByRole("button", { name: "Back to the list" }));
+    expect(details()).toBeTruthy();
+    expect(details()!.contains(document.activeElement)).toBe(true);
     c.dispose();
   });
 
@@ -807,8 +858,6 @@ describe("the Editor's status bar", () => {
     expect(status().getByTestId("file-status").textContent).toContain("4 spaces");
     // One file speaks at a time, and nowhere else.
     expect(screen.getAllByTestId("file-status")).toHaveLength(1);
-    await click(status().getByRole("button", { name: "Git, on main" }));
-    expect(chatChoice()).toBeNull();
     c.dispose();
   });
 

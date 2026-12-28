@@ -43,6 +43,11 @@ const NO_SESSIONS: SessionSummary[] = [];
 export const TERMINAL_TAB = "terminal";
 /** The Editor's tab for the browser, beside its files'. */
 export const BROWSER_TAB = "browser";
+/** The Editor's tab for Git: the commits and the commit form. */
+export const GIT_TAB = "git";
+/** The Editor's tabs that are not files, in the order they were opened. */
+export type PageTab = typeof BROWSER_TAB | typeof GIT_TAB;
+export const PAGE_NAMES: Record<PageTab, string> = { [BROWSER_TAB]: "Browser", [GIT_TAB]: "Git" };
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);

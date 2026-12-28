@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Globe, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, GitBranch, Globe, X } from "lucide-react";
 import { fileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { basename } from "@/lib/diff";
 import { hint, shortcut, useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { BROWSER_TAB, docKey, TAB_SHORTCUTS, type OpenDoc } from "@/panels/center/tabs";
+import { BROWSER_TAB, docKey, GIT_TAB, PAGE_NAMES, TAB_SHORTCUTS, type OpenDoc, type PageTab } from "@/panels/center/tabs";
 
 /** A file's tab: flat, the one shown opening onto the code under it. */
 const fileTab = (selected: boolean) =>
@@ -24,6 +24,12 @@ const closeTab = (selected: boolean) =>
     !selected && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
   );
 
+/** The tabs that are not files. */
+const PAGE_ICONS: Record<PageTab, ReactNode> = {
+  [BROWSER_TAB]: <Globe className="size-3.5 shrink-0" />,
+  [GIT_TAB]: <GitBranch className="size-3.5 shrink-0" />,
+};
+
 interface Steps {
   canBack: boolean;
   canForward: boolean;
@@ -31,11 +37,11 @@ interface Steps {
   forward(): void;
 }
 
-/** The Editor's bar over the code: back and forward, then the open files (and the browser) as tabs. The worktree's sessions are over the chat. */
+/** The Editor's bar over the code: back and forward, then the open files (and the browser and Git) as tabs. The worktree's sessions are over the chat. */
 export function EditorTabs({
   docs,
   active,
-  browser,
+  pages,
   unsaved,
   history,
   onSelect,
@@ -44,10 +50,10 @@ export function EditorTabs({
   shortcuts,
 }: {
   docs: OpenDoc[];
-  /** The tab showing (a file's key, or `BROWSER_TAB`); null when none is open. */
+  /** The tab showing (a file's key, or a `PageTab`); null when none is open. */
   active: string | null;
-  /** The browser is open as a tab, after the files. */
-  browser: boolean;
+  /** The browser and Git, when open as tabs: after the files. */
+  pages: readonly PageTab[];
   /** Files with typing not saved. */
   unsaved: ReadonlySet<string>;
   history: Steps;
@@ -62,7 +68,7 @@ export function EditorTabs({
     strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [active]);
 
-  const order = [...docs.map(docKey), ...(browser ? [BROWSER_TAB] : [])];
+  const order = [...docs.map(docKey), ...pages];
   const at = active === null ? -1 : order.indexOf(active);
   const cycle = (by: 1 | -1) => {
     if (order.length === 0) return;
@@ -139,7 +145,7 @@ export function EditorTabs({
           const { icon: Icon } = fileIcon(basename(d.path));
           return tab(docKey(d), basename(d.path), <Icon className="size-4 shrink-0" />, d.path);
         })}
-        {browser && tab(BROWSER_TAB, "Browser", <Globe className="size-3.5 shrink-0" />, "Browser")}
+        {pages.map((p) => tab(p, PAGE_NAMES[p], PAGE_ICONS[p], PAGE_NAMES[p]))}
       </nav>
       {trailing}
     </div>

@@ -112,7 +112,7 @@ import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/T
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
-import { BROWSER_TAB, CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { BROWSER_TAB, CenterTabs, docKey, GIT_TAB, PAGE_NAMES, TERMINAL_TAB, type OpenDoc, type PageTab } from "@/panels/center/tabs";
 import { ChatAnnouncements } from "@/panels/chats/ChatAnnouncements";
 import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
@@ -127,6 +127,7 @@ import { ChangedPlace, FollowButton } from "@/panels/editor/drive/FollowButton";
 import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
 import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
 import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
+import { EditorGit } from "@/panels/editor/EditorGit";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorStatus } from "@/panels/editor/EditorStatus";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
@@ -338,6 +339,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 }
 
 type Tab = "files" | "diff" | "git" | "browser";
+const NO_PAGES: readonly PageTab[] = [];
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "files", label: "Files" },
@@ -480,7 +482,6 @@ export function Workbench({
   /** The panel's Diff tab asked for, open (the palette's review suggestion); a new `n` shows it again. */
   const [showReview, setShowReview] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The panel's Git tab asked for, open (from the Editor, which has none); a new `n` shows it again. */
-  const [showGit, setShowGit] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -548,7 +549,6 @@ export function Workbench({
     setReveal(kept);
     setShowChange(kept);
     setShowReview(kept);
-    setShowGit(kept);
   }, [workspaceId]);
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
@@ -620,15 +620,6 @@ export function Workbench({
     },
     editing && canSearch,
   );
-  // The Git graph is the Chat view's: the key goes there.
-  useShortcut(
-    "show-git",
-    () => {
-      setEditing(false, "key");
-      setShowGit((g) => ({ workspaceId: workspaceId!, n: (g?.n ?? 0) + 1 }));
-    },
-    editing,
-  );
   /** Changed files not marked viewed, for the rail. */
   const [unviewed, setUnviewed] = useState<number | null>(null);
   /** The conversation is open over the code (it has no column beside it). */
@@ -671,7 +662,6 @@ export function Workbench({
     setReveal(null);
     setShowChange(null);
     setShowReview(null);
-    setShowGit(null);
     setBrowserAsk(null);
     setSideDrawer(false);
     setPanelDrawer(false);
@@ -716,34 +706,38 @@ export function Workbench({
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   /** Each worktree's file last shown in its Editor, where a file shows whenever one is open. */
   const editorDoc = useRef<Record<string, string>>({});
-  /** The worktrees whose Editor has the browser open as a tab. */
-  const [browserTabs, setBrowserTabs] = useState<ReadonlySet<string>>(() => new Set());
-  const browserTab = inEditorView && browserTabs.has(workspace.workspace_id);
-  /** The code area shows the browser. */
-  const showingBrowser = browserTab && activeDoc === BROWSER_TAB;
-  function openBrowserTab() {
+  /** The browser and Git, where a worktree's Editor has them open as tabs. */
+  const [pageTabs, setPageTabs] = useState<Readonly<Record<string, readonly PageTab[]>>>({});
+  const pages = (inEditorView && pageTabs[workspace.workspace_id]) || NO_PAGES;
+  /** The one the code area shows, in place of a file. */
+  const page = pages.find((p) => p === activeDoc) ?? null;
+  const showingBrowser = page === BROWSER_TAB;
+  function openPage(tab: PageTab) {
     if (!workspaceId) return;
-    setBrowserTabs((all) => (all.has(workspaceId) ? all : new Set([...all, workspaceId])));
-    setActiveDoc(BROWSER_TAB);
+    setPageTabs((all) => (all[workspaceId]?.includes(tab) ? all : { ...all, [workspaceId]: [...(all[workspaceId] ?? []), tab] }));
+    setActiveDoc(tab);
   }
+  const openBrowserTab = () => openPage(BROWSER_TAB);
+  const openGitTab = () => openPage(GIT_TAB);
   useShortcut("show-browser", openBrowserTab, editing);
+  useShortcut("show-git", openGitTab, editing);
   /** A page opened by an agent waits to be looked at. */
   const [browserDot, setBrowserDot] = useState(false);
   const canBrowse = useHost((s) => hasCapability(s.connection.compat, "browser"));
   const docAt = (key: string | null | undefined) => (key ? shownDocs.find((d) => docKey(d) === key) : undefined);
   const current =
-    docAt(activeDoc) ?? (inEditorView && !showingBrowser ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
+    docAt(activeDoc) ?? (inEditorView && !page ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
   /** The tab showing in the code area. */
-  const currentKey = showingBrowser ? BROWSER_TAB : current && docKey(current);
+  const currentKey = page ?? (current && docKey(current));
   useEffect(() => {
-    if (inEditorView && workspaceId && currentKey && !showingBrowser) editorDoc.current[workspaceId] = currentKey;
-  }, [inEditorView, workspaceId, currentKey, showingBrowser]);
+    if (inEditorView && workspaceId && currentKey && !page) editorDoc.current[workspaceId] = currentKey;
+  }, [inEditorView, workspaceId, currentKey, page]);
   // The conversation over the code makes way for what is asked for there.
   useEffect(() => setConvoOpen(false), [workspaceId, inEditorView, beside, currentKey, current?.at?.n]);
   const seen = useDocHistory(
     inEditorView ? workspaceId : null,
     currentKey,
-    (key) => (key === BROWSER_TAB ? browserTab : !!docAt(key)),
+    (key) => pages.some((p) => p === key) || !!docAt(key),
     setActiveDoc,
   );
   // A terminal's link opened a page: in the Editor its tab comes forward.
@@ -884,7 +878,7 @@ export function Workbench({
   const asking = useIsAsking(workspaceId);
   const edit = useEditRequest(controller, workspaceId ?? "", current?.path ?? "");
   const followHeld =
-    showingBrowser || asking || !!pending || (!review && edit?.state === "done") || (!!currentKey && unsaved.has(currentKey));
+    !!page || asking || !!pending || (!review && edit?.state === "done") || (!!currentKey && unsaved.has(currentKey));
   /** The Editor goes to a file unasked: focus stays where it is, unless it was in the code that goes. */
   function goByItself(path: string, from: OpenFrom = {}) {
     const inCode = !!document.activeElement?.closest('[data-editor-area="code"] [data-file-body]');
@@ -941,7 +935,7 @@ export function Workbench({
   useEffect(() => {
     if (!pending || !toChange.length || shownFor.current === pending.request_id) return;
     shownFor.current = pending.request_id;
-    const busy = showingBrowser || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
+    const busy = page || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
     if (!busy && !(current && toChange.includes(current.path))) goByItself(toChange[0]!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending]);
@@ -990,9 +984,9 @@ export function Workbench({
 
   function closeDoc(key: string) {
     if (key === TERMINAL_TAB) return workspaceId && placeTerminal(workspaceId, "dock");
-    if (key === BROWSER_TAB) {
-      setBrowserTabs((all) => new Set([...all].filter((id) => id !== workspaceId)));
-      return setActiveDoc((k) => (k === BROWSER_TAB ? null : k));
+    if (workspaceId && pages.some((p) => p === key)) {
+      setPageTabs((all) => ({ ...all, [workspaceId]: pages.filter((p) => p !== key) }));
+      return setActiveDoc((k) => (k === key ? null : k));
     }
     if (unsaved.has(key)) setClosing(key);
     else dropDoc(key);
@@ -1490,6 +1484,7 @@ export function Workbench({
             showExplorer(true);
           }}
           browserDot={browserDot}
+          onGit={workspace.is_git_repo ? openGitTab : undefined}
           onBrowser={canBrowse ? openBrowserTab : undefined}
           onShortcuts={() => runCommand("shortcut-sheet")}
           onSettings={() => setSettings({ tab: "general" })}
@@ -1590,12 +1585,12 @@ export function Workbench({
                 style={inEditorView ? editorGrid(beside ? editor.chatWidth : null) : undefined}
                 data-testid="center-layout"
               >
-              {inEditorView && <h1 className="sr-only">{showingBrowser ? "Browser" : current ? basename(current.path) : EDITOR_LABEL}</h1>}
+              {inEditorView && <h1 className="sr-only">{page ? PAGE_NAMES[page] : current ? basename(current.path) : EDITOR_LABEL}</h1>}
               {inEditorView ? (
                 <EditorTabs
                   docs={shownDocs}
                   active={currentKey}
-                  browser={browserTab}
+                  pages={pages}
                   history={seen}
                   unsaved={unsaved}
                   onSelect={setActiveDoc}
@@ -1784,7 +1779,7 @@ export function Workbench({
                     </TabPane>
                   );
                 })}
-                {browserTab && (
+                {pages.includes(BROWSER_TAB) && (
                   <TabPane active={showingBrowser} area="code" onPress={() => setConvoOpen(false)}>
                     <BrowserPanel
                       workspaceId={workspaceId}
@@ -1792,6 +1787,11 @@ export function Workbench({
                       active={showingBrowser && editing}
                       reveal={browserAsk?.workspaceId === workspaceId ? browserAsk : null}
                     />
+                  </TabPane>
+                )}
+                {pages.includes(GIT_TAB) && (
+                  <TabPane active={page === GIT_TAB} area="code" dim={reconnecting} onPress={() => setConvoOpen(false)}>
+                    <EditorGit key={workspaceId} workspace={workspace!} active={page === GIT_TAB && editing} onOpenFile={(path) => openInEditor(path)} />
                   </TabPane>
                 )}
                 {inEditorView && (
@@ -1884,7 +1884,7 @@ export function Workbench({
         </div>
       </main>
       {editing && (
-        <EditorStatus branch={workspace.branch} onGit={workspace.is_git_repo ? () => runCommand("show-git") : undefined} slot={setStatusSlot} />
+        <EditorStatus branch={workspace.branch} onGit={workspace.is_git_repo ? openGitTab : undefined} slot={setStatusSlot} />
       )}
       {workspace && !readOnly && (
         // Mounted but parked in the Editor, whose own parts stand in for it: its lists and open terminals keep their state.
@@ -1912,7 +1912,6 @@ export function Workbench({
             reveal={!inEditorView && reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
             showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
-            showGit={showGit?.workspaceId === workspace.workspace_id ? showGit : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1977,7 +1976,6 @@ function WorkspacePanel({
   reveal: revealAt,
   showChange = null,
   showReview = null,
-  showGit = null,
   wide,
   onWide,
   layout,
@@ -2014,8 +2012,6 @@ function WorkspacePanel({
   showChange?: { path: string; n: number } | null;
   /** The Diff tab to show, open; a new `n` shows it again. */
   showReview?: { n: number } | null;
-  /** The Git tab to show, open; a new `n` shows it again. */
-  showGit?: { n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -2127,10 +2123,6 @@ function WorkspacePanel({
   };
   useSignal(showReview, () => {
     setTab("diff");
-    latestSetShown.current(true);
-  });
-  useSignal(showGit, () => {
-    setTab("git");
     latestSetShown.current(true);
   });
   useSignal(showChange, (c) => reviewChange(c.path));
