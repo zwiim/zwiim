@@ -98,8 +98,9 @@ const inConversation = () => {
   return at;
 };
 
-/** The line over the docked composer, which opens the conversation. */
-const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
+/** The button on the docked composer's row that opens the conversation, named with how it stands. */
+const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /^(Show|Hide) conversation/ });
+const stands = () => strip().getAttribute("aria-label");
 
 describe("switching a worktree between Chat and Editor", () => {
   it("opens from the panel's tab row and comes back from the title row", async () => {
@@ -290,6 +291,19 @@ describe("the composer in the Editor", () => {
     c.dispose();
   });
 
+  it("has the session, the conversation's button and the message on one row", async () => {
+    await resize(720);
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    const row = screen.getByTestId("dock-strip").parentElement!;
+    expect(row.contains(button("Session: old task"))).toBe(true);
+    expect(row.contains(composer())).toBe(true);
+    expect(strip().compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    c.dispose();
+  });
+
   it("closes the conversation when the code is pressed", async () => {
     await resize(850);
     const t = workbenchHost();
@@ -312,8 +326,7 @@ describe("the composer in the Editor", () => {
     await openSession(t, { status: "prompting", pending_request: permission });
     await openEditor();
     expect(inView(button(/^Allow/))).toBe(true);
-    expect(strip().textContent).toContain("Needs you");
-    expect(strip().textContent).toContain("Run cargo test");
+    expect(stands()).toBe("Show conversation. Needs you: Run cargo test");
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
     c.dispose();
   });
@@ -333,7 +346,7 @@ describe("the composer in the Editor", () => {
     c.dispose();
   });
 
-  it("says on the strip what the agent is doing, else what was said last", async () => {
+  it("says on its button what the agent is doing, else what was said last", async () => {
     await resize(850);
     const t = workbenchHost();
     t.handlers["session.history"] = (p) => ({
@@ -346,8 +359,7 @@ describe("the composer in the Editor", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
     await openEditor();
-    expect(strip().textContent).toContain("Claude Code");
-    expect(strip().textContent).toContain("Fixed it in auth.rs.");
+    expect(stands()).toBe("Show conversation. Claude Code: Fixed it in auth.rs.");
     c.dispose();
   });
 
@@ -364,6 +376,11 @@ describe("the composer in the Editor", () => {
     expect(inView(composer())).toBe(true);
     expect(document.activeElement).toBe(panel("Conversation"));
     expect(panel("Conversation").getAttribute("aria-pressed")).toBe("false");
+    // With room for it, the foot's button gives it its column back.
+    await click(strip());
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("dock-strip")).toBeNull();
+    await click(panel("Conversation"));
     // Its key does the same, and gives the composer the focus the conversation had.
     act(() => (document.activeElement as HTMLElement).blur());
     await press({ key: "∫", code: "KeyB", altKey: true, ...MOD });

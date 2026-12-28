@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { ChevronUp, PanelRightOpen } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import type { AgentRequest, SessionView } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { popupOpen } from "@/components/ui/drawer";
@@ -9,22 +9,19 @@ import { sessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { currentPlan } from "@/panels/tasks/plan";
 
-/** The conversation while only its composer docks under the code: a line over the composer opens it over the code. */
+/** The conversation while it has no column: at the foot of the Editor one row has its session, the way to it and the composer. */
 export interface ConvoDock {
   open: boolean;
   onOpen(open: boolean): void;
-  /** Give the conversation its own column again; absent where there is no room for one. */
+  /** There is room for its column, which the person put away: the way to it is to put it back. */
   onShowBeside?(): void;
-  /** The worktree's sessions, at the start of the line. */
+  /** The worktree's sessions, at the start of the row. */
   sessions: React.ReactNode;
 }
 
-/** Where the opened conversation shows: over the code, down to the composer. Closed it stays laid out, so its scroll stays. */
+/** Where the opened conversation shows: in place of the code, down to the composer's row. Closed it stays laid out, so its scroll stays. */
 export const convoLayer = (open: boolean) =>
-  cn(
-    "bg-popover shadow-pop rounded-t-card absolute inset-x-3 bottom-full z-10 flex h-[min(640px,calc(100vh-14rem))] flex-col overflow-hidden border border-b-0",
-    !open && "invisible",
-  );
+  cn("bg-background absolute inset-x-0 bottom-full z-10 flex h-[calc(100vh-9rem)] flex-col overflow-hidden border-b", !open && "invisible");
 
 /**
  * Esc anywhere in the session closes its opened conversation, once nothing in it wanted the key. It is always used up
@@ -36,8 +33,6 @@ export const closeOnEscape = (dock: ConvoDock) => (e: React.KeyboardEvent) => {
   // A menu or the delete question over it closes by itself.
   if (!popupOpen(e.currentTarget)) dock.onOpen(false);
 };
-
-const BESIDE = "Show conversation beside the code";
 
 /** What a waiting request asks, in a line. */
 function asked(request: AgentRequest): string {
@@ -82,58 +77,51 @@ function lastSaid(view: SessionView): { by: "agent" | "person"; text: string } |
   return null;
 }
 
-/** The one line over the docked composer: what the agent asks or is doing, else what was said last. It opens the conversation. */
-export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: string; sessionId: string | null; dock: ConvoDock }) {
+/** Before the docked composer, on its row: the session, and the button that shows the conversation and says how it stands. */
+export function DockLead({ workspaceId, sessionId, dock }: { workspaceId: string; sessionId: string | null; dock: ConvoDock }) {
   const root = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  // The conversation went with focus in it: focus comes to the line that opens it.
+  // The conversation went with focus in it: focus comes to the button that opens it.
   useLayoutEffect(() => {
-    if (!dock.open && root.current?.previousElementSibling?.contains(document.activeElement)) toggle.current?.focus();
+    if (!dock.open && root.current?.closest("[data-convo]")?.querySelector("[data-convo-layer]")?.contains(document.activeElement)) toggle.current?.focus();
   }, [dock.open]);
   const summary = useHost((s) => s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId));
   const view = useHost((s) => (sessionId ? s.sessions[sessionId] : undefined));
   const agent = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? "The agent");
   const state = sessionState(summary, view);
-  const { who, text } = ((): { who: string; text: string } => {
-    if (!sessionId) return { who: "", text: "Write below to start" };
-    if (view?.pendingRequest) return { who: "Needs you", text: oneLine(asked(view.pendingRequest)) };
+  const stands = ((): string | null => {
+    if (!sessionId) return null;
+    if (view?.pendingRequest) return `Needs you: ${oneLine(asked(view.pendingRequest))}`;
     if (state === "working") {
       const plan = currentPlan(view);
       const step = plan?.state === "working" && plan.at !== null ? plan.steps[plan.at] : undefined;
-      return step ? { who: `Step ${plan!.at! + 1} of ${plan!.steps.length}`, text: step.title } : { who: "Working", text: "" };
+      return step ? `Step ${plan!.at! + 1} of ${plan!.steps.length}: ${step.title}` : "Working";
     }
-    if (view?.lastError) return { who: "Failed", text: oneLine(view.lastError.message) };
+    if (view?.lastError) return `Failed: ${oneLine(view.lastError.message)}`;
     const said = view && lastSaid(view);
-    if (said) return { who: said.by === "agent" ? agent : "You", text: said.text };
-    return { who: "", text: "No messages yet" };
+    return said ? `${said.by === "agent" ? agent : "You"}: ${said.text}` : null;
   })();
+  const label = `${dock.open ? "Hide" : "Show"} conversation`;
   return (
-    <div ref={root} className="@container/strip relative z-20 flex items-center gap-1 px-3 pt-1.5" data-testid="dock-strip">
+    <div ref={root} className="flex h-11 min-w-0 shrink-0 items-center gap-1" data-testid="dock-strip">
       {dock.sessions}
-      <button
-        ref={toggle}
-        type="button"
-        className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control pr-0.5 pl-2 text-left text-xs transition-colors"
-        aria-expanded={dock.open}
-        onClick={() => dock.onOpen(!dock.open)}
-      >
-        {who && <span className="text-foreground shrink-0 font-medium">{who}</span>}{" "}
-        <span className="min-w-0 flex-1 truncate">{text}</span>{" "}
-        {/* Drawn as the button it is: it is the way to the conversation. Short of room it says less, never nothing. */}
-        <span className="text-foreground border-border bg-input/30 flex h-6 shrink-0 items-center gap-1 rounded-control border px-2 font-medium">
-          <span>
-            {dock.open ? "Hide" : "Show"} <span className="@max-[640px]/strip:sr-only">conversation</span>
+      <Tooltip content={<span className="line-clamp-3 max-w-72">{stands ?? label}</span>} side="top">
+        <Button
+          ref={toggle}
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0 gap-1.5 px-2 text-xs"
+          aria-label={stands ? `${label}. ${stands}` : label}
+          aria-expanded={dock.onShowBeside ? undefined : dock.open}
+          onClick={() => (dock.onShowBeside ? dock.onShowBeside() : dock.onOpen(!dock.open))}
+        >
+          <MessageSquare />
+          <span aria-hidden>
+            {dock.open ? "Hide" : "Show"}
+            <span className="@max-[960px]/row:hidden"> conversation</span>
           </span>
-          <ChevronUp className={cn("size-3.5 transition-transform duration-200", dock.open && "rotate-180")} aria-hidden />
-        </span>
-      </button>
-      {dock.onShowBeside && (
-        <Tooltip content={BESIDE}>
-          <Button className="text-muted-foreground" size="icon-sm" variant="ghost" aria-label={BESIDE} onClick={dock.onShowBeside}>
-            <PanelRightOpen />
-          </Button>
-        </Tooltip>
-      )}
+        </Button>
+      </Tooltip>
     </div>
   );
 }

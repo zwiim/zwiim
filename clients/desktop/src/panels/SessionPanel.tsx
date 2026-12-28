@@ -100,7 +100,7 @@ import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
 import { NewChatCard } from "./NewChatCard";
-import { closeOnEscape, convoLayer, DockStrip, type ConvoDock } from "./editor/DockStrip";
+import { closeOnEscape, convoLayer, DockLead, type ConvoDock } from "./editor/DockStrip";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import { LandingHeading, Starters, WherePicker, WorktreeChip } from "./Landing";
 import { worktreeLabel } from "./Sidebar";
@@ -614,10 +614,11 @@ function NewSession({
         leaving && "pointer-events-none",
       )}
       data-testid="landing"
+      data-convo=""
       onKeyDown={dock ? closeOnEscape(dock) : undefined}
     >
       {dock ? (
-        <div className={convoLayer(dock.open)} aria-hidden={!dock.open}>
+        <div className={convoLayer(dock.open)} aria-hidden={!dock.open} data-convo-layer="">
           <p className="text-muted-foreground text-ui m-auto px-6 text-center">Write below to start a session in this worktree.</p>
         </div>
       ) : (
@@ -626,7 +627,6 @@ function NewSession({
           sub={chat ? CHATS_SUB : WORKTREE_SUB}
         />
       )}
-      {dock && workspaceId && <DockStrip workspaceId={workspaceId} sessionId={null} dock={dock} />}
       {agents === null && <p className="text-muted-foreground px-6 pb-2 text-center text-xs">Checking which agents this host can run…</p>}
       {agents !== null && agent === null && settingUp && (
         <p className="text-muted-foreground px-6 pb-2 text-center text-xs" role="status">{`Setting up ${settingUp.name}…`}</p>
@@ -640,6 +640,7 @@ function NewSession({
         workspaceId={place}
         landing
         docked={!!dock}
+        lead={dock && workspaceId && <DockLead workspaceId={workspaceId} sessionId={null} dock={dock} />}
         fill={fill}
         initialDraft={seed?.text ? { text: seed.text, files: [] } : undefined}
         autoFocus={chat || !!seed?.text}
@@ -1177,6 +1178,7 @@ function OpenSession({
     <div
       className={dock ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"}
       data-answer-keys
+      data-convo=""
       onKeyDown={dock ? closeOnEscape(dock) : undefined}
     >
       {/* The tab carries the state; this says its changes aloud, once. */}
@@ -1187,6 +1189,7 @@ function OpenSession({
       <div
         className={dock ? convoLayer(dock.open) : "relative flex min-h-0 flex-1 flex-col"}
         aria-hidden={(dock && !dock.open) || undefined}
+        data-convo-layer=""
       >
         <div
           ref={scroller}
@@ -1332,7 +1335,6 @@ function OpenSession({
           </div>
         </div>
       </div>
-      {dock && workspaceId && <DockStrip workspaceId={workspaceId} sessionId={sessionId} dock={dock} />}
       {root ? (
         <div className="shrink-0 px-6 pt-1 pb-4">
           <div className="mx-auto flex w-full max-w-chat flex-col gap-2">
@@ -1363,6 +1365,7 @@ function OpenSession({
           putRef={composerPut}
           onOptionKey={optionKeys.onKey}
           docked={!!dock}
+          lead={dock && workspaceId && <DockLead workspaceId={workspaceId} sessionId={sessionId} dock={dock} />}
           handoffChat={sessionId}
           arrived={arrivedNow}
           transcript={waitingTranscript(view)}
@@ -1932,7 +1935,7 @@ const COMPOSER_MAX_PX = 240;
 const COMPOSER_TEXT = "text-body px-4 pt-3.5 pb-1";
 /** Docked in the Editor the box starts one line tall, its controls on that line, and leaves the code its room. */
 const DOCKED_MAX_PX = 120;
-const DOCKED_TEXT = "text-body px-4 py-3";
+const DOCKED_TEXT = "text-body px-3 py-3";
 
 /**
  * The control surface for the agent's next turn: the message, and in its
@@ -1953,8 +1956,10 @@ function Composer(props: {
   autoFocus?: boolean;
   /** On a landing, in the middle of the page: the box is three lines tall to start. */
   landing?: boolean;
-  /** Under the Editor's code: one line tall to start, with its controls on that line. */
+  /** At the Editor's foot: one row, a line tall to start, with its controls on that line. */
   docked?: boolean;
+  /** Docked, what stands before the box on its row. */
+  lead?: React.ReactNode;
   /** The thread was just opened by a landing's first message: the composer fades up into its dock and takes focus. */
   arrived?: boolean;
   /** Replaces the message with `text` and focuses the box; each new `n` does it again (a starter). */
@@ -2174,7 +2179,7 @@ function Composer(props: {
   }
 
   return (
-    <div className={cn("shrink-0", docked ? "px-3 pt-0.5 pb-2.5" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
+    <div className={cn("shrink-0", docked ? "bg-sidebar @container/row relative z-20 px-2 py-2" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
       <div className={cn("mx-auto flex w-full flex-col gap-2", !docked && "max-w-chat")}>
         {/* Docked, what is said over the box scrolls rather than pushing the code out of view. */}
         <div className={docked ? cn("flex flex-col gap-2 overflow-y-auto empty:hidden", DOCKED_NOTICES) : "contents"}>
@@ -2191,10 +2196,13 @@ function Composer(props: {
         )}
         {props.dock}
         </div>
+        <div className={docked ? "flex items-end gap-2" : "contents"}>
+        {docked && props.lead}
         <div
           className={cn(
             "bg-card ease-std relative ring-1 transition-shadow duration-120",
-            docked ? "flex flex-wrap items-end rounded-xl" : "rounded-2xl shadow-lg",
+            // Measured docked: what the row has no room for goes. Its menus still open over the conversation.
+            docked ? "@container/foot z-20 flex min-w-0 flex-1 flex-wrap items-end rounded-xl" : "rounded-2xl shadow-lg",
             props.fullAccess ? "ring-brand/50" : props.planning ? "ring-plan/50" : "ring-border focus-within:ring-ring/60",
           )}
           data-testid="composer"
@@ -2256,7 +2264,7 @@ function Composer(props: {
             onRemove={attachments.remove}
           />
           </div>
-          <div className={cn("relative", docked && "min-w-0 flex-1 basis-60")}>
+          <div className={cn("relative", docked && "min-w-40 flex-1 basis-40")}>
           {colored && <TypedMentions parts={colored} className={textClass} layer={layer} />}
           <textarea
             ref={area}
@@ -2320,13 +2328,22 @@ function Composer(props: {
               e.target.value = "";
             }}
           />
-          <div className={cn("flex items-center gap-1 px-2 pb-2", docked && "ml-auto max-w-full pb-1.5")}>
+          <div className={cn("flex items-center gap-1 px-2 pb-2", docked && "ml-auto min-w-0 pb-1.5")}>
             {!docked && props.leading}
             {/* Measured, so a narrow column drops whole words from the model's chip. Its picker still opens over the
-                conversation; docked, the row is as wide as what is in it and there is nothing to measure. */}
-            <div className={cn("flex min-w-0 flex-1 items-center gap-0.5", !docked && "@container/controls z-20")}>{props.controls}</div>
+                conversation. Docked, it has a width of its own, since the message has what is left. */}
+            <div
+              className={cn(
+                "@container/controls z-20 flex min-w-0 items-center gap-0.5",
+                docked ? "w-28 justify-end @min-[520px]/foot:w-44 @min-[680px]/foot:w-72" : "flex-1",
+              )}
+            >
+              {props.controls}
+            </div>
             {props.tools}
-            <ConnectorsButton workspaceId={props.workspaceId} />
+            <div className={docked ? "@max-[480px]/foot:hidden" : "contents"}>
+              <ConnectorsButton workspaceId={props.workspaceId} />
+            </div>
             {attachments.enabled && (
               <Button
                 size="icon-sm"
@@ -2360,6 +2377,7 @@ function Composer(props: {
               </button>
             )}
           </div>
+        </div>
         </div>
       </div>
     </div>

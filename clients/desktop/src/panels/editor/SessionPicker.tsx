@@ -32,6 +32,7 @@ export function SessionPicker({
   workspaceId,
   sessionId,
   side,
+  plus = true,
   className,
   onSelect,
 }: {
@@ -40,6 +41,8 @@ export function SessionPicker({
   sessionId: string | null;
   /** Where its list opens. */
   side: Side;
+  /** New session beside it too; without room for it, it is in the list. */
+  plus?: boolean;
   className?: string;
   onSelect(id: string | null): void;
 }) {
@@ -94,7 +97,7 @@ export function SessionPicker({
           )}
           <ChevronDown className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </button>
-        <Menu open={open} anchor={button} side={side} label={SESSIONS_LABEL} className="w-[min(20rem,calc(100cqw-1rem))]" onClose={() => setOpen(false)}>
+        <Menu open={open} anchor={button} side={side} label={SESSIONS_LABEL} className="w-80 max-w-[calc(100vw-4rem)]" onClose={() => setOpen(false)}>
           <div className="flex max-h-[min(24rem,50vh)] flex-col gap-0.5 overflow-y-auto overscroll-contain">
             {sessions.map((s) => {
               const is = stateOf(s);
@@ -125,11 +128,13 @@ export function SessionPicker({
           )}
         </Menu>
       </div>
-      <Tooltip content={`${NEW_SESSION} (${hint("new-session")})`}>
-        <Button className="text-muted-foreground" size="icon-sm" variant="ghost" aria-label={NEW_SESSION} onClick={() => choose(null)}>
-          <Plus />
-        </Button>
-      </Tooltip>
+      {plus && (
+        <Tooltip content={`${NEW_SESSION} (${hint("new-session")})`}>
+          <Button className="text-muted-foreground" size="icon-sm" variant="ghost" aria-label={NEW_SESSION} onClick={() => choose(null)}>
+            <Plus />
+          </Button>
+        </Tooltip>
+      )}
       {deleting.confirm}
     </nav>
   );

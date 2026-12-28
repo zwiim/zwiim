@@ -42,7 +42,7 @@ export function EditorTitle({
   const repository = workspace.alias ?? workspace.name;
   return (
     <header
-      className="bg-sidebar border-sidebar-border @container/title absolute inset-x-0 top-0 flex h-10 items-center gap-2 border-b px-2"
+      className="bg-sidebar border-sidebar-border @container/title absolute inset-x-0 top-0 z-30 flex h-10 items-center gap-2 border-b px-2"
       data-editor-area="title"
     >
       <Tooltip content={`Worktrees (${hint("toggle-sidebar")})`}>

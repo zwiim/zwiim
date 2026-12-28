@@ -1720,12 +1720,9 @@ export function Workbench({
                             ? {
                                 open: convoOpen,
                                 onOpen: setConvoOpen,
-                                onShowBeside:
-                                  editorMode({ window: windowWidth, ...editorSize, chatHidden: false }).chat === "side"
-                                    ? () => showChatBeside(true)
-                                    : undefined,
+                                onShowBeside: canBeside ? () => showChatBeside(true) : undefined,
                                 sessions: (
-                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" className="max-w-[45%] shrink-0" onSelect={selectSession} />
+                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" plus={false} className="max-w-52" onSelect={selectSession} />
                                 ),
                               }
                             : null

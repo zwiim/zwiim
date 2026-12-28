@@ -329,7 +329,7 @@ describe("the first send from a landing (Swap)", () => {
     send();
     await waitFor(() => expect(screen.queryByTestId("landing")).toBeNull());
     const box = screen.getByTestId("composer");
-    expect(box.parentElement!.parentElement!.className).toContain("animate-dock-in");
+    expect(box.parentElement!.parentElement!.parentElement!.className).toContain("animate-dock-in");
     expect(document.activeElement).toBe(box.querySelector("textarea"));
     controller.dispose();
   });
@@ -337,7 +337,7 @@ describe("the first send from a landing (Swap)", () => {
   it("does not dock a thread opened any other way", async () => {
     const t = new FakeTransport();
     const { controller } = await mount(t, "f1");
-    expect(screen.getByTestId("composer").parentElement!.parentElement!.className).not.toContain("animate-dock-in");
+    expect(screen.getByTestId("composer").parentElement!.parentElement!.parentElement!.className).not.toContain("animate-dock-in");
     controller.dispose();
   });
 });
