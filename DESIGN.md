@@ -1155,7 +1155,7 @@ Shared controls live in `components/ui/`:
    arrow keys).
 4. `SettingsRow` is the existing `SettingRow` in `settings/rows.tsx`.
 5. `empty-state.tsx` (`EmptyState`): icon, title, body, actions.
-6. `panel-toolbar.tsx` (`PanelToolbar`): 36px; 44 as the first row of the Editor's Explorer (`--toolbar`), level with the files' bar.
+6. `panel-toolbar.tsx` (`PanelToolbar`): 36px.
 7. `dialog.tsx` (`Dialog`, `DialogHeader`): one header, with the close button
    always top-right; the title labels the dialog.
 8. `kbd.tsx` (`Kbd`): a shortcut in the platform's keys. `MenuItem` uses it.
@@ -1225,49 +1225,58 @@ beside them. It is a view of one worktree, remembered per worktree on this compu
 worktree that is archived, or a read-only repository root, has no Editor.
 
 1. **The switch.** An outline button, `Editor`, at the end of the right panel's tabs; with the panel closed, at the
-   end of the center's bar. `Back to chat` takes the same corner. ⌥⌘E goes both ways. A switch or a resize never
+   end of the center's bar. In the Editor the title row ends with `Chat | Editor`. ⌥⌘E goes both ways. A switch or a resize never
    remounts the chat or an open file: text typed in either, attached files, scroll and framed pages stay.
 2. **The composer never hides**, at any width. Everything else gives way to it.
-3. **Widths.** The code keeps at least 480.
+3. **Widths.** The code keeps at least 480. The conversation has its room next: as the window narrows the Explorer goes first.
 
    | Room | Explorer | Conversation |
    | --- | --- | --- |
-   | the code keeps 480 beside a conversation of 320 or more (from 1108 at the default Explorer) | docked | beside the code, up to 400 (320 to 560) |
-   | 900 up to that | docked, 264 (200 to 420) | the composer docks at the foot |
-   | under 900 | a drawer from the rail | the composer docks at the foot |
+   | from 1200 | docked, 252 (200 to 420) | beside the code, 372 (320 to 560) |
+   | 860 to 1199 | a drawer; docked from 900 while the conversation is hidden | beside the code, 320 or more |
+   | under 860 | a drawer | one row at the foot |
 
+   **Title row**, 40px, `sidebar`, over every part: the worktree (it opens the worktrees, as a drawer), `Go to file` (⌘P) in the
+   middle, a toggle for each part that has a place (Explorer, Terminal ⌃`, Conversation ⌥⌘B; pressed while it shows), and the
+   switch. Panels meet at hairlines. **Status bar**, 24px, under every part: the branch (it goes to Git), and at its end how the open
+   file stands: the caret's place, indent, language, line endings, whether it is saved. A file has no status line of its own here.
 4. **Rail**, 44px, `sidebar`: 20px icons in 36px buttons, no names under them, so the code keeps the width; the name and its
-   key are a tooltip beside each (at once on keyboard focus) and its accessible name. Worktrees (the sidebar, as a
-   drawer), then Changes, Files and Search (a vertical tablist; the shown one pressed again folds the Explorer), then
-   Browser and Terminal, with Keys and Settings at the foot. Changes carries the count of files not marked viewed, said
-   in its name ("Changes, 3 files not viewed"); Browser a dot when an agent opened a page.
-5. **Explorer.** Changes is the Diff list with its scope, without a review of its own: a row opens the file in its
-   changes, and its round button marks it viewed (Space on the row). A file whose lines
-   change is no longer viewed, even if as many did (one that cannot be compared, after any change). A deleted file opens on its removed lines. Files is the Files list. Search lists matching lines by file; one opens the
-   file at that line, marked.
-6. **Files' bar**, 44px: back and forward through the files seen (⌘[ ⌘]), then a tab per open file, with its type's icon, and the browser's. A
-   dot marks typing not saved. Under the code, the terminals: folded to their 36px bar or open to 60% of the window's
-   height at most, to the edges, with no box of its own. With no terminal there is no bar: Terminal on the rail, or ⌃`, brings it with New terminal, and puts it away. A page an agent opens never takes the code's place.
-7. **The conversation** beside the code has its own bar: the session that shows, by its title, New session, Hide
-   conversation, Back to chat. The title opens the worktree's sessions, newest first: whole titles (two lines), what each is
+   key are a tooltip beside each (at once on keyboard focus) and its accessible name. Files and changes, then Search (a vertical
+   tablist; the shown one pressed again folds the Explorer), then Browser, with Keys and Settings at the foot. The first carries the
+   count of files to review, or not marked viewed, said in its name; Browser a dot when an agent opened a page.
+5. **Explorer.** One column: Files over the changes, each under a 32px heading that folds it, remembered. The changes are as tall as
+   their rows, up to 45% of the column. ⌘⇧E and ⌘⇧R go to each, unfolding it; pressed again in it they fold the Explorer. The second is
+   headed `To review` with its count while something is left, else `Changes`; its `⋯` chooses between what is left and `All changes`,
+   which has the scope. A row opens the file in its
+   changes, and without a review its round button marks it viewed (Space on the row). A file whose lines
+   change is no longer viewed, even if as many did (one that cannot be compared, after any change). A deleted file opens on its removed
+   lines. Search takes the column's place and lists matching lines by file; one opens the file at that line, marked.
+6. **Files' bar**, 36px: back and forward through the files seen (⌘[ ⌘]), then a flat tab per open file, with its type's icon, and the
+   browser's; the one shown has the code's own background under a 2px `brand` rule. A
+   dot marks typing not saved. Under the code, the terminals: open, up to 60% of the window's
+   height, to the edges, or away with no bar left; their shells go on. With none yet, Terminal brings a bar with New terminal. A page an
+   agent opens never takes the code's place.
+7. **The conversation** beside the code has its own bar: the session that shows, by its title, and New session. The title opens the
+   worktree's sessions, newest first: whole titles (two lines), what each is
    doing or when it last changed, New session, and Delete this session. A count beside it says how many others need the
-   person. Never tabs here: a column this narrow cuts them to a word. Docked, the composer stands at the foot of the window,
-   under the code and the terminals, one line tall to start with its controls on that line, under one line of its own: the
-   same session title and New session, then what the agent asks ("Needs you"), is doing ("Step 3 of 5"), or said last, and
-   a button, Show conversation (Show under 640). It opens the conversation over what is above, up to 640px; the composer does
-   not move. Esc, a press in the code,
+   person. Never tabs here: a column this narrow cuts them to a word. Without its column the foot of the window is one row, under
+   the code and the terminals: the session's title, a labelled button (`Show conversation`; `Show` under 960) whose name and tooltip say
+   what the agent asks ("Needs you"), is doing ("Step 3 of 5"), or said last, and the composer, one line tall to start with its
+   controls on that line. The button is never a bare icon: it is the way to the session. It puts the conversation in the code's place, down to the
+   row; with room for its column, it gives that back instead. Esc, a press in the code,
    or opening a file closes it; Esc never answers a card while the conversation is open. The box has no
    shadow and no banner: full access and plan show as its ring and in the model chip, which leads out of them. Approval cards show over the
-   composer with the conversation closed.
+   row with the conversation closed.
 8. **Keyboard.** F6 and ⇧F6 go round the parts on screen; Esc in the Explorer or an idle composer goes back to the
-   code. Skip to code and Skip to composer are the first two stops. Rail, Explorer, Code, Conversation and Terminal are
+   code. Skip to code and Skip to composer are the first two stops. The title row, Rail, Explorer, Code, Conversation, Terminal and the status bar are
    named landmarks or regions, and the open file's name is the page's heading.
 9. Git's graph stays in the Chat view: ⌘⇧G goes there.
-10. **The code** is an editor (CodeMirror), in the app's mono 12px on 20px lines and the person's code theme. A file that
+10. **The code** is an editor (CodeMirror), in the app's mono 13px on 21px lines (`text-code`) and the person's code theme, with a hairline guide for each step of the file's indent. A file that
     can be written is typed in at once: there is no Edit button, and Revert and Save show only while something is not saved.
     Undo is the person's own: what an agent writes is never a step of it, and it lasts through a switch of view. Tab types
     the file's own indent; Esc then Tab, or F6, leaves the code. ⌘D adds the next match to the selection. Every app
-    shortcut works with the caret in the code.
+    shortcut works with the caret in the code. From 1200 up, and to 10,000 lines, the file is drawn small at the right edge (66px): its
+    shape, what changed (a colour and a mark at the edge) and what is on screen; a press goes there. A screen reader is not told of it.
 11. **Changes and Edit** are a changed file's two views, and ⌘E goes between them on the same line. Changes is read with a
     caret, line by line: kept, added (`add`, a + beside its number) and removed (`del`, a −) lines, and one line for each
     fold (an inset `muted` pill, ↕ beside it), which Enter, Space or a click opens. A screen reader hears what each line is ("Added line 31", "Removed line")
@@ -1294,15 +1303,14 @@ worktree that is archived, or a read-only repository root, has no Editor.
     the files' bar, shows while the agent works; beside it, followed or not, the file and line that changed last (`settle.ts:61`). A click, a scroll or a key in the code, or opening a file, stops it; a
     message from the composer starts it again, an Edit from the code does not. It moves the code, never the focus.
 17. **Review.** What an agent changed waits to be kept or undone, whichever agent or tool wrote it; the Host remembers. A file
-    with something left opens on that alone, against the file as last kept. Under each change, at the right
-    edge of the code, hang its buttons (24px, `popover`): Ask (an icon), Undo, Keep. They take no line's room and every line can
-    be scrolled clear of them; where long lines wrap, and side by side, they get a row of their own (32px). The change the
-    caret is at has its Keep filled (`done`) and its keys shown (no keys side by side). A change longer than the screen keeps them at the
-    bottom of the code until its end is reached. Its Ask box takes their place. One bar under the code, never two: it has the step to the next change,
-    what was decided last with Put it back, the file's status (the caret's place from 600, the rest from 840), Undo file, Keep
-    file (filled), the next file, and in `⋯` Keep all, Undo all and All changes. While something is left the Explorer's list
-    is a switch, `To review 2` or `All changes`, one list at a time in the same rows; the count is on the rail too, in place
-    of viewed marks. With no file open, the code's place offers the first file to review.
+    with something left opens on that alone, against the file as last kept. Over each change stands a row (`card`, 34px,
+    before the lines and never over them), as wide as the code that shows: `Change 2 of 6`, `+3 −1`, Ask, Undo, Keep. The change the
+    caret is at has the `brand` rule on its leading edge, its Keep filled (`done`) and its keys shown (no keys side by side, where the
+    row is over both sides). Scrolled off, its row stands at the top of the code until the change has gone too. While its Ask box is open
+    the buttons go. One bar under the code: the step to the next change,
+    what was decided last with Put it back, Undo file, Keep
+    file (filled), the next file, and in `⋯` Keep all, Undo all and All changes. With no file open, the code's place offers the first
+    file to review.
     J and K step, Y keeps, N undoes, A asks, only where nothing is typed and never under an approval. What is one way out asks
     first: Undo all, and an undo where the person's own lines are among the agent's. The commit sheet says
     what is left in a file, and leaves it unticked for someone who keeps and undoes.
@@ -2095,3 +2103,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-28 | Desktop: the Editor has one list of changes and one bar under the code | The files to review stood over the same files again in other rows, and a review bar, a status line, the composer and an empty terminal bar stacked under the code, leaving ten lines of it in a small window. The two lists became a switch, the status moved into the review's bar, and a terminal's bar is there only with a terminal. Words that would be cut to a letter (the mode, the effort, what a branch is compared with) go whole and stay in the control's name and title |
 | 2026-12-28 | Desktop: a change's buttons hang under it instead of standing on a row of their own; the docked composer is one plain card | After Cursor, at the user's ask. A row over every change pushed the code apart and drew the eye more than the change did. Covering the end of one line is the cost, so lines can be scrolled clear of the buttons, and they keep a row where that cannot work. Under the code a banner, a line and a box made four strips; the ring and the chip already said what the banner did |
 | 2026-12-28 | Desktop: in the Editor sessions are a title with a list, not tabs, and the composer stands under the terminals | People could not tell which session they were in, or find another: tabs in a 400px column showed a word each, and with the conversation hidden its way back was a bare arrow. The composer between the code and a terminal split the work area in two and moved whenever the terminal opened |
+| 2026-12-28 | Desktop: the Editor is laid out as a workbench: a title row and a status bar around rail, Explorer, code and conversation; a change has its row over it again | Chosen by the user from four clickable mockups, for parts that stand where VS Code and Cursor put them. The conversation now outlives the Explorer as a window narrows: people had lost sight of their session. The view switch and each part's toggle have one place, where they were spread over three bars. This takes back the same day's buttons hung under a change: over the end of a line they still hid code and read as clutter, and a row says which change it is and how big. Rows push the code apart; reading a change without anything on it is worth that |
