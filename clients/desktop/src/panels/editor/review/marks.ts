@@ -1,7 +1,7 @@
-// The buttons of each change to review, as part of the code surface: they hang under its last line at the right edge, scroll
-// with the lines and take no line's room. What is in each is drawn by React into the elements given here.
+// The row over each change to review, as part of the code surface: it stands before the change's first line and scrolls with
+// it. What is in each is drawn by React into the elements given here.
 
-import { Prec, type EditorState, type Extension } from "@codemirror/state";
+import type { EditorState, Extension } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { RefObject } from "react";
 import type { FileLine } from "@zwiim/sdk";
@@ -13,8 +13,8 @@ export interface Marks {
   els: readonly HTMLElement[];
   /** The caret is on change `k`, or past it and before the next. */
   onAt(k: number): void;
-  /** Whether the caret's change goes on past the bottom of what is on screen, and its buttons with it. */
-  onSpill(spills: boolean): void;
+  /** Whether the row over the caret's change has scrolled off the top while the change is still on screen. */
+  onPast(past: boolean): void;
   handle: RefObject<Handle | null>;
 }
 export interface Handle {
@@ -39,36 +39,36 @@ export function stretches(lines: readonly FileLine[]): [from: number, to: number
 /** The change line `i` of the comparison is in, or the last before it; the first when there is none. */
 export const changeAt = (all: readonly [number, number][], i: number): number => Math.max(0, all.filter(([from]) => from <= i).length - 1);
 
-/** The room they take where they would hide too much: long lines wrap, so a covered end could not be scrolled clear, or a
- *  side has half the width. Both sides alike (rem). */
-const ROOM = 2;
-/** Everywhere else a line can be scrolled clear of them, as every line ends with this much space (rem). */
-const CLEAR = 13;
-const clear = [
-  Prec.high(EditorView.theme({ ".cm-line": { paddingRight: `${CLEAR}rem` } })),
-  // The caret, or a match gone to, stops short of them.
-  EditorView.scrollMargins.of(() => ({ right: CLEAR * 16 })),
-];
+/** How tall the row over a change is (rem): both sides alike, side by side. */
+const ROOM = 2.125;
+/** In px, for what is measured. */
+export const ROW = ROOM * 16;
 
-class Under extends WidgetType {
+/** The row over a change has scrolled off the top while the change itself is still read: `top` and `bottom` are the change's lines'. */
+export const rowIsPast = ({ top, bottom }: { top: number; bottom: number }, scrolled: number, line: number): boolean =>
+  top - ROW / 2 < scrolled && bottom - line > scrolled;
+
+class Over extends WidgetType {
   constructor(
     readonly el: HTMLElement | null,
-    readonly room: number,
+    /** The side has no line of this change and none before it: the other side's lines make the room, and the row lies in it. */
+    readonly lying: boolean,
   ) {
     super();
   }
-  override eq(other: Under) {
-    return this.el === other.el && this.room === other.room;
+  override eq(other: Over) {
+    return this.el === other.el && this.lying === other.lying;
   }
   override toDOM() {
     const el = this.el ?? document.createElement("div");
     el.contentEditable = "false";
-    el.className = "sticky left-(--numbers) z-5 flex w-[min(100%,calc(100cqw-var(--numbers)))] items-start justify-end pr-4 font-sans";
-    el.style.height = `${this.room}rem`;
+    el.className = "bg-card sticky left-(--numbers) z-5 w-[calc(100cqw-var(--numbers))] font-sans";
+    el.style.height = `${ROOM}rem`;
+    el.style.marginTop = this.lying ? `-${ROOM}rem` : "";
     return el;
   }
   override get estimatedHeight() {
-    return this.room * 16;
+    return this.lying ? 0 : ROW;
   }
   /** Its keys and presses are its own. */
   override ignoreEvent() {
@@ -86,25 +86,26 @@ const numbers = EditorView.updateListener.of((u) => {
   if (u.geometryChanged) u.view.requestMeasure(measure);
 });
 
-/** The buttons under the changes of `lines`; `els` null leaves only their room, for the side without them. `roomy`: they take room of their own. */
-export function marking(lines: readonly FileLine[], els: readonly HTMLElement[] | null, roomy: boolean, rowsOf: (state: EditorState) => readonly Row[]): Extension {
+/**
+ * The rows over the changes of `lines`; `els` null leaves only their room, for the side without them. Each hangs from the line
+ * before its change, which both sides have, so the sides stay level.
+ */
+export function marking(lines: readonly FileLine[], els: readonly HTMLElement[] | null, rowsOf: (state: EditorState) => readonly Row[]): Extension {
   const all = stretches(lines);
-  const room = roomy ? ROOM : 0;
-  const under = EditorView.decorations.compute(["doc"], (state) => {
+  const over = EditorView.decorations.compute(["doc"], (state) => {
     const rows = rowsOf(state);
     let n = 0;
     return Decoration.set(
-      all.map(([, to], k) => {
-        // The last row of the change, or on the side it has none on, the one before where it would be.
-        while (n < rows.length && rows[n]!.i < to) n++;
-        const line = state.doc.line(Math.min(Math.max(n, 1), state.doc.lines));
-        return n === 0
-          ? // Side by side, a side with nothing over it: the other side's lines already make the room.
-            Decoration.widget({ widget: new Under(els?.[k] ?? null, 0), block: true, side: -1 }).range(line.from)
-          : Decoration.widget({ widget: new Under(els?.[k] ?? null, room), block: true, side: 1 }).range(line.to);
+      all.map(([from, to], k) => {
+        while (n < rows.length && rows[n]!.i < from) n++;
+        const el = els?.[k] ?? null;
+        if (n > 0) return Decoration.widget({ widget: new Over(el, false), block: true, side: 1 }).range(state.doc.line(Math.min(n, state.doc.lines)).to);
+        // The file opens with this change.
+        const own = !!rows[0] && rows[0].i < to;
+        return Decoration.widget({ widget: new Over(el, !own), block: true, side: -1 }).range(0);
       }),
       true,
     );
   });
-  return [numbers, under, roomy ? [] : clear];
+  return [numbers, over];
 }

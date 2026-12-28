@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
+import { rowIsPast } from "@/panels/editor/review/marks";
 import { codeLines, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
@@ -393,14 +394,29 @@ describe("the list of changes", () => {
     c.dispose();
   });
 
-  it("takes no line's room for a change's buttons, but where long lines wrap", async () => {
+  it("stands a row over each change, before its lines, saying which it is and how many lines", async () => {
     const { c } = await review();
-    const room = () => screen.getByRole("group", { name: "Change 1 of 3" }).parentElement!.style.height;
-    expect(room()).toBe("0rem");
-    await click(button("Wrap long lines"));
-    expect(room()).toBe("2rem");
-    await click(button("Wrap long lines"));
+    const drawn = [...codeView(CHANGES).contentDOM.children];
+    for (const [k, was] of [[1, "line 2"], [2, "line 15"], [3, "line 28"]] as const) {
+      const row = screen.getByRole("group", { name: `Change ${k} of 3` });
+      expect(row.textContent).toMatch(new RegExp(`^Change ${k} of 3\\+1−1`));
+      const next = drawn[drawn.indexOf(row.parentElement!) + 1]!;
+      expect(next.textContent).toBe(was);
+    }
+    // Only the caret's change shows its keys.
+    expect(screen.getAllByRole("group", { name: /^Change \d/ }).map((g) => g.querySelectorAll("kbd").length)).toEqual([2, 0, 0]);
     c.dispose();
+  });
+
+  it("stands the row at the top of the code once it has scrolled off, until its change has too", () => {
+    const change = { top: 400, bottom: 1400 };
+    expect(rowIsPast(change, 0, 20)).toBe(false);
+    expect(rowIsPast(change, 380, 20)).toBe(false);
+    expect(rowIsPast(change, 390, 20)).toBe(true);
+    expect(rowIsPast(change, 1300, 20)).toBe(true);
+    expect(rowIsPast(change, 1385, 20)).toBe(false);
+    // The file's first change, unscrolled.
+    expect(rowIsPast({ top: 34, bottom: 74 }, 0, 20)).toBe(false);
   });
 
   it("offers the first file to review while none is open", async () => {

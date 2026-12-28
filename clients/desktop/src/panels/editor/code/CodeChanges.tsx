@@ -15,7 +15,7 @@ import { driving, isDragging, pickedLines, pickNumber, setBox, setGap, type Driv
 import { handFocusOn, takeFocus } from "./focus";
 import { setColors, type LineColors } from "./colors";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
-import { changeAt, marking, stretches, type Marks } from "../review/marks";
+import { changeAt, marking, ROW, rowIsPast, stretches, type Marks } from "../review/marks";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
 import { changesBetween } from "./text";
 
@@ -127,7 +127,7 @@ export function CodeChanges({
   onCaret?(line: number, column: number): void;
   /** Asking about the selected lines. */
   drive?: Drive | null;
-  /** Each change has its buttons under it, to decide on it. */
+  /** Each change has a row over it, to decide on it. */
   marks?: Marks | null;
 }) {
   const [folds, setFolds] = useState<{ lines: readonly FileLine[]; opened: Opened }>({ lines, opened: {} });
@@ -174,23 +174,24 @@ export function CodeChanges({
 
   const sayAt = (i: number) => {
     now.current.marks?.onAt(changeAt(stretches(now.current.lines), i));
-    sayWhetherSpills();
+    sayWhetherPast();
   };
   /** What scrolls: the view's own box, or the one around both sides. */
   const scrolls = useRef<HTMLElement | null>(null);
-  const sayWhetherSpills = () => {
+  const sayWhetherPast = () => {
     const { marks: m, lines: all } = now.current;
     const v = views.current.at(-1);
     const el = scrolls.current;
     if (!m || !v || !el) return;
     const changes = stretches(all);
     const at = changes[changeAt(changes, spot.current?.i ?? 0)];
-    if (!at) return m.onSpill(false);
+    if (!at) return m.onPast(false);
     const own = v.state.facet(viewRows);
-    const { top } = v.lineBlockAt(lineIn(v.state, rowAt(own, at[0]) + 1).from);
+    const first = rowAt(own, at[0]);
+    // The file's first line is measured with the row over it.
+    const top = v.lineBlockAt(lineIn(v.state, first + 1).from).top + (first === 0 ? ROW : 0);
     const { bottom } = v.lineBlockAt(lineIn(v.state, rowAt(own, at[1] - 1) + 1).from);
-    const end = el.scrollTop + el.clientHeight;
-    m.onSpill(top + LINE < end && bottom + LINE > end);
+    m.onPast(rowIsPast({ top, bottom }, el.scrollTop, LINE));
   };
   /** The caret is where it is in `v`: keep it as a line of the comparison, and of the file. */
   const settle = (v: EditorView) => {
@@ -274,10 +275,10 @@ export function CodeChanges({
     return lineLook.compute([viewRows], (state) => (i) => of(state.facet(viewRows), i));
   }, [words]);
 
-  /** The buttons under the changes: beside each other, the buttons are on the side of the file now. */
+  /** The rows over the changes: side by side, the buttons are on the side of the file now. */
   const marked = (n: number): Extension => {
     const { marks: m, lines: all } = now.current;
-    return m ? marking(all, split && n === 0 ? null : m.els, wrap || split, (state) => state.facet(viewRows)) : [];
+    return m ? marking(all, split && n === 0 ? null : m.els, (state) => state.facet(viewRows)) : [];
   };
   const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
     surface,
@@ -307,7 +308,7 @@ export function CodeChanges({
       },
     }),
     EditorView.updateListener.of((u) => {
-      if (u.geometryChanged) sayWhetherSpills();
+      if (u.geometryChanged) sayWhetherPast();
       // Only what the person does: new rows, and going somewhere, say where the caret is themselves.
       if (u.transactions.some((t) => t.selection && t.isUserEvent("select"))) {
         settle(u.view);
@@ -373,7 +374,7 @@ export function CodeChanges({
     if (kept.current && kept.current.focus >= 0) (views.current[kept.current.focus] ?? last).focus();
     // Scrolled away from the caret, what is on screen is where the person is.
     const scrolled = () => {
-      sayWhetherSpills();
+      sayWhetherPast();
       const caret = last.lineBlockAt(last.state.selection.main.head);
       const seen = caret.bottom > scroller.scrollTop && caret.top < scroller.scrollTop + scroller.clientHeight;
       const top = last.state.facet(viewRows)[topLine(last, scroller) - 1];
@@ -454,7 +455,7 @@ export function CodeChanges({
   useLayoutEffect(() => {
     views.current.forEach((v, n) => v.dispatch({ effects: parts.current.marks.reconfigure(marked(n)) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markEls, wrap]);
+  }, [markEls]);
   useLayoutEffect(() => {
     if (!marks) return;
     const { handle } = marks;

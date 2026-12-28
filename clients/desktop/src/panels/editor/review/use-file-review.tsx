@@ -69,7 +69,7 @@ export function useReviewUi({
   const online = useOnline();
   const handle = useRef<Handle | null>(null);
   const [at, setAt] = useState(0);
-  const [spills, setSpills] = useState(false);
+  const [past, setPast] = useState(false);
   /** The undo that waits for a yes: the very change it was asked for, whatever moves meanwhile. */
   const [sure, setSure] = useState<Chosen | null>(null);
   const count = useMemo(() => (lines ? stretches(lines).length : 0), [lines]);
@@ -81,7 +81,8 @@ export function useReviewUi({
     while (made.current.length < n) made.current.push(document.createElement("div"));
     return made.current.slice(0, n);
   }, [n]);
-  const marks = useMemo<Marks | null>(() => (n ? { els, onAt: setAt, onSpill: setSpills, handle } : null), [els, n]);
+  const marks = useMemo<Marks | null>(() => (n ? { els, onAt: setAt, onPast: setPast, handle } : null), [els, n]);
+  const counts = useMemo(() => (changes ?? []).map((c) => ({ added: c.new[1], removed: c.old[1] })), [changes]);
   const now = Math.min(at, Math.max(0, n - 1));
   const busy = !!review?.busy || !fresh;
 
@@ -127,7 +128,7 @@ export function useReviewUi({
     marks,
     rows: marks && (
       <>
-        <ChangeActions els={els} at={now} asking={blocked} pinned={spills} tight={split} busy={busy} cannot={cannot} cannotUndo={unsaved ? SAVE_FIRST : null} onKeep={(k) => void act("keep", pick(k))} onUndo={undo} onAsk={ask} />
+        <ChangeActions els={els} counts={counts} at={now} asking={blocked} past={past} tight={split} busy={busy} cannot={cannot} cannotUndo={unsaved ? SAVE_FIRST : null} onKeep={(k) => void act("keep", pick(k))} onUndo={undo} onAsk={ask} />
         {sure !== null && (
           <UndoDialog title="Undo this change?" body={`${YOURS} Any in this change go too.`} onUndo={() => void act("undo", sure)} onClose={() => setSure(null)} />
         )}

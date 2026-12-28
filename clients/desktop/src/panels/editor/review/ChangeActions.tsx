@@ -1,5 +1,4 @@
 import { createPortal } from "react-dom";
-import { MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -7,15 +6,13 @@ import { hint, shortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { changeName } from "./words";
 
-/** Opaque: they lie over the end of a line. */
-const PLAIN = "bg-popover enabled:hover:bg-accent";
-
-/** Under each change, at the right edge of the code: Ask, Undo and Keep. Which change it is, is their group's name. */
+/** Over each change, a row that says which it is, with Ask, Undo and Keep. */
 export function ChangeActions({
   els,
+  counts,
   at,
   asking,
-  pinned,
+  past,
   tight,
   busy,
   cannot,
@@ -25,12 +22,14 @@ export function ChangeActions({
   onAsk,
 }: {
   els: readonly HTMLElement[];
+  /** How many lines each adds and removes. */
+  counts: readonly { added: number; removed: number }[];
   /** The change the caret is at: its Keep is filled, and its buttons show their keys. */
   at: number;
   /** Its box is open under it, in the buttons' place. */
   asking: boolean;
-  /** Its end is off screen: its buttons wait at the bottom of the code instead. */
-  pinned: boolean;
+  /** Its row has scrolled off the top: it stands at the top of the code instead. */
+  past: boolean;
   /** Side by side there is half the room. */
   tight: boolean;
   busy: boolean;
@@ -44,33 +43,48 @@ export function ChangeActions({
   return els.map((el, k) => {
     const name = changeName(k, els.length);
     const here = k === at;
-    if (here && asking) return null;
-    const action = (label: string, keys: "change-keep" | "change-undo", why: string | null, look: string, run: (k: number) => void) => {
-      const button = (
+    const { added, removed } = counts[k] ?? { added: 0, removed: 0 };
+    const action = (label: string, keys: "change-ask" | "change-undo" | "change-keep", why: string | null, look: string, run: (k: number) => void) => (
+      <Tooltip content={why ?? `${label} (${hint(keys)})`}>
         <Button
           size="xs"
-          variant={label === "Keep" && here ? "done" : "outline"}
+          variant={label === "Keep" && here ? "done" : "ghost"}
           aria-label={`${label}, ${name.toLowerCase()}`}
-          aria-disabled={!!why || busy || undefined}
-          className={cn("shadow-sm aria-disabled:opacity-50", look)}
-          onClick={() => !why && !busy && run(k)}
+          aria-disabled={!!why || (busy && label !== "Ask") || undefined}
+          className={cn("aria-disabled:opacity-50", look)}
+          onClick={() => !why && !(busy && label !== "Ask") && run(k)}
         >
-          {label} {here && !tight && <Kbd keys={shortcut(keys).combo} />}
+          {label} {here && !tight && label !== "Ask" && <Kbd keys={shortcut(keys).combo} />}
         </Button>
-      );
-      return why ? <Tooltip content={why}>{button}</Tooltip> : button;
-    };
-    const buttons = (
-      <div key={k} role="group" aria-label={name} data-change={k} className={cn("flex items-center gap-1", here && pinned ? "absolute right-4 bottom-3 z-5" : "pt-0.5")}>
-        <Tooltip content={`Ask about this change (${hint("change-ask")})`}>
-          <Button size="xs" variant="outline" aria-label={`Ask, ${name.toLowerCase()}`} className={cn(PLAIN, "shadow-sm w-6 px-0")} onClick={() => onAsk(k)}>
-            <MessageSquare />
-          </Button>
-        </Tooltip>
-        {action("Undo", "change-undo", cannot ?? cannotUndo, PLAIN, onUndo)}
-        {action("Keep", "change-keep", cannot, here ? "" : cn(PLAIN, "text-done"), onKeep)}
+      </Tooltip>
+    );
+    const open = here && asking;
+    const row = (
+      <div
+        key={k}
+        {...(!open && { role: "group", "aria-label": name })}
+        data-change={k}
+        className={cn(
+          "text-muted-foreground flex items-center gap-1 pr-2 pl-3 text-xs",
+          here && "text-foreground shadow-[inset_3px_0_var(--brand)]",
+          here && past ? "bg-card absolute inset-x-0 top-0 z-6 h-[2.125rem] border-b" : "h-full",
+        )}
+      >
+        <span className="truncate font-medium">{name}</span>
+        <span className="ml-1 flex shrink-0 gap-1.5 tabular-nums">
+          {added > 0 && <span className="text-done">+{added}</span>}
+          {removed > 0 && <span className="text-destructive">−{removed}</span>}
+        </span>
+        <span className="flex-1" />
+        {!open && (
+          <span className="flex shrink-0 items-center gap-1">
+            {action("Ask", "change-ask", null, "", onAsk)}
+            {action("Undo", "change-undo", cannot ?? cannotUndo, "", onUndo)}
+            {action("Keep", "change-keep", cannot, here ? "" : "text-done", onKeep)}
+          </span>
+        )}
       </div>
     );
-    return here && pinned ? buttons : createPortal(buttons, el, String(k));
+    return here && past ? row : createPortal(row, el, String(k));
   });
 }
