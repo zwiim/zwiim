@@ -1726,7 +1726,7 @@ export function Workbench({
                                 onOpen: setConvoOpen,
                                 onShowBeside: canBeside ? () => showChatBeside(true) : undefined,
                                 sessions: (
-                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" plus={false} className="max-w-52" onSelect={selectSession} />
+                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" plus={false} className="max-w-52 @max-[760px]/row:max-w-36" onSelect={selectSession} />
                                 ),
                               }
                             : null

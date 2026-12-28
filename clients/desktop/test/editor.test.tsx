@@ -5,6 +5,7 @@ import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwii
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
+import { DockLead } from "@/panels/editor/DockStrip";
 import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
 import { undo } from "@codemirror/commands";
 import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
@@ -288,6 +289,17 @@ describe("the composer in the Editor", () => {
     await click(strip());
     await click(strip());
     expect(inView(transcript)).toBe(false);
+    c.dispose();
+  });
+
+  it("hides an opened conversation with its button, room for a column or not", async () => {
+    const onOpen = vi.fn();
+    const onShowBeside = vi.fn();
+    const dock = { onOpen, onShowBeside, sessions: null };
+    const c = await mount(workbenchHost(), <DockLead workspaceId="w1" sessionId={null} dock={{ ...dock, open: true }} />);
+    await click(button("Hide conversation"));
+    expect(onOpen).toHaveBeenCalledWith(false);
+    expect(onShowBeside).not.toHaveBeenCalled();
     c.dispose();
   });
 

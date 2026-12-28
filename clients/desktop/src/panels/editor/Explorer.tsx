@@ -251,7 +251,7 @@ export function Explorer({
                       <Button ref={more} size="icon-sm" variant="ghost" className="text-muted-foreground" aria-label="Which changes" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
                         <Ellipsis />
                       </Button>
-                      <Menu open={menu} anchor={more} onClose={() => setMenu(false)} side="top" align="end" className="w-max" label="Which changes">
+                      <Menu open={menu} anchor={more} onClose={() => setMenu(false)} side={folded.files ? "bottom" : "top"} align="end" className="w-max" label="Which changes">
                         <MenuItem checked={!all} onSelect={() => setAll(false)}>
                           {`${TO_REVIEW} ${left}`}
                         </MenuItem>

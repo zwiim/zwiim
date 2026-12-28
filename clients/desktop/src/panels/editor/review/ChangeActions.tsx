@@ -1,9 +1,11 @@
+import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { hint, shortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { ROW } from "./marks";
 import { changeName } from "./words";
 
 /** Over each change, a row that says which it is, with Ask, Undo and Keep. */
@@ -40,7 +42,17 @@ export function ChangeActions({
   onUndo(k: number): void;
   onAsk(k: number): void;
 }) {
-  return els.map((el, k) => {
+  const box = useRef<HTMLSpanElement>(null);
+  /** The button with focus: its row is made again as it moves to the top of the code and back, and it keeps the focus. */
+  const held = useRef<{ k: number; action: string } | null>(null);
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (!held.current || (at && at !== document.body)) return;
+    const { k, action } = held.current;
+    const row = els[k]?.querySelector(`[data-change="${k}"]`) ?? box.current?.nextElementSibling;
+    row?.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true });
+  }, [past, at, els]);
+  const rows = els.map((el, k) => {
     const name = changeName(k, els.length);
     const here = k === at;
     const { added, removed } = counts[k] ?? { added: 0, removed: 0 };
@@ -50,6 +62,13 @@ export function ChangeActions({
           size="xs"
           variant={label === "Keep" && here ? "done" : "ghost"}
           aria-label={`${label}, ${name.toLowerCase()}`}
+          data-action={label}
+          onFocus={() => (held.current = { k, action: label })}
+          onBlur={(e) => {
+            // Taken off the page with the focus in it, it is about to be there again.
+            const el = e.currentTarget;
+            queueMicrotask(() => el.isConnected && document.activeElement !== el && (held.current = null));
+          }}
           aria-disabled={!!why || (busy && label !== "Ask") || undefined}
           className={cn("aria-disabled:opacity-50", look)}
           onClick={() => !why && !(busy && label !== "Ask") && run(k)}
@@ -67,8 +86,9 @@ export function ChangeActions({
         className={cn(
           "text-muted-foreground flex items-center gap-1 pr-2 pl-3 text-xs",
           here && "text-foreground shadow-[inset_3px_0_var(--brand)]",
-          here && past ? "bg-card absolute inset-x-0 top-0 z-6 h-[2.125rem] border-b" : "h-full",
+          here && past ? "bg-card absolute inset-x-0 top-0 z-6 border-b" : "h-full",
         )}
+        style={here && past ? { height: ROW } : undefined}
       >
         <span className="truncate font-medium">{name}</span>
         <span className="ml-1 flex shrink-0 gap-1.5 tabular-nums">
@@ -87,4 +107,10 @@ export function ChangeActions({
     );
     return here && past ? row : createPortal(row, el, String(k));
   });
+  return (
+    <>
+      <span ref={box} hidden />
+      {rows}
+    </>
+  );
 }

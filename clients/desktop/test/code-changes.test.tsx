@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { findMatches } from "@zwiim/preview";
 import { fullFile, type FileLine } from "@zwiim/sdk";
 import { createRef, type ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodeChanges } from "@/panels/editor/code/CodeChanges";
 import type { Place } from "@/panels/files/place";
 import { caretOf, caretTo, codeLines, codeView } from "./code";
@@ -272,5 +272,30 @@ describe("a file's changes side by side", () => {
     show(FAR, { layout: "split" });
     expect(codeView(NOW).contentDOM.hasAttribute("data-code-scroll")).toBe(true);
     expect(codeView(BEFORE).contentDOM.hasAttribute("data-code-scroll")).toBe(false);
+  });
+});
+
+describe("the rows over changes side by side", () => {
+  beforeEach(() => vi.stubGlobal("innerWidth", 1440));
+  const rowsIn = (name: string) => [...codeView(name).contentDOM.querySelectorAll<HTMLElement>(".bg-card")];
+  function marked(lines: readonly FileLine[]) {
+    const els = lines.reduce((n, l, i) => n + (l.kind !== "ctx" && (i === 0 || lines[i - 1]!.kind === "ctx") ? 1 : 0), 0);
+    const marks = { els: Array.from({ length: els }, () => document.createElement("div")), onAt: vi.fn(), onPast: vi.fn(), handle: { current: null } };
+    show(lines, { layout: "split", marks });
+    return marks.els;
+  }
+
+  it("puts the buttons where the lines are when the file opens with a removal, and no row beside them", () => {
+    const [top, next] = marked(diff("-a", "-b", " c", " d", "-e", "+f"));
+    // The merge view makes the room on the side without the lines; a row there too would put the sides out of level.
+    expect(rowsIn("a.ts before")).toHaveLength(2);
+    expect(rowsIn("a.ts before")[0]).toBe(top);
+    expect(rowsIn("a.ts now")).toEqual([next]);
+  });
+
+  it("does the same when it opens with an addition", () => {
+    const els = marked(diff("+a", " c", "-e", "+f"));
+    expect(rowsIn("a.ts now")).toEqual(els);
+    expect(rowsIn("a.ts before")).toHaveLength(1);
   });
 });

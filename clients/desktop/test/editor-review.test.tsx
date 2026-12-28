@@ -1,10 +1,11 @@
 // Reviewing what agents changed: Keep, Undo and Ask on each change, a file or everything, as the Host remembers it.
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ZwiimClientError, type ReviewChange } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
+import { ChangeActions } from "@/panels/editor/review/ChangeActions";
 import { rowIsPast } from "@/panels/editor/review/marks";
 import { codeLines, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
@@ -417,6 +418,24 @@ describe("the list of changes", () => {
     expect(rowIsPast(change, 1385, 20)).toBe(false);
     // The file's first change, unscrolled.
     expect(rowIsPast({ top: 34, bottom: 74 }, 0, 20)).toBe(false);
+  });
+
+  it("keeps the focus on a button as its row goes to the top of the code and back", () => {
+    const els = [document.createElement("div")];
+    document.body.append(els[0]!);
+    const on = vi.fn();
+    const ui = (past: boolean) => (
+      <ChangeActions els={els} counts={[{ added: 1, removed: 0 }]} at={0} asking={false} past={past} tight={false} busy={false} cannot={null} cannotUndo={null} onKeep={on} onUndo={on} onAsk={on} />
+    );
+    const { rerender } = render(ui(false));
+    const undo = () => button("Undo, change 1 of 1");
+    act(() => undo().focus());
+    for (const past of [true, false]) {
+      rerender(ui(past));
+      expect(els[0]!.contains(undo())).toBe(!past);
+      expect(document.activeElement).toBe(undo());
+    }
+    els[0]!.remove();
   });
 
   it("offers the first file to review while none is open", async () => {

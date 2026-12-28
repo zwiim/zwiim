@@ -100,7 +100,7 @@ import { useSlashMenu } from "./SlashCommands";
 import { AgentTerminalCard, AgentTerminalsContext } from "./AgentTerminal";
 import { SignInNeededCard } from "./SignInNeededCard";
 import { NewChatCard } from "./NewChatCard";
-import { closeOnEscape, convoLayer, DockLead, type ConvoDock } from "./editor/DockStrip";
+import { closeOnEscape, convoLayer, DockLead, measureFoot, type ConvoDock } from "./editor/DockStrip";
 import { ConnectorsButton } from "./connectors/ConnectorsButton";
 import { LandingHeading, Starters, WherePicker, WorktreeChip } from "./Landing";
 import { worktreeLabel } from "./Sidebar";
@@ -615,6 +615,7 @@ function NewSession({
       )}
       data-testid="landing"
       data-convo=""
+      ref={measureFoot}
       onKeyDown={dock ? closeOnEscape(dock) : undefined}
     >
       {dock ? (
@@ -1179,6 +1180,7 @@ function OpenSession({
       className={dock ? "relative flex flex-col" : "flex h-full min-h-0 flex-col"}
       data-answer-keys
       data-convo=""
+      ref={measureFoot}
       onKeyDown={dock ? closeOnEscape(dock) : undefined}
     >
       {/* The tab carries the state; this says its changes aloud, once. */}
@@ -2356,7 +2358,9 @@ function Composer(props: {
                 <Paperclip />
               </Button>
             )}
-            <Dictation area={area} value={text} onChange={setText} disabled={props.disabled || sending} />
+            <div className={docked ? "@max-[480px]/foot:hidden" : "contents"}>
+              <Dictation area={area} value={text} onChange={setText} disabled={props.disabled || sending} />
+            </div>
             {props.action}
             {(!props.action || props.queueing) && (
               <button

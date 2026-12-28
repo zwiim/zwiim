@@ -54,6 +54,9 @@ export function indentOf(doc: string, lang: string | null): string {
   return lang && TABBED.has(lang) ? "\t" : "  ";
 }
 
+/** How many columns a tab takes in a file indented by `unit`. */
+export const tabOf = (unit: string): number => (unit === "\t" ? 4 : unit.length);
+
 /**
  * What turns `doc` into `next`, one change for each stretch of lines that differs. As one change from the first
  * difference to the last, everything between would count as replaced: the caret and undo would lose their place in it.

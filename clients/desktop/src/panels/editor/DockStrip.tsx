@@ -21,7 +21,15 @@ export interface ConvoDock {
 
 /** Where the opened conversation shows: in place of the code, down to the composer's row. Closed it stays laid out, so its scroll stays. */
 export const convoLayer = (open: boolean) =>
-  cn("bg-background absolute inset-x-0 bottom-full z-10 flex h-[calc(100vh-7.75rem)] flex-col overflow-hidden border-b", !open && "invisible");
+  cn("bg-background absolute inset-x-0 bottom-full z-10 flex h-[calc(100vh-4rem-var(--foot,3.75rem))] flex-col overflow-hidden border-b", !open && "invisible");
+
+/** The foot is as tall as what is in it (a long message, an approval): the conversation over it ends under the title row, whatever that is. */
+export function measureFoot(el: HTMLElement | null): (() => void) | undefined {
+  if (!el) return;
+  const sized = new ResizeObserver(() => el.style.setProperty("--foot", `${el.offsetHeight}px`));
+  sized.observe(el);
+  return () => sized.disconnect();
+}
 
 /**
  * Esc anywhere in the session closes its opened conversation, once nothing in it wanted the key. It is always used up
@@ -113,7 +121,7 @@ export function DockLead({ workspaceId, sessionId, dock }: { workspaceId: string
           className="h-7 shrink-0 gap-1.5 px-2 text-xs"
           aria-label={stands ? `${label}. ${stands}` : label}
           aria-expanded={dock.onShowBeside ? undefined : dock.open}
-          onClick={() => (dock.onShowBeside ? dock.onShowBeside() : dock.onOpen(!dock.open))}
+          onClick={() => (dock.onShowBeside && !dock.open ? dock.onShowBeside() : dock.onOpen(!dock.open))}
         >
           <MessageSquare />
           <span aria-hidden>

@@ -21,6 +21,8 @@ class Overview {
   private frame = 0;
   private first = 0;
   private readonly sized: ResizeObserver;
+  /** The theme, the palette and the colour vision are set on the page. */
+  private readonly themed: MutationObserver;
   constructor(readonly view: EditorView) {
     this.canvas.setAttribute("aria-hidden", "true");
     this.canvas.className = "absolute inset-y-0 right-0 z-2 cursor-default";
@@ -32,6 +34,8 @@ class Overview {
     this.canvas.addEventListener("pointermove", this.drag);
     this.sized = new ResizeObserver(this.later);
     this.sized.observe(this.canvas);
+    this.themed = new MutationObserver(this.later);
+    this.themed.observe(document.documentElement, { attributes: true });
     this.later();
   }
   update(u: ViewUpdate) {
@@ -40,6 +44,7 @@ class Overview {
   destroy() {
     cancelAnimationFrame(this.frame);
     this.sized.disconnect();
+    this.themed.disconnect();
     this.view.scrollDOM.removeEventListener("scroll", this.later);
     this.canvas.remove();
   }
@@ -100,6 +105,6 @@ class Overview {
 /** Beside the code, which gives it its width. */
 export const overview: Extension = [
   ViewPlugin.define((view) => new Overview(view)),
-  // What is as wide as the code that shows (a change's row) leaves the room out too.
+  // The box under selected lines, as wide as the code that shows, leaves the room out too.
   EditorView.theme({ "&": { "--overview": `${WIDTH}px` }, ".cm-scroller": { marginRight: `${WIDTH}px` } }),
 ];

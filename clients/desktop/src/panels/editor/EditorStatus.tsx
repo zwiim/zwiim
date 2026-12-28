@@ -7,7 +7,7 @@ import { hint } from "@/lib/shortcuts";
  */
 export function EditorStatus({ branch, onGit, slot }: { branch: string | null; onGit?(): void; slot(el: HTMLElement | null): void }) {
   return (
-    <footer className="bg-sidebar border-sidebar-border text-muted-foreground absolute inset-x-0 bottom-0 z-30 flex h-6 items-center gap-3 border-t px-1.5 text-xs">
+    <footer aria-label="Status" className="bg-sidebar border-sidebar-border text-muted-foreground absolute inset-x-0 bottom-0 z-30 flex h-6 items-center gap-3 border-t px-1.5 text-xs">
       {branch &&
         (onGit ? (
           <button

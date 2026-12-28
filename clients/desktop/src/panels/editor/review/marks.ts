@@ -39,36 +39,29 @@ export function stretches(lines: readonly FileLine[]): [from: number, to: number
 /** The change line `i` of the comparison is in, or the last before it; the first when there is none. */
 export const changeAt = (all: readonly [number, number][], i: number): number => Math.max(0, all.filter(([from]) => from <= i).length - 1);
 
-/** How tall the row over a change is (rem): both sides alike, side by side. */
-const ROOM = 2.125;
-/** In px, for what is measured. */
-export const ROW = ROOM * 16;
+/** How tall the row over a change is, in px: both sides alike, side by side. */
+export const ROW = 34;
 
 /** The row over a change has scrolled off the top while the change itself is still read: `top` and `bottom` are the change's lines'. */
 export const rowIsPast = ({ top, bottom }: { top: number; bottom: number }, scrolled: number, line: number): boolean =>
   top - ROW / 2 < scrolled && bottom - line > scrolled;
 
 class Over extends WidgetType {
-  constructor(
-    readonly el: HTMLElement | null,
-    /** The side has no line of this change and none before it: the other side's lines make the room, and the row lies in it. */
-    readonly lying: boolean,
-  ) {
+  constructor(readonly el: HTMLElement | null) {
     super();
   }
   override eq(other: Over) {
-    return this.el === other.el && this.lying === other.lying;
+    return this.el === other.el;
   }
   override toDOM() {
     const el = this.el ?? document.createElement("div");
     el.contentEditable = "false";
-    el.className = "bg-card sticky left-(--numbers) z-5 w-[calc(100cqw-var(--numbers)-var(--overview,0px))] font-sans";
-    el.style.height = `${ROOM}rem`;
-    el.style.marginTop = this.lying ? `-${ROOM}rem` : "";
+    el.className = "bg-card sticky left-(--numbers) z-5 w-(--shown,100%) font-sans";
+    el.style.height = `${ROW}px`;
     return el;
   }
   override get estimatedHeight() {
-    return this.lying ? 0 : ROW;
+    return ROW;
   }
   /** Its keys and presses are its own. */
   override ignoreEvent() {
@@ -76,36 +69,50 @@ class Over extends WidgetType {
   }
 }
 
-/** They start after the line numbers, however wide those are once laid out. */
+/** They start after the line numbers, however wide those are once laid out, and end where the code that shows does. */
 const measure = {
   key: "numbers",
-  read: (view: EditorView) => view.dom.querySelector<HTMLElement>(".cm-gutters")?.offsetWidth ?? 0,
-  write: (width: number, view: EditorView) => view.contentDOM.style.setProperty("--numbers", `${width}px`),
+  read: (view: EditorView) => {
+    const numbers = view.dom.querySelector<HTMLElement>(".cm-gutters")?.offsetWidth ?? 0;
+    return { numbers, shown: view.scrollDOM.clientWidth - numbers };
+  },
+  write: ({ numbers, shown }: { numbers: number; shown: number }, view: EditorView) => {
+    view.contentDOM.style.setProperty("--numbers", `${numbers}px`);
+    if (shown > 0) view.contentDOM.style.setProperty("--shown", `${shown}px`);
+  },
 };
 const numbers = EditorView.updateListener.of((u) => {
   if (u.geometryChanged) u.view.requestMeasure(measure);
 });
 
+/** Which of a comparison's lines a view draws: all in one column, or one side of it. */
+export type Side = "both" | "before" | "now";
+
+/** A line at the top of the view is gone to with the row that stands there clear of it. */
+const clear = EditorView.scrollMargins.of(() => ({ top: ROW }));
+
 /**
- * The rows over the changes of `lines`; `els` null leaves only their room, for the side without them. Each hangs from the line
- * before its change, which both sides have, so the sides stay level.
+ * The rows over the changes of `lines`. Each hangs from the line before its change, which both sides have, so the sides stay
+ * level; the one with the buttons is on the side of the file now. A change that opens the file has no line before it: there a
+ * side with none of its lines has no row either (the merge view measures a line with what stands on it, and makes the room
+ * itself), and the buttons are where the lines are.
  */
-export function marking(lines: readonly FileLine[], els: readonly HTMLElement[] | null, rowsOf: (state: EditorState) => readonly Row[]): Extension {
+export function marking(lines: readonly FileLine[], els: readonly HTMLElement[], side: Side, rowsOf: (state: EditorState) => readonly Row[]): Extension {
   const all = stretches(lines);
+  const has = (kind: "add" | "del", [from, to]: readonly [number, number]) => lines.slice(from, to).some((l) => l.kind === kind);
   const over = EditorView.decorations.compute(["doc"], (state) => {
     const rows = rowsOf(state);
     let n = 0;
     return Decoration.set(
-      all.map(([from, to], k) => {
-        while (n < rows.length && rows[n]!.i < from) n++;
-        const el = els?.[k] ?? null;
-        if (n > 0) return Decoration.widget({ widget: new Over(el, false), block: true, side: 1 }).range(state.doc.line(Math.min(n, state.doc.lines)).to);
-        // The file opens with this change.
-        const own = !!rows[0] && rows[0].i < to;
-        return Decoration.widget({ widget: new Over(el, !own), block: true, side: -1 }).range(0);
+      all.flatMap((change, k) => {
+        while (n < rows.length && rows[n]!.i < change[0]) n++;
+        const el = els[k] ?? null;
+        if (n > 0) return Decoration.widget({ widget: new Over(side === "before" ? null : el), block: true, side: 1 }).range(state.doc.line(Math.min(n, state.doc.lines)).to);
+        if (side !== "both" && !has(side === "before" ? "del" : "add", change)) return [];
+        return Decoration.widget({ widget: new Over(side === "before" && has("add", change) ? null : el), block: true, side: -1 }).range(0);
       }),
       true,
     );
   });
-  return [numbers, over];
+  return [numbers, over, clear];
 }

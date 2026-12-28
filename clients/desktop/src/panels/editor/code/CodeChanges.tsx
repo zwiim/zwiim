@@ -17,15 +17,13 @@ import { setColors, type LineColors } from "./colors";
 import { guides } from "./guides";
 import { overview } from "./overview";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
-import { changeAt, marking, ROW, rowIsPast, stretches, type Marks } from "../review/marks";
+import { changeAt, marking, ROW, rowIsPast, stretches, type Marks, type Side } from "../review/marks";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
-import { changesBetween, indentOf } from "./text";
+import { changesBetween, indentOf, tabOf } from "./text";
 import { useOverview } from "./use-overview";
 
 /** Lines shown around one that was gone to in a fold. */
 const AROUND = 3;
-/** A line's height, in px. */
-const LINE = 21;
 const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "↕" };
 const LOOK: Record<Row["kind"], LineLook> = {
   add: { text: "bg-add", number: "bg-add text-done", mark: WORD_ADDED },
@@ -188,18 +186,24 @@ export function CodeChanges({
   const scrolls = useRef<HTMLElement | null>(null);
   const sayWhetherPast = () => {
     const { marks: m, lines: all } = now.current;
-    const v = views.current.at(-1);
     const el = scrolls.current;
-    if (!m || !v || !el) return;
+    if (!m || !el || !views.current.length) return;
     const changes = stretches(all);
     const at = changes[changeAt(changes, spot.current?.i ?? 0)];
     if (!at) return m.onPast(false);
-    const own = v.state.facet(viewRows);
-    const first = rowAt(own, at[0]);
-    // The file's first line is measured with the row over it.
-    const top = v.lineBlockAt(lineIn(v.state, first + 1).from).top + (first === 0 ? ROW : 0);
-    const { bottom } = v.lineBlockAt(lineIn(v.state, rowAt(own, at[1] - 1) + 1).from);
-    m.onPast(rowIsPast({ top, bottom }, el.scrollTop, LINE));
+    // Side by side, a side may have none of the change's lines: it is as tall as on the side that has them.
+    const spans = views.current.flatMap((v) => {
+      const own = v.state.facet(viewRows);
+      const first = own.findIndex((r) => r.i >= at[0]);
+      if (first < 0 || own[first]!.i >= at[1]) return [];
+      const last = rowAt(own, at[1] - 1);
+      const block = (n: number) => v.lineBlockAt(lineIn(v.state, n + 1).from);
+      // The file's first line is measured with the row over it.
+      return [{ top: block(first).top + (first === 0 ? ROW : 0), bottom: block(last).bottom }];
+    });
+    if (!spans.length) return m.onPast(false);
+    const change = { top: Math.min(...spans.map((x) => x.top)), bottom: Math.max(...spans.map((x) => x.bottom)) };
+    m.onPast(rowIsPast(change, el.scrollTop, views.current[0]!.defaultLineHeight));
   };
   /** The caret is where it is in `v`: keep it as a line of the comparison, and of the file. */
   const settle = (v: EditorView) => {
@@ -286,7 +290,8 @@ export function CodeChanges({
   /** The rows over the changes: side by side, the buttons are on the side of the file now. */
   const marked = (n: number): Extension => {
     const { marks: m, lines: all } = now.current;
-    return m ? marking(all, split && n === 0 ? null : m.els, (state) => state.facet(viewRows)) : [];
+    const which: Side = !split ? "both" : n === 0 ? "before" : "now";
+    return m ? marking(all, m.els, which, (state) => state.facet(viewRows)) : [];
   };
   const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
     surface,
@@ -303,8 +308,8 @@ export function CodeChanges({
       (i, state) => SIGN[state.facet(viewRows)[i]?.kind ?? "ctx"],
       () => SIGN.add,
     ),
-    guides(indent, indent === "\t" ? 4 : indent.length),
-    EditorState.tabSize.of(indent === "\t" ? 4 : indent.length),
+    guides(indent, tabOf(indent)),
+    EditorState.tabSize.of(tabOf(indent)),
     parts.current.small.of(small),
     copied,
     announced(era),

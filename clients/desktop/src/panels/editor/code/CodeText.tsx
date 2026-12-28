@@ -15,7 +15,7 @@ import { guides } from "./guides";
 import { overview } from "./overview";
 import { useOverview } from "./use-overview";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
-import { changesBetween, indentOf, toDoc, toDocOffsets } from "./text";
+import { changesBetween, indentOf, tabOf, toDoc, toDocOffsets } from "./text";
 
 const withHistory = { history: historyField };
 const NONE: Extension = [];
@@ -87,14 +87,14 @@ export function CodeText({
       drive ? driving(drive) : [],
       history(),
       indentUnit.of(indent),
-      EditorState.tabSize.of(indent === "\t" ? 4 : indent.length),
+      EditorState.tabSize.of(tabOf(indent)),
       lineColumn(
         (i) => String(i + 1),
         (s) => String(s.doc.lines),
       ),
       parts.current.how.of(latest.current.how),
       parts.current.look.of(latest.current.look),
-      guides(indent, indent === "\t" ? 4 : indent.length),
+      guides(indent, tabOf(indent)),
       parts.current.small.of(latest.current.small),
       EditorView.updateListener.of((u) => {
         const { head } = u.state.selection.main;

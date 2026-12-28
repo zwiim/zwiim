@@ -43,9 +43,10 @@ export function EditorTitle({
   return (
     <header
       className="bg-sidebar border-sidebar-border @container/title absolute inset-x-0 top-0 z-30 flex h-10 items-center gap-2 border-b px-2"
+      aria-label="Worktree and panels"
       data-editor-area="title"
     >
-      <Tooltip content={`Worktrees (${hint("toggle-sidebar")})`}>
+      <Tooltip content={`Worktrees (${hint("toggle-sidebar")})`} className="min-w-0">
         <button
           type="button"
           className="hover:bg-sidebar-accent text-ui flex h-7 min-w-0 shrink items-center gap-1.5 rounded-control px-2 transition-colors"
@@ -76,7 +77,8 @@ export function EditorTitle({
           const shown = panels[id];
           if (shown === null) return null;
           return (
-            <Tooltip key={id} content={`${shown ? "Hide" : "Show"} ${label.toLowerCase()} (${hint(keys)})`}>
+            <Tooltip key={id} // While the Explorer shows, its key goes to the files in it.
+            content={`${shown ? "Hide" : "Show"} ${label.toLowerCase()}${id === "explorer" && shown ? "" : ` (${hint(keys)})`}`}>
               <Button
                 size="icon-sm"
                 variant="ghost"

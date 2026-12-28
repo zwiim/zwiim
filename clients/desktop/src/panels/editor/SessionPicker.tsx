@@ -97,7 +97,7 @@ export function SessionPicker({
           )}
           <ChevronDown className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </button>
-        <Menu open={open} anchor={button} side={side} label={SESSIONS_LABEL} className="w-80 max-w-[calc(100vw-4rem)]" onClose={() => setOpen(false)}>
+        <Menu open={open} anchor={button} side={side} label={SESSIONS_LABEL} className={side === "bottom" ? "w-[min(20rem,calc(100cqw-1rem))]" : "w-80"} onClose={() => setOpen(false)}>
           <div className="flex max-h-[min(24rem,50vh)] flex-col gap-0.5 overflow-y-auto overscroll-contain">
             {sessions.map((s) => {
               const is = stateOf(s);

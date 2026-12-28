@@ -1268,7 +1268,7 @@ worktree that is archived, or a read-only repository root, has no Editor.
    shadow and no banner: full access and plan show as its ring and in the model chip, which leads out of them. Approval cards show over the
    row with the conversation closed.
 8. **Keyboard.** F6 and ⇧F6 go round the parts on screen; Esc in the Explorer or an idle composer goes back to the
-   code. Skip to code and Skip to composer are the first two stops. The title row, Rail, Explorer, Code, Conversation, Terminal and the status bar are
+   code. Skip to code and Skip to composer are the first two stops. F6 starts at the title row; the status bar is not one of its stops. The title row, Rail, Explorer, Code, Conversation, Terminal and the status bar are
    named landmarks or regions, and the open file's name is the page's heading.
 9. Git's graph stays in the Chat view: ⌘⇧G goes there.
 10. **The code** is an editor (CodeMirror), in the app's mono 13px on 21px lines (`text-code`) and the person's code theme, with a hairline guide for each step of the file's indent. A file that
