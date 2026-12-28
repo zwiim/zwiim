@@ -79,8 +79,10 @@ export function SegmentedControl<T extends string>({
       className={cn(
         // Light: an outlined track under a white, outlined chip, so the choice reads on any surface (the
         // sidebar, a card, the page) and the other options keep their contrast. Dark keeps its own look.
-        "bg-secondary ring-border dark:ring-0 max-w-full min-w-0 items-center gap-0.5 rounded-control p-0.5 ring-1 ring-inset",
+        "bg-secondary ring-border dark:ring-0 max-w-full items-center gap-0.5 rounded-control p-0.5 ring-1 ring-inset",
         stretch ? "flex w-full" : "inline-flex",
+        // Only a label that can be cut gives way to what is beside the control.
+        options.some((o) => o.long) && "min-w-0",
         size === "sm" ? "h-7" : "h-8",
       )}
     >

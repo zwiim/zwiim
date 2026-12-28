@@ -272,6 +272,7 @@ export function DiffPanel({
       label={label}
       detail={detail}
       choices={scopeChoices(workspace, diff, scope)}
+      tight={place === "editor"}
       onChange={chooseScope}
     />
   ) : (

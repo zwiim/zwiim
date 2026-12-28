@@ -42,7 +42,7 @@ describe("PanelToolbar", () => {
       </PanelToolbar>,
     );
     const bar = screen.getByRole("toolbar", { name: "Files" });
-    expect(bar.className).toContain("h-9");
+    expect(bar.className).toContain("h-(--toolbar,2.25rem)");
     expect(bar.className).toContain("border-b");
     expect(bar.contains(screen.getByRole("button", { name: "Refresh" }))).toBe(true);
   });

@@ -535,13 +535,13 @@ describe("workbench", () => {
     expect(screen.getByRole("navigation", { name: "Open tabs" }).className).toContain("h-11");
     expect(screen.getByRole("navigation", { name: "Views" }).className).toContain("h-11");
     const panel = screen.getByTestId("workspace-panel");
-    expect(within(panel).getByRole("toolbar", { name: "Files" }).className).toContain("h-9");
+    expect(within(panel).getByRole("toolbar", { name: "Files" }).className).toContain("h-(--toolbar,2.25rem)");
     fireEvent.click(within(panel).getByRole("button", { name: /^Diff/ }));
     await tick();
-    expect(within(panel).getByRole("toolbar", { name: "Changes" }).className).toContain("h-9");
+    expect(within(panel).getByRole("toolbar", { name: "Changes" }).className).toContain("h-(--toolbar,2.25rem)");
     fireEvent.click(within(panel).getByRole("button", { name: /^Git/ }));
     await tick();
-    expect(within(panel).getByRole("toolbar", { name: "Git" }).className).toContain("h-9");
+    expect(within(panel).getByRole("toolbar", { name: "Git" }).className).toContain("h-(--toolbar,2.25rem)");
     // The terminal's bar is its tab strip, and the browser's its tabs and address bar.
     expect(within(panel).getByRole("toolbar", { name: "Terminals" }).className).toContain("h-9");
     c.dispose();
