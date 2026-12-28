@@ -1,10 +1,11 @@
 import { DRAG_TO_RESIZE, TERMINAL_BAR, TERMINAL_STEP } from "@/constants";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useHost } from "@/lib/host-context";
 import { TERMINAL_MAX, TERMINAL_MIN, type PanelLayout } from "@/lib/prefs";
 import { useShortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { TerminalPanel } from "../TerminalPanel";
+import { focusArea } from "./areas";
 
 /** How much of the window's height the terminals take at their largest. */
 const MOST_VH = 60;
@@ -15,12 +16,15 @@ const clamp = (share: number) => Math.min(TERMINAL_MAX, Math.max(TERMINAL_MIN, s
 export const useHasTerminal = (workspaceId: string | null, hidden: ReadonlySet<string>) =>
   useHost((s) => Object.values(s.terminals).some((t) => t.workspace_id === workspaceId && !hidden.has(t.terminal_id)));
 
-/** The worktree's terminals under the Editor's code: open at the height the panel's dock has, or folded to their bar. */
+/** The worktree's terminals under the Editor's code: open at the height the panel's dock has, folded to their bar, or, with none, not there until asked for. */
 export function EditorTerminal({
   workspaceId,
   hidden,
   remote,
   layout,
+  asked,
+  onAsked,
+  onUse,
   shortcuts,
   onLayout,
 }: {
@@ -29,6 +33,11 @@ export function EditorTerminal({
   remote: boolean;
   /** Shared with the panel's dock: folded in one view, folded in the other. */
   layout: PanelLayout;
+  /** With no terminal, its bar was asked for. */
+  asked: boolean;
+  onAsked(asked: boolean): void;
+  /** It was asked for, or took focus: what lies over it makes way. */
+  onUse(): void;
   /** Its key runs (the Editor is on screen). */
   shortcuts: boolean;
   onLayout: React.Dispatch<React.SetStateAction<PanelLayout>>;
@@ -38,18 +47,32 @@ export function EditorTerminal({
   const bar = layout.terminalCollapsed || !hasTerminal;
   const [dragging, setDragging] = useState(false);
   const fold = (folded: boolean) => onLayout((l) => (l.terminalCollapsed === folded ? l : { ...l, terminalCollapsed: folded }));
-  // With none to show there is nothing to unfold: the key leads to New terminal.
-  const [asked, setAsked] = useState(0);
+  // With none to show, the code keeps the room: the key, or the rail, brings the bar and its New terminal, and puts it away.
+  // Out of sight it stays mounted, so what a start came to is still there to read.
+  const away = !hasTerminal && !asked;
   useEffect(() => {
     if (asked) root.current?.querySelector<HTMLElement>("[data-new-terminal]")?.focus();
   }, [asked]);
+  const had = useRef(hasTerminal);
+  useLayoutEffect(() => {
+    if (hasTerminal && asked) onAsked(false);
+    // The last one closed, and its bar went with it: focus that was there goes to the code.
+    const at = document.activeElement;
+    if (had.current && !hasTerminal && (!at || at === document.body || root.current?.contains(at))) focusArea("code");
+    had.current = hasTerminal;
+  }, [hasTerminal, asked, onAsked]);
   useShortcut(
     "toggle-terminal",
-    () => (hasTerminal ? fold(!layout.terminalCollapsed) : setAsked((n) => n + 1)),
+    () => {
+      onUse();
+      if (hasTerminal) return fold(!layout.terminalCollapsed);
+      if (asked && root.current?.contains(document.activeElement)) focusArea("code");
+      onAsked(!asked);
+    },
     shortcuts,
   );
   return (
-    <div className="flex min-h-0 min-w-0 flex-col" style={{ gridArea: "term" }} data-editor-area="terminal">
+    <div className={away ? "hidden" : "flex min-h-0 min-w-0 flex-col"} hidden={away} onFocus={onUse} style={{ gridArea: "term" }} data-editor-area="terminal">
       {bar ? (
         <div className="border-t" />
       ) : (
@@ -96,6 +119,7 @@ export function EditorTerminal({
           onStarted={() => fold(false)}
           onFold={fold}
           place="dock"
+          flush
         />
       </section>
     </div>

@@ -74,7 +74,7 @@ import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
 import { basename } from "@/lib/diff";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
 import { AutomationsView } from "@/panels/automations/AutomationsView";
@@ -131,6 +131,7 @@ import { EditorTabs } from "@/panels/editor/EditorTabs";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
 import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
 import { useDocHistory } from "@/panels/editor/history";
+import { SessionPicker } from "@/panels/editor/SessionPicker";
 import { SwitchView } from "@/panels/editor/SwitchView";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -578,6 +579,8 @@ export function Workbench({
     if (on) setSideDrawer(false);
   }
   const [searchAsk, setSearchAsk] = useState(0);
+  /** The worktree whose terminal bar was asked for while it has no terminal. */
+  const [terminalAsked, setTerminalAsked] = useState<string | null>(null);
   /** Show a tool in the Explorer; the one that shows already folds it. */
   function showTool(t: Tool) {
     if (explorerShown && tool === t) return showExplorer(false);
@@ -849,6 +852,7 @@ export function Workbench({
     return s.agents?.find((a) => a.agent === agent)?.name ?? "the agent";
   });
   const review = useReview(editing ? workspaceId : null);
+  const toReview = review?.files?.length ?? 0;
   const asking = useIsAsking(workspaceId);
   const edit = useEditRequest(controller, workspaceId ?? "", current?.path ?? "");
   const followHeld =
@@ -1431,7 +1435,7 @@ export function Workbench({
           explorerShown={explorerShown}
           search={canSearch}
           unviewed={unviewed}
-                toReview={review && (review.files?.length ?? 0)}
+          toReview={review && toReview}
           onTool={(t, how) => {
             if (how === "press") return showTool(t);
             if (!explorerDocked) return;
@@ -1439,7 +1443,7 @@ export function Workbench({
             showExplorer(true);
           }}
           browserDot={browserDot}
-          terminalShown={hasTerminal && !panelSize.terminalCollapsed}
+          terminalShown={hasTerminal ? !panelSize.terminalCollapsed : terminalAsked === workspaceId}
           onWorktrees={() => openSideDrawer(true)}
           onBrowser={canBrowse ? openBrowserTab : undefined}
           onTerminal={() => runCommand("toggle-terminal")}
@@ -1462,7 +1466,7 @@ export function Workbench({
           reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
           onOpen={openInEditor}
           onUnviewed={setUnviewed}
-                review={review}
+          review={review}
           onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
           onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
           onClose={() => setExplorerDrawer(false)}
@@ -1599,7 +1603,6 @@ export function Workbench({
                 <ChatHead
                   workspaceId={workspaceId}
                   sessionId={sessionId}
-                  place="beside"
                   onSelectSession={selectSession}
                   onHide={() => showChatBeside(false)}
                   onBackToChat={() => setEditing(false)}
@@ -1681,14 +1684,8 @@ export function Workbench({
                                   editorMode({ window: windowWidth, ...editorSize, chatHidden: false }).chat === "side"
                                     ? () => showChatBeside(true)
                                     : undefined,
-                                head: (
-                                  <ChatHead
-                                    workspaceId={workspaceId}
-                                    sessionId={sessionId}
-                                    place="overlay"
-                                    onSelectSession={selectSession}
-                                    onHide={() => setConvoOpen(false)}
-                                  />
+                                sessions: (
+                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" className="max-w-[45%] shrink-0" onSelect={selectSession} />
                                 ),
                               }
                             : null
@@ -1761,6 +1758,9 @@ export function Workbench({
                     hidden={agentTerminals.ids}
                     remote={remote}
                     layout={panelSize}
+                    asked={terminalAsked === workspaceId}
+                    onAsked={(on) => setTerminalAsked(on ? workspaceId : null)}
+                    onUse={() => setConvoOpen(false)}
                     shortcuts={editing}
                     onLayout={setPanelSize}
                   />
@@ -1776,8 +1776,15 @@ export function Workbench({
                   >
                     <EmptyState
                       icon={<Code />}
-                      title="No file open"
-                      body={`Pick one from the list, or press ${hint("open-file")}.`}
+                      title={toReview ? `${plural(toReview, "file", "files")} to review` : "No file open"}
+                      body={toReview ? "Keep or undo what the agent changed." : `Pick one from the list, or press ${hint("open-file")}.`}
+                      actions={
+                        toReview > 0 && (
+                          <Button size="sm" onClick={() => openInEditor(review!.files![0]!.path, { view: "changes" })}>
+                            Start with {basename(review!.files![0]!.path)}
+                          </Button>
+                        )
+                      }
                     />
                   </div>
                 )}
@@ -2515,13 +2522,13 @@ function TabPane({
 }
 
 /**
- * The Editor's grid: the files' bar over the code, and the conversation beside them at `chat` pixels, or (null) only its
- * composer docked under the code.
+ * The Editor's grid: the files' bar, the code and its terminals, and the conversation beside them at `chat` pixels, or (null)
+ * only its composer docked under them all: it stays at the foot of the window whatever opens above it.
  */
 function editorGrid(chat: number | null): React.CSSProperties {
   return chat === null
     ? {
-        gridTemplateAreas: '"bar" "strip" "code" "chat" "term"',
+        gridTemplateAreas: '"bar" "strip" "code" "term" "chat"',
         gridTemplateColumns: "minmax(0, 1fr)",
         gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto auto",
       }

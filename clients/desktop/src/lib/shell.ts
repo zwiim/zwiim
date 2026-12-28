@@ -51,7 +51,7 @@ export function shellMode({ window, sidebar, panel }: { window: number; sidebar:
 }
 
 /** The Editor's tool rail. */
-export const EDITOR_RAIL = 64;
+export const EDITOR_RAIL = 44;
 /** The Editor's Explorer: where its width starts, and how far a drag takes it. */
 export const EXPLORER = { initial: 264, min: 200, max: 420 } as const;
 /** The conversation beside the Editor's code. */

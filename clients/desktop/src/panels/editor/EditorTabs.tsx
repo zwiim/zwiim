@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, FileText, Globe, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Globe, X } from "lucide-react";
+import { fileIcon } from "@/components/FileIcon";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { basename } from "@/lib/diff";
@@ -117,7 +118,10 @@ export function EditorTabs({
       <Step keys="go-back" icon={<ChevronLeft />} can={history.canBack} onStep={history.back} />
       <Step keys="go-forward" icon={<ChevronRight />} can={history.canForward} onStep={history.forward} />
       <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label="Open files">
-        {docs.map((d) => tab(docKey(d), basename(d.path), <FileText className="size-3.5 shrink-0" />, d.path))}
+        {docs.map((d) => {
+          const { icon: Icon } = fileIcon(basename(d.path));
+          return tab(docKey(d), basename(d.path), <Icon className="size-4 shrink-0" />, d.path);
+        })}
         {browser && tab(BROWSER_TAB, "Browser", <Globe className="size-3.5 shrink-0" />, "Browser")}
       </nav>
       {trailing}

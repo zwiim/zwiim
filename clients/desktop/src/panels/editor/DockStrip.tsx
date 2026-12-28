@@ -4,9 +4,8 @@ import type { AgentRequest, SessionView } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { popupOpen } from "@/components/ui/drawer";
 import { Tooltip } from "@/components/ui/tooltip";
-import { NEW_SESSION, UNTITLED_SESSION } from "@/constants";
 import { useHost } from "@/lib/host-context";
-import { sessionState, STATE_DOT } from "@/lib/session-state";
+import { sessionState } from "@/lib/session-state";
 import { cn } from "@/lib/utils";
 import { currentPlan } from "@/panels/tasks/plan";
 
@@ -16,14 +15,14 @@ export interface ConvoDock {
   onOpen(open: boolean): void;
   /** Give the conversation its own column again; absent where there is no room for one. */
   onShowBeside?(): void;
-  /** The opened conversation's own bar: the worktree's sessions. */
-  head: React.ReactNode;
+  /** The worktree's sessions, at the start of the line. */
+  sessions: React.ReactNode;
 }
 
 /** Where the opened conversation shows: over the code, down to the composer. Closed it stays laid out, so its scroll stays. */
 export const convoLayer = (open: boolean) =>
   cn(
-    "bg-popover shadow-pop rounded-t-card absolute inset-x-3 bottom-full z-10 flex h-[min(420px,50vh)] flex-col overflow-hidden border border-b-0",
+    "bg-popover shadow-pop rounded-t-card absolute inset-x-3 bottom-full z-10 flex h-[min(640px,calc(100vh-14rem))] flex-col overflow-hidden border border-b-0",
     !open && "invisible",
   );
 
@@ -95,9 +94,8 @@ export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: strin
   const view = useHost((s) => (sessionId ? s.sessions[sessionId] : undefined));
   const agent = useHost((s) => s.agents?.find((a) => a.agent === summary?.agent)?.name ?? "The agent");
   const state = sessionState(summary, view);
-  const dot = sessionId ? STATE_DOT[state] : null;
   const { who, text } = ((): { who: string; text: string } => {
-    if (!sessionId) return { who: NEW_SESSION, text: "" };
+    if (!sessionId) return { who: "", text: "Write below to start" };
     if (view?.pendingRequest) return { who: "Needs you", text: oneLine(asked(view.pendingRequest)) };
     if (state === "working") {
       const plan = currentPlan(view);
@@ -107,23 +105,26 @@ export function DockStrip({ workspaceId, sessionId, dock }: { workspaceId: strin
     if (view?.lastError) return { who: "Failed", text: oneLine(view.lastError.message) };
     const said = view && lastSaid(view);
     if (said) return { who: said.by === "agent" ? agent : "You", text: said.text };
-    return { who: summary?.title || UNTITLED_SESSION, text: "" };
+    return { who: "", text: "No messages yet" };
   })();
   return (
-    <div ref={root} className="flex items-center gap-1 px-3 pt-1.5" data-testid="dock-strip">
+    <div ref={root} className="@container/strip relative z-20 flex items-center gap-1 px-3 pt-1.5" data-testid="dock-strip">
+      {dock.sessions}
       <button
         ref={toggle}
         type="button"
-        className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control px-2 text-left text-xs transition-colors"
+        className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-7 min-w-0 flex-1 items-center gap-2 rounded-control pr-0.5 pl-2 text-left text-xs transition-colors"
         aria-expanded={dock.open}
         onClick={() => dock.onOpen(!dock.open)}
       >
-        {dot && <span className={cn("size-2 shrink-0 rounded-full", dot)} aria-hidden />}
-        <span className="text-foreground shrink-0 font-medium">{who}</span>{" "}
+        {who && <span className="text-foreground shrink-0 font-medium">{who}</span>}{" "}
         <span className="min-w-0 flex-1 truncate">{text}</span>{" "}
-        <span className="flex shrink-0 items-center gap-1">
-          {dock.open ? "Hide" : "Show"} conversation
-          <ChevronUp className={cn("size-3 transition-transform duration-200", dock.open && "rotate-180")} aria-hidden />
+        {/* Drawn as the button it is: it is the way to the conversation. Short of room it says less, never nothing. */}
+        <span className="text-foreground border-border bg-input/30 flex h-6 shrink-0 items-center gap-1 rounded-control border px-2 font-medium">
+          <span>
+            {dock.open ? "Hide" : "Show"} <span className="@max-[640px]/strip:sr-only">conversation</span>
+          </span>
+          <ChevronUp className={cn("size-3.5 transition-transform duration-200", dock.open && "rotate-180")} aria-hidden />
         </span>
       </button>
       {dock.onShowBeside && (

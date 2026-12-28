@@ -618,7 +618,6 @@ function NewSession({
     >
       {dock ? (
         <div className={convoLayer(dock.open)} aria-hidden={!dock.open}>
-          {dock.head}
           <p className="text-muted-foreground text-ui m-auto px-6 text-center">Write below to start a session in this worktree.</p>
         </div>
       ) : (
@@ -654,8 +653,8 @@ function NewSession({
         banner={
           start && (
             <>
-              <FullAccessBanner modes={start.shown.modes ?? null} disabled={!online} onChange={picker.pick} />
-              <PlanBanner modes={start.shown.modes ?? null} plan={start.shown.plan} disabled={!online} onChange={picker.pick} />
+              <FullAccessBanner modes={start.shown.modes ?? null} disabled={!online} quiet={!!dock} onChange={picker.pick} />
+              <PlanBanner modes={start.shown.modes ?? null} plan={start.shown.plan} disabled={!online} quiet={!!dock} onChange={picker.pick} />
             </>
           )
         }
@@ -1189,7 +1188,6 @@ function OpenSession({
         className={dock ? convoLayer(dock.open) : "relative flex min-h-0 flex-1 flex-col"}
         aria-hidden={(dock && !dock.open) || undefined}
       >
-        {dock?.head}
         <div
           ref={scroller}
           {...scrollProps}
@@ -1486,12 +1484,14 @@ function OpenSession({
                 <FullAccessBanner
                   modes={options.modes ?? null}
                   disabled={optionsDisabled}
+                  quiet={!!dock}
                   onChange={(req) => void changeOptions(req)}
                 />
                 <PlanBanner
                   modes={options.modes ?? null}
                   plan={options.plan}
                   disabled={optionsDisabled}
+                  quiet={!!dock}
                   onChange={(req) => void changeOptions(req)}
                 />
               </>
@@ -2174,7 +2174,7 @@ function Composer(props: {
   }
 
   return (
-    <div className={cn("shrink-0", docked ? "px-3 pt-1 pb-3" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
+    <div className={cn("shrink-0", docked ? "px-3 pt-0.5 pb-2.5" : "px-6 pt-1 pb-4", props.arrived && "animate-dock-in")}>
       <div className={cn("mx-auto flex w-full flex-col gap-2", !docked && "max-w-chat")}>
         {/* Docked, what is said over the box scrolls rather than pushing the code out of view. */}
         <div className={docked ? cn("flex flex-col gap-2 overflow-y-auto empty:hidden", DOCKED_NOTICES) : "contents"}>
@@ -2193,8 +2193,8 @@ function Composer(props: {
         </div>
         <div
           className={cn(
-            "bg-card ease-std relative rounded-2xl shadow-lg ring-1 transition-shadow duration-120",
-            docked && "flex flex-wrap items-end",
+            "bg-card ease-std relative ring-1 transition-shadow duration-120",
+            docked ? "flex flex-wrap items-end rounded-xl" : "rounded-2xl shadow-lg",
             props.fullAccess ? "ring-brand/50" : props.planning ? "ring-plan/50" : "ring-border focus-within:ring-ring/60",
           )}
           data-testid="composer"
@@ -2322,7 +2322,9 @@ function Composer(props: {
           />
           <div className={cn("flex items-center gap-1 px-2 pb-2", docked && "ml-auto max-w-full pb-1.5")}>
             {!docked && props.leading}
-            <div className="flex min-w-0 flex-1 items-center gap-0.5">{props.controls}</div>
+            {/* Measured, so a narrow column drops whole words from the model's chip. Its picker still opens over the
+                conversation; docked, the row is as wide as what is in it and there is nothing to measure. */}
+            <div className={cn("flex min-w-0 flex-1 items-center gap-0.5", !docked && "@container/controls z-20")}>{props.controls}</div>
             {props.tools}
             <ConnectorsButton workspaceId={props.workspaceId} />
             {attachments.enabled && (

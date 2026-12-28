@@ -86,6 +86,13 @@ const permission: AgentRequest = {
   ],
 };
 
+/** Something in the conversation that takes focus. */
+const inConversation = () => {
+  const at = screen.getByTestId("transcript");
+  at.tabIndex = -1;
+  return at;
+};
+
 /** The line over the docked composer, which opens the conversation. */
 const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
 
@@ -194,7 +201,7 @@ describe("switching a worktree between Chat and Editor", () => {
 });
 
 describe("the composer in the Editor", () => {
-  it.each([720, 900, 1127, 1128, 1440])("shows at %ipx", async (width) => {
+  it.each([720, 900, 1107, 1108, 1440])("shows at %ipx", async (width) => {
     await resize(width);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await toggleEditor();
@@ -203,7 +210,7 @@ describe("the composer in the Editor", () => {
     c.dispose();
   });
 
-  it("keeps a half-typed message, its files and focus from Chat to Editor and across 1128px", async () => {
+  it("keeps a half-typed message, its files and focus from Chat to Editor and across 1108px", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     const box = composer();
     fireEvent.change(box, { target: { value: "half" } });
@@ -240,15 +247,14 @@ describe("the composer in the Editor", () => {
     expect(inView(transcript)).toBe(true);
     expect(composer()).toBe(box);
     expect(screen.getByTestId("transcript")).toBe(transcript);
-    act(() => button("Delete old task").focus());
+    act(() => inConversation().focus());
     await press({ key: "Escape" });
     expect(inView(transcript)).toBe(false);
     expect(document.activeElement).toBe(strip());
     // Its own Hide does the same.
     await click(strip());
-    act(() => button("Hide conversation").focus());
-    await click(button("Hide conversation"));
-    expect(document.activeElement).toBe(strip());
+    await click(strip());
+    expect(inView(transcript)).toBe(false);
     c.dispose();
   });
 
@@ -288,7 +294,7 @@ describe("the composer in the Editor", () => {
     await openSession(t, { status: "prompting", pending_request: permission });
     await openEditor();
     await click(strip());
-    act(() => button("Delete old task").focus());
+    act(() => inConversation().focus());
     await press({ key: "Escape" });
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
     expect(t.calls.some((x) => x.op === "session.respond")).toBe(false);
@@ -328,6 +334,31 @@ describe("the composer in the Editor", () => {
     c.dispose();
   });
 
+  it("names the session that shows, and lists them all to go to", async () => {
+    const t = workbenchHost();
+    const list = t.handlers["session.list"]!;
+    const long = "Move every refund to minor units, and say why in the README";
+    t.handlers["session.list"] = (p) => {
+      const own = list(p) as { session_id: string; title: string }[];
+      return own[0]?.title === "old task" ? [...own, { ...own[0], session_id: "s8", title: long }] : own;
+    };
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    for (const width of [1440, 1000]) {
+      await resize(width);
+      await click(button("Session: old task"));
+      const all = screen.getAllByRole("menuitemradio");
+      expect(all.map((x) => x.title)).toEqual(["old task", long]);
+      expect(all.map((x) => x.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+      await click(all[1]!);
+      expect(button(`Session: ${long}`)).toBeTruthy();
+      await click(button(`Session: ${long}`));
+      await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
+    }
+    c.dispose();
+  });
+
   it("starts a session from the docked composer in a worktree that has none", async () => {
     await resize(1000);
     const t = workbenchHost();
@@ -336,7 +367,7 @@ describe("the composer in the Editor", () => {
     await openEditor();
     expect(screen.queryByText(/^New session in/)).toBeNull();
     expect(screen.queryByRole("group", { name: "Starters" })).toBeNull();
-    expect(strip().textContent).toContain("New session");
+    expect(button("Session: New session")).toBeTruthy();
     fireEvent.change(composer(), { target: { value: "Fix it" } });
     fireEvent.keyDown(composer(), { key: "Enter" });
     await act(() => new Promise((done) => setTimeout(done, 200)));
@@ -676,6 +707,19 @@ describe("the Editor from the keyboard", () => {
 
   it("visits every area on screen with F6, and none that is not", async () => {
     const c = await openWithFile();
+    // With no terminal its bar comes when asked for, focus on New terminal, and goes the same way.
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    const terminalKey = { key: "`", code: "Backquote", ctrlKey: true };
+    await press(terminalKey);
+    expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "New terminal" }));
+    const onRail = () => within(screen.getByRole("navigation", { name: "Tools" })).getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed");
+    expect(onRail()).toBe("true");
+    await press(terminalKey);
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(area()).toBe("code");
+    expect(onRail()).toBe("false");
+    await press(terminalKey);
+    await click(button("Skip to code"));
     const round = async (n: number, init: KeyboardEventInit = {}) => {
       const seen: (string | undefined)[] = [];
       for (let i = 0; i < n; i++) {
@@ -685,11 +729,11 @@ describe("the Editor from the keyboard", () => {
       return seen;
     };
     expect(area()).toBe("code");
-    expect(await round(6)).toEqual(["composer", "terminal", "rail", "explorer", "tabs", "code"]);
+    expect(await round(6)).toEqual(["terminal", "composer", "rail", "explorer", "tabs", "code"]);
     expect(await round(1, { shiftKey: true })).toEqual(["tabs"]);
     await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
     await click(button("Skip to code"));
-    expect(await round(5)).toEqual(["composer", "terminal", "rail", "tabs", "code"]);
+    expect(await round(5)).toEqual(["terminal", "composer", "rail", "tabs", "code"]);
     c.dispose();
   });
 
@@ -740,6 +784,7 @@ describe("the Editor from the keyboard", () => {
   it("names its parts, and heads the page with the open file", async () => {
     const c = await openWithFile();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("a.txt");
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
     for (const name of ["Code", "Conversation", "Terminal"]) expect(screen.getByRole("region", { name })).toBeTruthy();
     c.dispose();
   });
@@ -776,9 +821,9 @@ describe("the Editor from the keyboard", () => {
     expect(now("Resize conversation")).toBe(560);
     expect(separator("Resize conversation").getAttribute("aria-valuemax")).toBe("560");
     for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
-    // 1440 − the rail − 420 − 480 leaves the conversation 476.
+    // 1440 − the rail − 420 − 480 leaves the conversation 496.
     expect(now("Resize Explorer")).toBe(420);
-    expect(now("Resize conversation")).toBe(476);
+    expect(now("Resize conversation")).toBe(496);
     c.dispose();
   });
 
@@ -787,8 +832,8 @@ describe("the Editor from the keyboard", () => {
     const c = await openWithFile();
     const edge = screen.getByRole("separator", { name: "Resize Explorer" });
     for (let i = 0; i < 20; i++) fireEvent.keyDown(edge, { key: "ArrowRight" });
-    // 1200 − 64 − 480 − the conversation's 320.
-    expect(edge.getAttribute("aria-valuenow")).toBe("336");
+    // 1200 − 44 − 480 − the conversation's 320.
+    expect(edge.getAttribute("aria-valuenow")).toBe("356");
     expect(screen.getByRole("separator", { name: "Resize conversation" })).toBeTruthy();
     c.dispose();
   });
@@ -831,10 +876,41 @@ describe("the Editor's edges", () => {
     c.dispose();
   });
 
+  it("never answers a waiting card with a key meant for the session's menu or its delete question", async () => {
+    const { t, c } = await docked({ status: "prompting", pending_request: permission });
+    const picker = () => button("Session: old task, needs you");
+    await click(picker());
+    await press({ key: "1" });
+    await press({ key: "Escape" });
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
+    await click(picker());
+    await click(screen.getByRole("menuitem", { name: "Delete this session…" }));
+    await press({ key: "1" });
+    await press({ key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(responded(t)).toBe(false);
+    c.dispose();
+  });
+
+  it("makes way for the terminal when it is asked for, and keeps focus as sessions are picked", async () => {
+    const { c } = await docked();
+    await click(strip());
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
+    expect(inView(transcript())).toBe(false);
+    await click(button("Session: old task"));
+    await click(screen.getByRole("menuitem", { name: /^New session/ }));
+    expect(document.activeElement).toBe(composer());
+    await click(button("Session: New session"));
+    await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
+    expect(document.activeElement).toBe(button("Session: old task"));
+    c.dispose();
+  });
+
   it("closes only the delete question with Esc, and answers nothing", async () => {
     const { t, c } = await docked({ status: "prompting", pending_request: permission });
     await click(strip());
-    await click(button("Delete old task"));
+    await click(button("Session: old task, needs you"));
+    await click(screen.getByRole("menuitem", { name: "Delete this session…" }));
     await press({ key: "Escape" });
     expect(inView(transcript())).toBe(true);
     expect(responded(t)).toBe(false);
@@ -859,7 +935,8 @@ describe("the Editor's edges", () => {
     const shown = () => files().getByRole("button", { name: "Browser" }).getAttribute("aria-current");
     await press({ key: "n", ...MOD });
     expect(shown()).toBe("page");
-    await click(button("old task"));
+    await click(button("Session: New session"));
+    await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
     expect(shown()).toBe("page");
     c.dispose();
   });
@@ -879,13 +956,23 @@ describe("the Editor's edges", () => {
     c.dispose();
   });
 
+  it("says beside an icon on the rail what it is and its key", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    const files = rail().getByRole("tab", { name: "Files" });
+    expect(files.querySelector(".sr-only")!.textContent).toBe("Files");
+    fireEvent.pointerEnter(files.parentElement!);
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/^Files \(.+\)$/);
+    c.dispose();
+  });
+
   it("narrows a wide Explorer rather than the code", async () => {
     localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 400 }));
-    await resize(950);
+    await resize(930);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
     const edge = screen.getByRole("separator", { name: "Resize Explorer" });
-    // 950 − 64 − 480.
+    // 930 − 44 − 480.
     expect(edge.getAttribute("aria-valuenow")).toBe("406");
     expect(edge.getAttribute("aria-valuemax")).toBe("406");
     c.dispose();

@@ -5,7 +5,7 @@ import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { focusOn } from "./code/focus";
 
 /** In the order F6 visits them. */
-const AREAS = ["rail", "explorer", "tabs", "code", "composer", "terminal"] as const;
+const AREAS = ["rail", "explorer", "tabs", "code", "terminal", "composer"] as const;
 export type Area = (typeof AREAS)[number];
 
 /** What takes focus in each, best first; else the part itself. */

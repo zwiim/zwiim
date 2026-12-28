@@ -58,6 +58,7 @@ export function TerminalPanel({
   bar = false,
   onFold,
   place = "dock",
+  flush = false,
   onPlace,
 }: {
   workspaceId: string;
@@ -72,6 +73,8 @@ export function TerminalPanel({
   /** Fold or unfold the dock; absent where it does not fold. */
   onFold?(folded: boolean): void;
   place?: TerminalPlace;
+  /** Docked, its terminal reaches the edges, with no box of its own. */
+  flush?: boolean;
   /** Move the terminals to the other place. */
   onPlace?(place: TerminalPlace): void;
 }) {
@@ -376,7 +379,7 @@ export function TerminalPanel({
         <div
           className={cn(
             "bg-terminal relative flex min-h-0 flex-1 flex-col overflow-hidden",
-            place === "dock" ? "rounded-card mx-2 mb-2 border" : "border-t",
+            place === "dock" && !flush ? "rounded-card mx-2 mb-2 border" : "border-t",
             dark && "terminal-dark",
           )}
         >
