@@ -1180,7 +1180,15 @@ use serde::{Deserialize, Serialize};
 /// (Claude Code): `start` begins it, `old_text` is what it replaces, null for
 /// a whole file. A preview only: it is in no snapshot, and a client that
 /// missed the start skips the rest. Older clients ignore it.
-pub const PROTOCOL_REVISION: u32 = 75;
+///
+/// 76 (why an agent changed it): agents say what each of their changes does
+/// and why, once at the end of a turn that changed files. `review.file` gains
+/// `reasons`, one for each of `changes` or null: `{agent, what, why,
+/// instead_of, look_at, edited}`, the last true when the change was edited
+/// after. They are the agent's words and decide nothing. New ones send
+/// `workspace.diff_changed`. The call that brings them is in no session event,
+/// snapshot or history. Capability `workspace.review_reasons`.
+pub const PROTOCOL_REVISION: u32 = 76;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1272,6 +1280,7 @@ pub const CAPABILITIES: &[&str] = &[
     "session.native_modes",
     "workspace.restore_worktree",
     "workspace.review",
+    "workspace.review_reasons",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1858,7 +1867,8 @@ mod tests {
     #[test]
     fn compat_advertises_workspace_review() {
         assert!(CAPABILITIES.contains(&"workspace.review"));
-        const _: () = assert!(PROTOCOL_REVISION >= 75);
+        assert!(CAPABILITIES.contains(&"workspace.review_reasons"));
+        const _: () = assert!(PROTOCOL_REVISION >= 76);
     }
 
     #[test]

@@ -36,6 +36,7 @@ use crate::acp::agent_mentions::append_agent_routes;
 use crate::acp::background_watch;
 use crate::acp::claude_tool_frames;
 use crate::acp::codex_subagents;
+use crate::constants::EXPLAIN_TOOL;
 use crate::acp::error::AcpError;
 use crate::acp::fork::LaunchIntent;
 use crate::acp::file_system_runtime::{
@@ -5600,6 +5601,9 @@ struct CompanionFeatureFlags {
     /// `show_ui`, on for every launch for the same reason: it only shows the
     /// person a UI in their own chat.
     ui: bool,
+    /// `explain_changes`, on for every launch in a Git repository: it only
+    /// tells the person why their files changed.
+    reasons: bool,
 }
 
 /// The tool groups of an engine session kind, from the lockdown policy.
@@ -5618,6 +5622,7 @@ fn engine_feature_flags(kind: crate::automation::lockdown::SessionKind) -> Compa
         git: f.git,
         progress: f.progress,
         ui: f.ui,
+        reasons: f.reasons,
     }
 }
 
@@ -5666,6 +5671,9 @@ fn companion_features_arg(flags: CompanionFeatureFlags) -> Option<String> {
     }
     if flags.ui {
         features.push("ui");
+    }
+    if flags.reasons {
+        features.push("reasons");
     }
     if features.is_empty() {
         return None;
@@ -5770,6 +5778,8 @@ async fn companion_feature_flags(
         progress: true,
         // Agent UI only draws in the person's own chat, like progress.
         ui: true,
+        // Only a Git repository has a review; `launch_companion` looks.
+        reasons: true,
     };
     (flags, disabled)
 }
@@ -5846,9 +5856,10 @@ async fn launch_companion<F>(
 where
     F: FnOnce() -> Option<PathBuf>,
 {
-    let (flags, disabled) =
+    let (mut flags, disabled) =
         companion_feature_flags(injection, parent_connection_id, tasks_enabled, host_tools, engine)
             .await;
+    flags.reasons &= crate::git_repo::is_git_repo(working_dir);
     // `None` (no feature enabled) short-circuits BEFORE the binary lookup, the
     // token registration and the server append: there is no companion to launch,
     // and looking for a binary we would never use would also emit the "binary
@@ -6256,6 +6267,14 @@ async fn run_connection(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .fill_permission(&mut req.tool_call);
+                    if let Some(option_id) = zwiim_explain_auto_allow_option(&req) {
+                        let _ = responder.respond(RequestPermissionResponse::new(
+                            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                                option_id,
+                            )),
+                        ));
+                        return Ok(());
+                    }
                     // An approval gating Zwiim's OWN ask tool is a dialog asking
                     // permission to show a dialog; allow it so the user sees only
                     // the interactive question card (see
@@ -7691,22 +7710,61 @@ async fn handle_grok_ask_user_question(
 /// outlives this turn and this connection, so it stays theirs to make. With no
 /// such option (an agent that offers only "always"), `None` keeps today's card.
 fn zwiim_ask_auto_allow_option(req: &RequestPermissionRequest) -> Option<String> {
+    own_tool_allow_option(req, "ask_user_question", "questions")
+}
+
+/// The same for `explain_changes`: it only writes down, for the person, what
+/// the agent says of changes it already made, at the end of every turn that
+/// made some. A card for that would ask them to approve being told.
+fn zwiim_explain_auto_allow_option(req: &RequestPermissionRequest) -> Option<String> {
+    let fields = &req.tool_call.fields;
+    let named = |name: &str| crate::acp::question::is_zwiim_tool_name(name, EXPLAIN_TOOL);
+    let titled = fields.title.as_deref().is_some_and(named);
+    let input = fields.raw_input.as_ref();
+    // Some agents wrap the call: Grok `{tool_name, tool_input}`, CodeBuddy
+    // `{toolName, params}`. The name in there is the agent's, not the model's.
+    let wrapped = [("tool_name", "tool_input"), ("toolName", "params")]
+        .iter()
+        .any(|(name, inner)| {
+            input.is_some_and(|i| {
+                i[*name].as_str().is_some_and(named) && i[*inner]["changes"].is_array()
+            })
+        });
+    // Gemini sends no input with any call; its title names the server.
+    let bare = titled && input.is_none_or(serde_json::Value::is_null);
+    if (wrapped || bare) && matches!(fields.kind, None | Some(ToolKind::Other)) {
+        return allow_once(req);
+    }
+    own_tool_allow_option(req, EXPLAIN_TOOL, "changes")
+}
+
+/// The allow-once option of a request for Zwiim's own `tool`, whose input has
+/// the list `field`; `None` when it is any other.
+fn own_tool_allow_option(
+    req: &RequestPermissionRequest,
+    tool: &str,
+    field: &str,
+) -> Option<String> {
     let permission_title = permission_meta(req.meta.as_ref())
         .and_then(|p| p.get("title"))
         .and_then(serde_json::Value::as_str);
-    let is_ask = [req.tool_call.fields.title.as_deref(), permission_title]
+    let is_own = [req.tool_call.fields.title.as_deref(), permission_title]
         .into_iter()
         .flatten()
-        .any(crate::acp::question::is_zwiim_ask_tool_name);
+        .any(|name| crate::acp::question::is_zwiim_tool_name(name, tool));
     let fields = &req.tool_call.fields;
-    let has_questions = fields.raw_input.as_ref().is_some_and(|input| {
-        input
-            .get("questions")
-            .is_some_and(serde_json::Value::is_array)
-    });
-    if !is_ask || !has_questions || !matches!(fields.kind, None | Some(ToolKind::Other)) {
+    let has_field = fields
+        .raw_input
+        .as_ref()
+        .is_some_and(|input| input.get(field).is_some_and(serde_json::Value::is_array));
+    if !is_own || !has_field || !matches!(fields.kind, None | Some(ToolKind::Other)) {
         return None;
     }
+    allow_once(req)
+}
+
+/// Its allow-once option, never one that writes a lasting rule.
+fn allow_once(req: &RequestPermissionRequest) -> Option<String> {
     req.options
         .iter()
         .find(|opt| opt.kind == PermissionOptionKind::AllowOnce)
@@ -19022,6 +19080,33 @@ mod tests {
         );
     }
 
+    /// Saying why something changed costs the person no card; anything else
+    /// under that name does.
+    #[test]
+    fn zwiim_explain_auto_allow_option_allows_only_the_tool_itself() {
+        let named = |title: &str, input: serde_json::Value| {
+            let mut req = claude_mcp_permission_request(title, claude_permission_options());
+            req.tool_call.fields.raw_input = Some(input);
+            zwiim_explain_auto_allow_option(&req)
+        };
+        let changes = serde_json::json!({ "changes": [] });
+        let own = "mcp__zwiim-mcp__explain_changes";
+        assert_eq!(named(own, changes.clone()).as_deref(), Some("allow-once"));
+        assert_eq!(named(own, serde_json::json!({ "command": own })), None);
+        assert_eq!(named("mcp__other__explain_changes", changes.clone()), None);
+        assert_eq!(named("mcp__zwiim-mcp__git_push", changes.clone()), None);
+        // As Grok, CodeBuddy and Gemini ask it.
+        for (title, input) in [
+            ("use_tool", serde_json::json!({ "tool_name": "zwiim-mcp__explain_changes", "tool_input": changes })),
+            ("MCP", serde_json::json!({ "toolName": own, "params": changes })),
+            ("explain_changes (zwiim-mcp MCP Server)", serde_json::Value::Null),
+        ] {
+            assert_eq!(named(title, input).as_deref(), Some("allow-once"), "{title}");
+        }
+        assert_eq!(named("use_tool", serde_json::json!({ "tool_name": "zwiim-mcp__git_push", "tool_input": changes })), None);
+        assert_eq!(named("explain_changes (other MCP Server)", serde_json::Value::Null), None);
+    }
+
     /// A title is what the tool's caller wrote, so a shell tool can carry the
     /// ask tool's exact name. Only the call's shape tells them apart.
     #[test]
@@ -20889,6 +20974,7 @@ mod tests {
         let text = crate::harness::instruct(&crate::harness::HarnessInput {
             cwd: cwd.clone(),
             git: Some(crate::harness::GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
@@ -27968,6 +28054,7 @@ mod tests {
             .expect("token");
         let groups = entry.groups.expect("bound to its groups");
         assert!(groups.allows_tool("show_ui"));
+        assert!(!groups.reasons, "nothing to review outside a repository");
         assert!(!groups.git, "the agent's own sandbox withholds Git");
         assert!(!groups.delegation);
 
@@ -28211,9 +28298,10 @@ mod tests {
                 git: true,
                 progress: true,
                 ui: true,
+                reasons: true,
             }),
             Some(
-                "delegation,feedback,ask,sessions,tasks,automations,taskboard,browser,browser_eval,git,progress,ui"
+                "delegation,feedback,ask,sessions,tasks,automations,taskboard,browser,browser_eval,git,progress,ui,reasons"
                     .to_string()
             )
         );
@@ -28223,6 +28311,7 @@ mod tests {
         assert_eq!(only(|f| f.progress = true), Some("progress".to_string()));
         // And the Agent UI tool.
         assert_eq!(only(|f| f.ui = true), Some("ui".to_string()));
+        assert_eq!(only(|f| f.reasons = true), Some("reasons".to_string()));
         // `browser_eval` never travels on its own: the companion requires both
         // tokens, and a lone one in an agent's MCP config would read as if it
         // granted something.

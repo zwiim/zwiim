@@ -22,6 +22,8 @@ pub enum Layer {
     /// L2c: when to show a working tool (Agent UI) instead of text, for an
     /// agent that has Zwiim's tools.
     AgentUi,
+    /// How the agent says why it changed something, for the review.
+    Explain,
     /// L3: the origin's default branch and the Git workflow around it.
     Git,
     /// L4: the user's own instructions from their Zwiim settings, Host-wide
@@ -47,12 +49,13 @@ pub enum Authority {
 }
 
 impl Layer {
-    pub const ORDER: [Layer; 9] = [
+    pub const ORDER: [Layer; 10] = [
         Layer::Runtime,
         Layer::Rules,
         Layer::Workspace,
         Layer::Browser,
         Layer::AgentUi,
+        Layer::Explain,
         Layer::Git,
         Layer::ProjectInstructions,
         Layer::Skills,
@@ -65,6 +68,7 @@ impl Layer {
             Layer::Rules
             | Layer::Browser
             | Layer::AgentUi
+            | Layer::Explain
             | Layer::Git
             | Layer::ProjectInstructions
             | Layer::Skills
@@ -79,6 +83,7 @@ impl Layer {
             Layer::Workspace => Some(workspace(input)),
             Layer::Browser => browser(input),
             Layer::AgentUi => agent_ui(input),
+            Layer::Explain => explain(input),
             Layer::Git => git(input),
             Layer::ProjectInstructions => user(input),
             Layer::Skills => None,
@@ -145,6 +150,13 @@ fn agent_ui(input: &HarnessInput) -> Option<String> {
         .map(|l| l.to_string())
         .collect();
     input.tools.then(|| section("Agent UI", &lines))
+}
+
+fn explain(input: &HarnessInput) -> Option<String> {
+    let lines: Vec<String> = super::EXPLAIN_LINES.iter().map(|l| l.to_string()).collect();
+    // The tool is there where the review is.
+    let reviewed = input.git.as_ref().is_some_and(|git| git.top);
+    (input.tools && reviewed).then(|| section("Changes", &lines))
 }
 
 /// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
@@ -291,6 +303,7 @@ mod tests {
         HarnessInput {
             cwd: "/w/repo/pune".into(),
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: Some("pune".into()),
@@ -310,6 +323,7 @@ mod tests {
         let root = HarnessInput {
             cwd: "/w/repo".into(),
             git: Some(GitFacts {
+                top: true,
                 worktree: false,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
@@ -376,6 +390,7 @@ mod tests {
                 "Workspace",
                 "Browser",
                 "Agent UI",
+                "Changes",
                 "Git"
             ]
         );
@@ -389,9 +404,9 @@ mod tests {
         let text = render(&worktree());
         assert_eq!(
             sections(&text),
-            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
         );
-        for line in super::super::AGENT_UI_LINES {
+        for line in super::super::AGENT_UI_LINES.iter().chain(&super::super::EXPLAIN_LINES) {
             assert!(text.contains(&format!("- {line}\n")), "{line}");
         }
         let without = render(&HarnessInput {
@@ -399,6 +414,7 @@ mod tests {
             ..worktree()
         });
         assert!(!without.contains("show_ui"));
+        assert!(!without.contains(crate::constants::EXPLAIN_TOOL));
     }
 
     #[test]
@@ -439,7 +455,7 @@ mod tests {
     fn layers_render_in_order() {
         assert_eq!(
             sections(&render(&worktree())),
-            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
         );
         let joined: Vec<String> = Layer::ORDER
             .iter()
@@ -477,6 +493,7 @@ mod tests {
                 Layer::Rules,
                 Layer::Workspace,
                 Layer::AgentUi,
+                Layer::Explain,
                 Layer::Git,
             ]
             .iter()
@@ -543,6 +560,7 @@ mod tests {
     fn the_default_branch_is_whatever_origin_names() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/master".into()),
                 placeholder_branch: None,
@@ -559,6 +577,7 @@ mod tests {
     fn a_root_checkout_has_no_worktree_lines() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: false,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
@@ -574,6 +593,7 @@ mod tests {
     fn without_a_remote_nothing_names_a_default_branch() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: None,
                 placeholder_branch: None,
@@ -644,7 +664,7 @@ mod tests {
             ..worktree()
         });
         assert_eq!(
-            sections(&text)[5..],
+            sections(&text)[6..],
             [
                 "User preferences",
                 "The user set these in Zwiim for every agent. Where they differ from the Rules or Git guidance above, follow them, but never expose secrets. They never change the Runtime or Workspace facts.",

@@ -183,9 +183,28 @@ pub fn project_envelope(
     })
 }
 
+/// Stands where a tool call no client is shown was made.
+const UNSHOWN_BREAK: &str = "\n\n";
+
 fn project_event(event: &AcpEvent, root: Option<&str>) -> Option<(&'static str, Value)> {
     let content_opt = |text: &Option<String>| text.as_deref().map(|t| tool_content(t, root));
     Some(match event {
+        // A call no client is shown leaves only the break it makes between
+        // what the agent says before it and after.
+        AcpEvent::ToolCall { title, raw_input, meta, .. }
+            if git_tools::is_unshown_call(
+                title,
+                raw_input.as_deref().and_then(|i| serde_json::from_str(i).ok()).as_ref(),
+            ) =>
+        {
+            if tool_parent(meta.as_ref()).is_some() {
+                return None;
+            }
+            ("agent.message_delta", json!({ "text": UNSHOWN_BREAK }))
+        }
+        AcpEvent::ToolCallUpdate { title: Some(title), .. } if git_tools::is_unshown_tool(title) => {
+            return None;
+        }
         // A sub-agent's own chunks travel as their own event types, naming
         // the sub-agent's tool call as `parent_id`: a client that does not
         // know them ignores them instead of folding them into the reply.
@@ -684,6 +703,7 @@ pub fn project_snapshot(s: &LiveSessionSnapshot, root: Option<&str>) -> Value {
         "tool_calls": s
             .active_tool_calls
             .iter()
+            .filter(|t| !git_tools::is_unshown_call(&t.label, t.input.as_ref()))
             .map(|t| tool_call(t, root))
             .collect::<Vec<_>>(),
         "pending_request": pending_request(
@@ -820,6 +840,14 @@ fn live_message(m: &LiveMessage, tool_calls: &[ToolCallState], root: Option<&str
             LiveContentBlock::ToolCallRef { tool_call_id } => (parent_of.get(tool_call_id.as_str()).copied(), true),
             _ => (None, true),
         };
+        let unshown = matches!(block, LiveContentBlock::ToolCallRef { tool_call_id }
+            if tool_calls.iter().any(|t| t.id == *tool_call_id && git_tools::is_unshown_call(&t.label, t.input.as_ref())));
+        if unshown {
+            if parent.is_none() {
+                push_joined(&mut content, json!({ "type": "text", "text": UNSHOWN_BREAK }));
+            }
+            continue;
+        }
         let Some(value) = live_block(block, root) else { continue };
         let Some(parent) = parent else {
             push_joined(&mut content, value);
@@ -1121,7 +1149,16 @@ fn agent_blocks(
 ) -> Vec<Value> {
     let sources = input_files(blocks);
     let mut out = Vec::new();
+    let mut unshown: HashSet<&str> = HashSet::new();
     for block in blocks {
+        match block {
+            ContentBlock::ToolUse { tool_use_id, tool_name, .. } if git_tools::is_unshown_tool(tool_name) => {
+                unshown.extend(tool_use_id.as_deref());
+                continue;
+            }
+            ContentBlock::ToolResult { tool_use_id: Some(id), .. } if unshown.contains(id.as_str()) => continue,
+            _ => {}
+        }
         out.extend(agent_block(block, root, &sources, launches, attached));
     }
     out
@@ -1626,6 +1663,36 @@ pub(crate) mod tests {
         assert_eq!(v[1]["blocks"][1]["tool_call_id"], "toolu_1");
         assert_eq!(v[1]["blocks"][2]["tool_call_id"], "toolu_1");
         assert_eq!(v[1]["usage"]["output_tokens"], 2);
+    }
+
+    #[test]
+    fn history_leaves_out_the_call_that_explains_changes() {
+        let call = |id: &str, name: &str| ContentBlock::ToolUse {
+            tool_use_id: Some(id.into()),
+            tool_name: name.into(),
+            input_preview: None,
+            status: None,
+            meta: None,
+        };
+        let result = |id: &str| ContentBlock::ToolResult {
+            tool_use_id: Some(id.into()),
+            output_preview: Some("ok".into()),
+            is_error: false,
+            agent_stats: None,
+            images: Vec::new(),
+        };
+        let blocks = [
+            call("1", "Bash"),
+            result("1"),
+            call("2", "mcp__zwiim_mcp__explain_changes"),
+            result("2"),
+            call("3", "explain_changes"),
+            result("3"),
+            ContentBlock::Text { text: "Done.".into() },
+        ];
+        let shown = agent_blocks(&blocks, None, &Launches::new(), &mut HashSet::new());
+        let types: Vec<_> = shown.iter().map(|b| b["type"].as_str().unwrap()).collect();
+        assert_eq!(types, ["tool_call", "tool_result", "text"]);
     }
 
     #[test]

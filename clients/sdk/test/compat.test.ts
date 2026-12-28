@@ -107,14 +107,15 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
-  it("speaks revision 75 and removes a repository deleting its folders", () => {
-    expect(CLIENT_REVISION).toBe(75);
+  it("speaks revision 76 and removes a repository deleting its folders", () => {
+    expect(CLIENT_REVISION).toBe(76);
   });
 
   it("speaks revision 73 and restores a hidden worktree", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(73);
     expect(CLIENT_CAPABILITIES).toContain("workspace.restore_worktree");
     expect(CLIENT_CAPABILITIES).toContain("workspace.review");
+    expect(CLIENT_CAPABILITIES).toContain("workspace.review_reasons");
   });
 
   it("speaks revision 72 and archives a worktree keeping its checkout", () => {

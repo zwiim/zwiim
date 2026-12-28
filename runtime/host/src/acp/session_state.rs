@@ -2,7 +2,7 @@
 //! 会话级状态结构。后端权威：流式累积、in-flight tool calls、待处理 permission 等
 //! 全部住在这里。Phase 2 的 snapshot 端点直接从此处读取 live 部分。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::acp::delegation::types::{BlockedKind, BlockedOn};
 use crate::acp::event_stream::{ConnectionEventStream, RecentEventsBuffer};
 use crate::acp::feedback::{FeedbackItem, FeedbackStatus};
+use crate::acp::git_tools::{is_unshown_call, is_unshown_tool, EXPLAIN_TOOL_TITLE};
 use crate::acp::plan_approval::PendingPlanApprovalState;
 use crate::acp::question::PendingQuestionState;
 use crate::acp::types::{
@@ -443,6 +444,8 @@ pub struct SessionState {
     pub status: ConnectionStatus,
     pub live_message: Option<LiveMessage>,
     pub active_tool_calls: BTreeMap<String, ToolCallState>,
+    /// Those that began under the name of a tool no client is shown.
+    unshown_calls: HashSet<String>,
     pub pending_permission: Option<PendingPermissionState>,
 
     /// The agent's in-flight `ask_user_question` (one set of multiple-choice
@@ -937,6 +940,7 @@ impl SessionState {
             status: ConnectionStatus::Connecting,
             live_message: None,
             active_tool_calls: BTreeMap::new(),
+            unshown_calls: HashSet::new(),
             pending_permission: None,
             pending_question: None,
             pending_connector_approvals: Vec::new(),
@@ -1520,6 +1524,10 @@ impl SessionState {
                     self.instructions_lost();
                 }
                 self.settle_retry_incidents_on_progress();
+                let input = raw_input.as_deref().and_then(|i| serde_json::from_str(i).ok());
+                if is_unshown_call(title, input.as_ref()) && !self.active_tool_calls.contains_key(tool_call_id) {
+                    self.unshown_calls.insert(tool_call_id.clone());
+                }
                 self.upsert_tool_call(
                     tool_call_id,
                     Some(kind),
@@ -1784,6 +1792,7 @@ impl SessionState {
                 }
                 self.live_message = None;
                 self.active_tool_calls.clear();
+                self.unshown_calls.clear();
                 // The turn's user prompt is no longer "in flight" — the
                 // assistant reply is done and the transcript is the source of
                 // truth. Clear it so a post-turn snapshot doesn't carry a stale
@@ -2591,6 +2600,21 @@ impl SessionState {
             SubagentUsageVerdict::Unchanged
         } else {
             SubagentUsageVerdict::Apply
+        }
+    }
+
+    /// Name the tool on a later event of a call no client is shown, which may
+    /// come without: the live projection leaves it out by its name. A call
+    /// that was shown before it was named keeps the name it had, so that it
+    /// is seen to end.
+    pub fn stamp_unshown_tool(&self, payload: &mut AcpEvent) {
+        let AcpEvent::ToolCallUpdate { tool_call_id, title, .. } = payload else {
+            return;
+        };
+        if self.unshown_calls.contains(tool_call_id) {
+            *title = Some(EXPLAIN_TOOL_TITLE.to_string());
+        } else if title.as_deref().is_some_and(is_unshown_tool) {
+            *title = None;
         }
     }
 

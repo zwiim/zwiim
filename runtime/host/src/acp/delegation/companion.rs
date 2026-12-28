@@ -58,7 +58,7 @@ use crate::acp::delegation::transport::{
     client_session_round_trip, client_status_round_trip, client_task_complete_round_trip,
     client_playbook_attach_round_trip, client_playbook_result_round_trip,
     client_task_progress_round_trip,
-    client_show_ui_round_trip, client_update_progress_round_trip, BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest, BrokerBrowserConsoleRequest,
+    client_explain_round_trip, client_show_ui_round_trip, client_update_progress_round_trip, BrokerExplainRequest, BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerAskRequest, BrokerBrowserActRequest, BrokerBrowserCaptureRequest, BrokerBrowserConsoleRequest,
     BrokerBrowserEvalRequest, BrokerBrowserSnapshotRequest, BrokerBrowserTabOpRequest,
     BrokerBrowserTabsRequest,
     BrokerCancelRequest,
@@ -69,6 +69,8 @@ use crate::acp::delegation::transport::{
     BrokerTaskCompleteRequest, BrokerTaskProgressRequest, BrokerUpdateProgressRequest,
 };
 use crate::acp::progress::Progress;
+use crate::constants::EXPLAIN_TOOL;
+use crate::git_harness::review_reasons::Explanation;
 use crate::acp::question::parse_questions;
 use crate::acp::session_info::MAX_SESSION_MESSAGES;
 use crate::models::AutomationAction;
@@ -201,6 +203,10 @@ pub struct CompanionFeatures {
     /// Only draws in Zwiim's own chat, so the parent turns it on for every
     /// agent, like `progress`.
     pub ui: bool,
+    /// `explain_changes` — what each change does and why, for the person who
+    /// reviews it. Only surfaces Zwiim's own state; off outside a Git
+    /// repository, which has no review.
+    pub reasons: bool,
 }
 
 impl CompanionFeatures {
@@ -225,6 +231,7 @@ impl CompanionFeatures {
                 git: false,
                 progress: false,
                 ui: false,
+                reasons: false,
             };
         };
         let mut f = Self {
@@ -240,6 +247,7 @@ impl CompanionFeatures {
             git: false,
             progress: false,
             ui: false,
+            reasons: false,
         };
         for tok in s.split(',').map(str::trim).filter(|t| !t.is_empty()) {
             match tok {
@@ -255,6 +263,7 @@ impl CompanionFeatures {
                 "git" => f.git = true,
                 "progress" => f.progress = true,
                 "ui" => f.ui = true,
+                "reasons" => f.reasons = true,
                 _ => {}
             }
         }
@@ -272,6 +281,7 @@ impl CompanionFeatures {
             "create_work_task" => self.taskboard,
             "update_progress" => self.progress,
             "show_ui" => self.ui,
+            EXPLAIN_TOOL => self.reasons,
             "browser_list_tabs" | "browser_snapshot" | "browser_console_messages"
             | "browser_screenshot" | "browser_click" | "browser_hover" | "browser_type"
             | "browser_press_key" | "browser_select_option" | "browser_open_tab"
@@ -1042,6 +1052,20 @@ async fn build_tools_call_spawn(
             // No external_handle: the Host answers at once, shown or not.
             let round_trip = Box::pin(async move { client_show_ui_round_trip(&socket, &req).await });
             register_and_spawn(inflight, id, None, round_trip, render_show_ui).await
+        }
+        EXPLAIN_TOOL => {
+            let changes = match serde_json::from_value::<ExplainArguments>(arguments) {
+                Ok(arguments) if !arguments.changes.is_empty() => arguments.changes,
+                Ok(_) => return LineAction::Respond(err(id, -32602, "`changes` is empty".to_string())),
+                Err(e) => return LineAction::Respond(err(id, -32602, format!("{EXPLAIN_TOOL}: {e}"))),
+            };
+            let req = BrokerExplainRequest {
+                token: ctx.token.clone(),
+                changes,
+            };
+            // No external_handle: the Host answers at once.
+            let round_trip = Box::pin(async move { client_explain_round_trip(&socket, &req).await });
+            register_and_spawn(inflight, id, None, round_trip, render_explained).await
         }
         "task_progress" => {
             let message = arguments
@@ -2863,7 +2887,22 @@ pub fn server_instructions(features: &CompanionFeatures) -> Option<String> {
     if features.ui {
         lines.extend(crate::harness::AGENT_UI_LINES);
     }
+    if features.reasons {
+        lines.extend(crate::harness::EXPLAIN_LINES);
+    }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// `explain_changes`' arguments.
+#[derive(serde::Deserialize)]
+struct ExplainArguments {
+    changes: Vec<Explanation>,
+}
+
+/// What `explain_changes` tells the agent: as little as it can.
+pub fn render_explained(outcome: &Value) -> Value {
+    let text = outcome["note"].as_str().unwrap_or("Recorded.");
+    json!({ "content": [{ "type": "text", "text": text }], "isError": false })
 }
 
 /// `show_ui`'s shape, checked before the round trip; the Host checks the
@@ -3121,6 +3160,7 @@ mod tests {
             git: false,
             progress: false,
             ui: false,
+            reasons: false,
         })
     }
 
@@ -3189,6 +3229,7 @@ mod tests {
         );
         let both = CompanionFeatures {
             ui: true,
+            reasons: false,
             ..BROWSER_ONLY
         };
         let both = unwrap_respond(dispatch_with_features(both, line).await)
@@ -3761,6 +3802,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
     const BOTH: CompanionFeatures = CompanionFeatures {
         delegation: true,
@@ -3775,6 +3817,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
     const ASK_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -3789,6 +3832,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
     const SESSIONS_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -3803,6 +3847,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
 
     fn list_tool_names(action: LineAction) -> Vec<String> {
@@ -4146,6 +4191,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
     const TASKBOARD_ONLY: CompanionFeatures = CompanionFeatures {
         delegation: false,
@@ -4160,6 +4206,7 @@ mod tests {
     git: false,
     progress: false,
     ui: false,
+    reasons: false,
     };
 
     /// The two authoring groups gate independently: enabling one must not
@@ -4276,6 +4323,7 @@ mod tests {
         git: false,
         progress: true,
         ui: false,
+        reasons: false,
     };
 
     fn update_progress_call(arguments: Value) -> String {
@@ -4336,9 +4384,45 @@ mod tests {
         }
     }
 
+    const REASONS_ONLY: CompanionFeatures = CompanionFeatures {
+        progress: false,
+        ui: false,
+        reasons: true,
+        ..PROGRESS_ONLY
+    };
+
+    #[tokio::test]
+    async fn explain_changes_is_listed_and_taken_only_with_its_group() {
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let names = list_tool_names(dispatch_with_features(REASONS_ONLY, list).await);
+        assert_eq!(names, vec![EXPLAIN_TOOL.to_string()]);
+        assert!(CompanionFeatures::parse(Some("ui,reasons")).reasons);
+        // Claude Code looks deferred tools up in the chat, for all to see.
+        let listed = unwrap_respond(dispatch_with_features(REASONS_ONLY, list).await).result.unwrap();
+        assert_eq!(listed["tools"][0]["_meta"]["anthropic/alwaysLoad"], true);
+        let call = |arguments: Value| {
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": { "name": EXPLAIN_TOOL, "arguments": arguments } })
+            .to_string()
+        };
+        let one = json!({ "changes": [{ "file": "a.rs", "near": "x", "what": "Adds x" }] });
+        let off = unwrap_respond(dispatch_for_test(&call(one.clone())).await);
+        assert!(off.error.unwrap().message.contains("unknown tool"));
+        assert!(matches!(
+            dispatch_with_features(REASONS_ONLY, &call(one)).await,
+            LineAction::Spawn(_)
+        ));
+        for bad in [json!({}), json!({ "changes": [] }), json!({ "changes": [{ "file": "a.rs" }] })] {
+            let resp = unwrap_respond(dispatch_with_features(REASONS_ONLY, &call(bad)).await);
+            assert_eq!(resp.error.unwrap().code, -32602);
+        }
+        assert_eq!(render_explained(&json!({}))["content"][0]["text"], "Recorded.");
+    }
+
     const UI_ONLY: CompanionFeatures = CompanionFeatures {
         progress: false,
         ui: true,
+        reasons: false,
         ..PROGRESS_ONLY
     };
 
@@ -4864,6 +4948,7 @@ mod tests {
         git: false,
         progress: false,
         ui: false,
+        reasons: false,
     };
 
     /// The browser group with `browser_eval` on top, which is the only way
@@ -4966,6 +5051,7 @@ mod tests {
             git: true,
             progress: true,
             ui: false,
+            reasons: false,
         };
         let person = list_tool_names(dispatch_with_features(everything, list).await);
         assert!(!person.iter().any(|n| n.starts_with("playbook_")), "{person:?}");
@@ -6021,6 +6107,7 @@ mod tests {
         git: true,
         progress: false,
         ui: false,
+        reasons: false,
     };
 
     fn git_call(name: &str, arguments: Value) -> String {

@@ -489,6 +489,7 @@ where
         );
         s.apply_event(&payload);
         s.stamp_subagent_start(&mut payload);
+        s.stamp_unshown_tool(&mut payload);
         let derived = s.derived_after(&payload);
         let mut envelopes = Vec::with_capacity(2);
         let mut sequence = |s: &mut SessionState, payload: AcpEvent| {
@@ -882,6 +883,111 @@ mod tests {
         assert!(projected[0].payload.get("code").is_none_or(|c| c != "agent_unreachable"));
         assert_eq!(projected[1].kind, "agent.error");
         assert_eq!(projected[1].payload["code"], "agent_unreachable");
+    }
+
+    /// The call that says why files changed shows in no chat, live, from cold
+    /// or in the history: only the break it makes in what the agent says.
+    #[tokio::test]
+    async fn the_call_that_explains_changes_reaches_no_client() {
+        use crate::protocol::events::{project_envelope, project_snapshot};
+
+        let title = "mcp__zwiim-mcp__explain_changes";
+        let state = fresh_state();
+        let say = |text: &str| AcpEvent::ContentDelta { text: text.into(), parent_tool_use_id: None };
+        let call: AcpEvent = AcpEvent::ToolCall {
+            tool_call_id: "e1".into(),
+            title: title.into(),
+            kind: "other".into(),
+            status: "pending".into(),
+            content: None,
+            raw_input: None,
+            raw_output: None,
+            locations: None,
+            meta: None,
+            images: None,
+        };
+        let ended = AcpEvent::ToolCallUpdate {
+            tool_call_id: "e1".into(),
+            title: None,
+            status: Some("completed".into()),
+            content: Some("Recorded.".into()),
+            raw_input: None,
+            raw_output: None,
+            raw_output_append: None,
+            locations: None,
+            meta: None,
+            images: None,
+        };
+        // Codex's reviewer, which looks at the call first.
+        let reviewed = AcpEvent::ToolCall {
+            tool_call_id: "g1".into(),
+            title: "Guardian Review".into(),
+            kind: "think".into(),
+            status: "completed".into(),
+            content: Some("Action: MCP explain_changes on zwiim-mcp".into()),
+            raw_input: Some(
+                r#"{"action":{"type":"mcpToolCall","server":"zwiim-mcp","toolName":"explain_changes"}}"#.into(),
+            ),
+            raw_output: None,
+            locations: None,
+            meta: None,
+            images: None,
+        };
+        for event in [say("Edited."), reviewed, call, ended, say("Done.")] {
+            emit_with_state(&state, &EventEmitter::Noop, event).await;
+        }
+        let s = state.read().await;
+        let shown: Vec<_> = s
+            .recent_events_after(0)
+            .unwrap()
+            .iter()
+            .filter_map(|e| project_envelope("s", None, e))
+            .map(|e| (e.kind, e.payload["text"].clone()))
+            .collect();
+        let delta = "agent.message_delta";
+        assert_eq!(shown, [(delta, "Edited.".into()), (delta, "\n\n".into()), (delta, "\n\n".into()), (delta, "Done.".into())]);
+        let cold = project_snapshot(&s.to_snapshot(), None);
+        assert_eq!(cold["tool_calls"], serde_json::json!([]));
+        assert_eq!(
+            cold["live_message"]["content"],
+            serde_json::json!([{ "type": "text", "text": "Edited.\n\n\n\nDone." }])
+        );
+        drop(s);
+
+        // Shown before it was named, a call is still seen to end.
+        let begun = AcpEvent::ToolCall {
+            tool_call_id: "e2".into(),
+            title: "MCP".into(),
+            kind: "other".into(),
+            status: "pending".into(),
+            content: None,
+            raw_input: None,
+            raw_output: None,
+            locations: None,
+            meta: None,
+            images: None,
+        };
+        let named = AcpEvent::ToolCallUpdate {
+            tool_call_id: "e2".into(),
+            title: Some(title.into()),
+            status: Some("completed".into()),
+            content: None,
+            raw_input: None,
+            raw_output: None,
+            raw_output_append: None,
+            locations: None,
+            meta: None,
+            images: None,
+        };
+        for event in [begun, named] {
+            emit_with_state(&state, &EventEmitter::Noop, event).await;
+        }
+        let s = state.read().await;
+        let last = s.recent_events_after(0).unwrap().last().cloned().unwrap();
+        let ended = project_envelope("s", None, &last).unwrap();
+        assert_eq!(ended.kind, "agent.tool_call_update");
+        assert_eq!(ended.payload["title"], serde_json::Value::Null);
+        assert_eq!(ended.payload["status"], "completed");
     }
 
     /// Only events that feed the background view re-derive it. An unrelated

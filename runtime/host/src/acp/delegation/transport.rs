@@ -237,6 +237,15 @@ pub struct BrokerShowUiRequest {
     pub arguments: serde_json::Value,
 }
 
+/// What the caller says of its changes, for the review of the workspace its
+/// chat is in. Backs the `explain_changes` MCP tool; authenticated by the
+/// per-launch `token`, which names the chat.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerExplainRequest {
+    pub token: String,
+    pub changes: Vec<crate::git_harness::review_reasons::Explanation>,
+}
+
 /// An automation engine session's one result (`playbook_item_result`,
 /// automation spec 7.1.4). The arguments are passed through as the agent sent
 /// them; the Host reads them against the session's kind.
@@ -447,6 +456,7 @@ pub enum BrokerMessage {
     TaskComplete(BrokerTaskCompleteRequest),
     UpdateProgress(BrokerUpdateProgressRequest),
     ShowUi(BrokerShowUiRequest),
+    Explain(BrokerExplainRequest),
     CreateAutomation(BrokerCreateAutomationRequest),
     CreateWorkTask(BrokerCreateWorkTaskRequest),
     BrowserTabs(BrokerBrowserTabsRequest),
@@ -669,6 +679,15 @@ pub async fn client_show_ui_round_trip(
     req: &BrokerShowUiRequest,
 ) -> io::Result<BrokerResponse> {
     message_round_trip(socket_path, &BrokerMessage::ShowUi(req.clone())).await
+}
+
+/// Dispatch an `explain_changes` call and read back `{note}`, absent when all
+/// of it was recorded.
+pub async fn client_explain_round_trip(
+    socket_path: &str,
+    req: &BrokerExplainRequest,
+) -> io::Result<BrokerResponse> {
+    message_round_trip(socket_path, &BrokerMessage::Explain(req.clone())).await
 }
 
 /// Dispatch a `playbook_item_result` and read back `{ok}` or a refusal.

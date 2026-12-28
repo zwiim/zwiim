@@ -14,6 +14,7 @@ use tokio::sync::OwnedMutexGuard;
 use crate::db::entities::{conversation, folder};
 use crate::git_harness::checkpoint::SkipReason;
 use crate::git_harness::review;
+use crate::git_harness::review_reasons::{self, Explanation};
 
 /// Every workspace's place, by `workspace_id`. Clones share it.
 #[derive(Clone, Default)]
@@ -178,6 +179,76 @@ impl Reviews {
     }
 }
 
+/// What an agent is told that has nothing to explain.
+pub(crate) const NOTHING_TO_EXPLAIN: &str =
+    "Not recorded: this session has no changes to review.";
+
+/// Keeps what agents say of their changes, for `explain_changes`.
+pub struct Explainer {
+    db: DatabaseConnection,
+    reviews: Reviews,
+    feed: Arc<crate::host_feed::HostFeed>,
+}
+
+impl Explainer {
+    pub fn new(
+        db: DatabaseConnection,
+        reviews: Reviews,
+        feed: Arc<crate::host_feed::HostFeed>,
+    ) -> Self {
+        Self { db, reviews, feed }
+    }
+
+    /// Keep `said` beside the changes in the workspace of `conversation_id`.
+    /// What to tell the agent, when not all of it was of a change there.
+    pub(crate) async fn explain(
+        &self,
+        conversation_id: i32,
+        mut said: Vec<Explanation>,
+    ) -> Option<String> {
+        let Some((agent, at)) = chat_of(&self.db, conversation_id).await else {
+            return Some(NOTHING_TO_EXPLAIN.into());
+        };
+        for e in &mut said {
+            e.file = in_workspace(&at.root, &e.file);
+        }
+        let done = {
+            let _held = self.reviews.hold(&at.id).await;
+            let base = at.base().await;
+            review_reasons::explain(&at.root, &at.id, base.as_deref(), &agent, &said).await
+        };
+        let done = match done {
+            Ok(done) => done,
+            Err(reason) => {
+                log("explain", Err(reason));
+                return Some("Not recorded: the changes could not be read.".into());
+            }
+        };
+        if done.recorded > 0 {
+            self.feed.review_changed(&at.id);
+        }
+        if done.missed.is_empty() {
+            return None;
+        }
+        let missed = done.missed.iter().map(|n| match &said[*n].near {
+            Some(near) => format!("{} near \"{near}\"", said[*n].file),
+            None => said[*n].file.clone(),
+        });
+        let missed = missed.collect::<Vec<_>>().join("; ");
+        Some(format!("Recorded, except where no change to review was found: {missed}. No need to call again."))
+    }
+}
+
+/// An agent's `path` as Git names it: it may give a whole one, or go by a
+/// linked folder.
+fn in_workspace(root: &Path, path: &str) -> String {
+    let given = Path::new(path);
+    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let inside = [root, real.as_path()].iter().find_map(|r| given.strip_prefix(r).ok());
+    let path = inside.unwrap_or(given).to_string_lossy();
+    names(root, &path).pop().unwrap_or_default()
+}
+
 /// The names `path` may have for Git: as given, and where a linked folder on
 /// the way leads.
 fn names(root: &Path, path: &str) -> Vec<String> {
@@ -207,6 +278,12 @@ async fn workspace_of(
     conversation_id: i32,
     root: &Path,
 ) -> Option<Reviewed> {
+    let (_, at) = chat_of(db, conversation_id).await?;
+    Some(at).filter(|at| at.root == root)
+}
+
+/// Whose chat `conversation_id` is, and the workspace it works in.
+async fn chat_of(db: &DatabaseConnection, conversation_id: i32) -> Option<(String, Reviewed)> {
     let row = conversation::Entity::find_by_id(conversation_id)
         .one(db)
         .await
@@ -215,7 +292,7 @@ async fn workspace_of(
         .one(db)
         .await
         .ok()??;
-    Reviewed::of(folder).filter(|at| at.root == root)
+    Some((row.agent_type, Reviewed::of(folder)?))
 }
 
 fn log(step: &'static str, done: Result<(), SkipReason>) {

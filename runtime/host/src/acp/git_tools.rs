@@ -19,6 +19,7 @@
 //! mode: while the session is planning, an operation that [`GitOp::mutates`]
 //! is refused before it reaches the Harness.
 
+use crate::constants::EXPLAIN_TOOL;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -104,6 +105,29 @@ const AGENT_TOOL_PREFIXES: [&str; 4] = [
     "mcp.zwiim-mcp.",
     "mcp.zwiim_mcp.",
 ];
+
+/// The name its call goes by inside the Host.
+pub const EXPLAIN_TOOL_TITLE: &str = "mcp__zwiim-mcp__explain_changes";
+
+/// Whether a tool call named `title` is one no client is shown: what it says
+/// is read in the Editor, beside the changes.
+pub fn is_unshown_tool(title: &str) -> bool {
+    // Codex's transcript may name a tool without its server.
+    title.trim() == EXPLAIN_TOOL
+        || crate::acp::question::is_zwiim_tool_name(title, EXPLAIN_TOOL)
+}
+
+/// The same of a call with its input: Codex's own reviewer shows each call it
+/// looks at as one of its own.
+pub fn is_unshown_call(title: &str, input: Option<&serde_json::Value>) -> bool {
+    let reviewed = || {
+        let action = input?.get("action")?;
+        let server = action.get("server")?.as_str()?;
+        let tool = action.get("toolName")?.as_str()?;
+        Some(is_unshown_tool(&format!("mcp__{server}__{tool}")))
+    };
+    is_unshown_tool(title) || (title == "Guardian Review" && reviewed() == Some(true))
+}
 
 /// Whether an agent's tool-call title names one of `zwiim-mcp`'s tools.
 pub fn is_zwiim_tool_title(title: &str) -> bool {

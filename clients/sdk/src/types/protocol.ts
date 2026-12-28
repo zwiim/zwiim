@@ -1179,11 +1179,27 @@ export interface ReviewFile extends DiffFile {
   yours: boolean;
 }
 
+/** What an agent says of a change it made: its word, not a check. */
+export interface ReviewReason {
+  /** The agent's id. */
+  agent: string;
+  what: string;
+  why: string | null;
+  /** The way it did not take, and why not. */
+  instead_of: string | null;
+  /** What it is unsure of, or left undone. */
+  look_at: string | null;
+  /** The change was edited after it was said. */
+  edited: boolean;
+}
+
 /** One file to review, as last kept against as it is now. */
 export interface ReviewDetail {
   /** Every line of the file; null when there are none to show, it is too large, or nothing is left to review. */
   patch: string | null;
   changes: ReviewChange[];
+  /** What is said of each of `changes`, null where nothing is (Hosts with `workspace.review_reasons`). */
+  reasons?: (ReviewReason | null)[];
   /** Its two sides, null where the file is not there: what a decision names in `seen`. */
   kept_id: string | null;
   now_id: string | null;

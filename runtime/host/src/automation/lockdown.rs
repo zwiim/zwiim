@@ -354,6 +354,7 @@ pub fn companion_features(
         git: false,
         progress: false,
         ui: false,
+        reasons: false,
     }
 }
 

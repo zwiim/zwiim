@@ -31,7 +31,7 @@ use crate::acp::delegation::transport::{
     BrokerCreateAutomationRequest, BrokerCreateWorkTaskRequest, BrokerGitRequest, BrokerResponse,
     BrokerResumeTaskRequest, BrokerSessionRequest, BrokerStatusRequest,
     BrokerPlaybookAttachRequest, BrokerPlaybookResultRequest, BrokerTaskCompleteRequest, BrokerTaskProgressRequest,
-    BrokerShowUiRequest, BrokerUpdateProgressRequest, ConnectorRevision, ConnectorTools,
+    BrokerExplainRequest, BrokerShowUiRequest, BrokerUpdateProgressRequest, ConnectorRevision, ConnectorTools,
 };
 use crate::acp::delegation::types::{
     DelegationRequest, DelegationTaskReport, ResumeDelegationRequest, TaskStatus,
@@ -223,6 +223,9 @@ pub struct DelegationListener {
     /// Keeps and publishes `show_ui`'s surfaces. Set once at startup; unset
     /// refuses.
     agent_ui: std::sync::OnceLock<Arc<crate::agent_ui::service::AgentUi>>,
+    /// Keeps what `explain_changes` says. Set once at startup; unset, nothing
+    /// is recorded.
+    explainer: std::sync::OnceLock<crate::review::Explainer>,
 }
 
 impl DelegationListener {
@@ -257,6 +260,7 @@ impl DelegationListener {
             connectors: std::sync::OnceLock::new(),
             connector_sessions: std::sync::OnceLock::new(),
             agent_ui: std::sync::OnceLock::new(),
+            explainer: std::sync::OnceLock::new(),
         })
     }
 
@@ -288,6 +292,11 @@ impl DelegationListener {
     ) -> Option<(Arc<crate::connectors::runtime::Connectors>, String)> {
         let id = self.tokens.lookup(token).await?.connector?;
         Some((self.connectors.get()?.clone(), id))
+    }
+
+    /// Give the listener what keeps agents' reasons. A second call is ignored.
+    pub fn set_explainer(&self, explainer: crate::review::Explainer) {
+        let _ = self.explainer.set(explainer);
     }
 
     /// Give the listener the Host's Agent UI. A second call is ignored.
@@ -700,6 +709,9 @@ impl DelegationListener {
             }
             BrokerMessage::ShowUi(req) => BrokerResponse {
                 outcome: self.process_show_ui(req).await,
+            },
+            BrokerMessage::Explain(req) => BrokerResponse {
+                outcome: self.process_explain(req).await,
             },
             BrokerMessage::CreateAutomation(req) => {
                 // A bounded DB write. Like SessionInfo it never long-polls, so
@@ -1375,6 +1387,28 @@ impl DelegationListener {
         agent_ui.show(conversation_id, &req.arguments).await.to_json()
     }
 
+    /// Keeps an `explain_changes` call beside the changes of the workspace the
+    /// token's chat is in, never one the companion names.
+    pub(crate) async fn process_explain(&self, req: BrokerExplainRequest) -> Value {
+        let nothing = || json!({ "note": crate::review::NOTHING_TO_EXPLAIN });
+        let (Some(explainer), Some(entry)) =
+            (self.explainer.get(), self.tokens.lookup(&req.token).await)
+        else {
+            return nothing();
+        };
+        let Some(conversation_id) = self
+            .parent_lookup
+            .current_conversation_id(&entry.parent_connection_id)
+            .await
+        else {
+            return nothing();
+        };
+        match explainer.explain(conversation_id, req.changes).await {
+            Some(note) => json!({ "note": note }),
+            None => json!({}),
+        }
+    }
+
     async fn process_update_progress(&self, req: BrokerUpdateProgressRequest) -> ProgressAck {
         let Some(entry) = self.tokens.lookup(&req.token).await else {
             return ProgressAck::rejected("invalid token");
@@ -1511,6 +1545,7 @@ fn broker_token(msg: &BrokerMessage) -> Option<&str> {
         BrokerMessage::TaskComplete(r) => &r.token,
         BrokerMessage::UpdateProgress(r) => &r.token,
         BrokerMessage::ShowUi(r) => &r.token,
+        BrokerMessage::Explain(r) => &r.token,
         BrokerMessage::CreateAutomation(r) => &r.token,
         BrokerMessage::CreateWorkTask(r) => &r.token,
         BrokerMessage::BrowserTabs(r) => &r.token,
@@ -1550,6 +1585,7 @@ fn group_allows(
         BrokerMessage::TaskComplete(_) => "task_complete",
         BrokerMessage::UpdateProgress(_) => "update_progress",
         BrokerMessage::ShowUi(_) => "show_ui",
+        BrokerMessage::Explain(_) => crate::constants::EXPLAIN_TOOL,
         BrokerMessage::CreateAutomation(_) => "create_automation",
         BrokerMessage::CreateWorkTask(_) => "create_work_task",
         BrokerMessage::Git(_) => return groups.git,
@@ -4907,6 +4943,81 @@ pub(crate) mod tests {
             .await
             .unwrap()
             .is_some());
+    }
+
+    /// `explain_changes` speaks of the workspace the token's chat is in, by
+    /// whole paths too, and of nothing outside it.
+    #[tokio::test]
+    async fn explain_changes_hangs_on_the_changes_of_the_tokens_workspace() {
+        use crate::db::test_helpers::{fresh_in_memory_db, seed_conversation, seed_folder};
+        use crate::git_harness::{review, review_decide};
+        use sea_orm::EntityTrait;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git").args(args).current_dir(&root).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+
+        let db = fresh_in_memory_db().await;
+        let folder = seed_folder(&db, root.to_str().unwrap()).await;
+        let conversation =
+            seed_conversation(&db, folder, crate::models::agent::AgentType::Codex).await;
+        let id = crate::db::entities::folder::Entity::find_by_id(folder)
+            .one(&db.conn)
+            .await
+            .unwrap()
+            .unwrap()
+            .workspace_id
+            .unwrap();
+        review::start(&root, &id, None).await.unwrap();
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+
+        let tokens = Arc::new(TokenRegistry::default());
+        tokens
+            .register(
+                "tok".into(),
+                TokenEntry {
+                    parent_connection_id: "parent-conn".into(),
+                    working_dir: root.clone(),
+                    engine: None,
+                    connector: None,
+                    groups: None,
+                },
+            )
+            .await;
+        let broker = Arc::new(DelegationBroker::new(
+            Arc::new(MockSpawner::new()) as Arc<dyn ConnectionSpawner>,
+            Arc::new(AlwaysRootLookup) as Arc<dyn ConversationDepthLookup>,
+        ));
+        let listener = make_listener(broker, tokens, Some(conversation));
+        listener.set_explainer(crate::review::Explainer::new(
+            db.conn.clone(),
+            Default::default(),
+            Default::default(),
+        ));
+        let call = |token: &str, file: &str| BrokerExplainRequest {
+            token: token.into(),
+            changes: serde_json::from_value(json!([{ "file": file, "what": "Adds one" }])).unwrap(),
+        };
+        let reasons = || async {
+            review_decide::detail(&root, &id, None, "a.txt").await.unwrap().reasons
+        };
+
+        let forged = listener.process_explain(call("forged", "a.txt")).await;
+        assert!(forged["note"].as_str().unwrap().starts_with("Not recorded"));
+        let outside = listener.process_explain(call("tok", "../a.txt")).await;
+        assert!(outside["note"].as_str().unwrap().contains("../a.txt"), "{outside}");
+        assert_eq!(reasons().await, [None]);
+
+        let whole = root.join("a.txt");
+        let done = listener.process_explain(call("tok", whole.to_str().unwrap())).await;
+        assert_eq!(done, json!({}));
+        let said = reasons().await.remove(0).unwrap();
+        assert_eq!((said.agent.as_str(), said.words.what.as_str()), ("codex", "Adds one"));
     }
 
     /// An unknown token is rejected and nothing is published.
