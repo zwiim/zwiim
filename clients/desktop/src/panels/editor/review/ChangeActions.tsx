@@ -1,12 +1,32 @@
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, type FocusEvent } from "react";
 import { createPortal } from "react-dom";
+import { ChevronRight } from "lucide-react";
+import type { ReviewReason } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip } from "@/components/ui/tooltip";
 import { hint, shortcut } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { ROW } from "./marks";
-import { changeName } from "./words";
+import { hasMore, Reason, Said } from "./Reason";
+import { ASK_WHY, ASKED_WHY, BEFORE_LAST_EDIT, changeName } from "./words";
+
+/** What the agents say of the changes. */
+export interface Why {
+  /** One for each change. */
+  reasons: readonly (ReviewReason | null)[];
+  /** The change that is open to why it was made. */
+  opened: number | null;
+  onToggle(k: number): void;
+  /** An agent's name, by its id. */
+  agent(id: string): string;
+  tests: readonly string[] | null;
+  /** Ask the agent of a change it said nothing of; null while it may still say it, or without a session. */
+  onAsk: ((k: number) => void) | null;
+  asked(k: number): boolean;
+  /** How much taller the row of the open change is. */
+  onHeight(height: number): void;
+}
 
 /** Over each change, a row that says which it is, with Ask, Undo and Keep. */
 export function ChangeActions({
@@ -22,6 +42,7 @@ export function ChangeActions({
   onKeep,
   onUndo,
   onAsk,
+  why = null,
 }: {
   els: readonly HTMLElement[];
   /** How many lines each adds and removes. */
@@ -41,7 +62,10 @@ export function ChangeActions({
   onKeep(k: number): void;
   onUndo(k: number): void;
   onAsk(k: number): void;
+  /** Null on a Host that keeps no reasons. */
+  why?: Why | null;
 }) {
+  const id = useId();
   const box = useRef<HTMLSpanElement>(null);
   /** The button with focus: its row is made again as it moves to the top of the code and back, and it keeps the focus. */
   const held = useRef<{ k: number; action: string } | null>(null);
@@ -50,51 +74,87 @@ export function ChangeActions({
     if (!held.current || (at && at !== document.body)) return;
     const { k, action } = held.current;
     const row = els[k]?.querySelector(`[data-change="${k}"]`) ?? box.current?.nextElementSibling;
-    row?.querySelector<HTMLElement>(`[data-action="${action}"]`)?.focus({ preventScroll: true });
-  }, [past, at, els]);
-  const rows = els.map((el, k) => {
+    // Answered, there may be nothing left to ask or open: the row's next button has it.
+    (row?.querySelector<HTMLElement>(`[data-action="${action}"]`) ?? row?.querySelector<HTMLElement>("[data-action]"))?.focus({ preventScroll: true });
+  }, [past, at, els, why?.reasons]);
+  /** Marks a button of change `k`, for its focus. */
+  const holds = (k: number, action: string) => ({
+    "data-action": action,
+    onFocus: () => void (held.current = { k, action }),
+    onBlur: (e: FocusEvent<HTMLElement>) => {
+      // Taken off the page with the focus in it, it is about to be there again.
+      const el = e.currentTarget;
+      queueMicrotask(() => el.isConnected && document.activeElement !== el && (held.current = null));
+    },
+  });
+  const all = els.map((el, k) => {
     const name = changeName(k, els.length);
     const here = k === at;
     const { added, removed } = counts[k] ?? { added: 0, removed: 0 };
-    const action = (label: string, keys: "change-ask" | "change-undo" | "change-keep", why: string | null, look: string, run: (k: number) => void) => (
-      <Tooltip content={why ?? `${label} (${hint(keys)})`}>
+    const action = (label: string, keys: "change-ask" | "change-undo" | "change-keep", no: string | null, look: string, run: (k: number) => void) => (
+      <Tooltip content={no ?? `${label} (${hint(keys)})`}>
         <Button
           size="xs"
           variant={label === "Keep" && here ? "done" : "ghost"}
           aria-label={`${label}, ${name.toLowerCase()}`}
-          data-action={label}
-          onFocus={() => (held.current = { k, action: label })}
-          onBlur={(e) => {
-            // Taken off the page with the focus in it, it is about to be there again.
-            const el = e.currentTarget;
-            queueMicrotask(() => el.isConnected && document.activeElement !== el && (held.current = null));
-          }}
-          aria-disabled={!!why || (busy && label !== "Ask") || undefined}
+          {...holds(k, label)}
+          aria-disabled={!!no || (busy && label !== "Ask") || undefined}
           className={cn("aria-disabled:opacity-50", look)}
-          onClick={() => !why && !(busy && label !== "Ask") && run(k)}
+          onClick={() => !no && !(busy && label !== "Ask") && run(k)}
         >
           {label} {here && !tight && label !== "Ask" && <Kbd keys={shortcut(keys).combo} />}
         </Button>
       </Tooltip>
     );
     const open = here && asking;
+    const reason = why?.reasons[k] ?? null;
+    const shown = why?.opened === k && hasMore(reason);
+    const pinned = here && past;
     const row = (
       <div
         key={k}
         {...(!open && { role: "group", "aria-label": name })}
         data-change={k}
         className={cn(
-          "text-muted-foreground flex items-center gap-1 pr-2 pl-3 text-xs",
+          "text-muted-foreground flex items-center gap-1 pr-2 text-xs",
+          hasMore(reason) ? "pl-1.5" : "pl-3",
           here && "text-foreground shadow-[inset_3px_0_var(--brand)]",
-          here && past ? "bg-card absolute inset-x-0 top-0 z-6 border-b" : "h-full",
+          pinned && "bg-card absolute inset-x-0 top-0 z-6 border-b",
         )}
-        style={here && past ? { height: ROW } : undefined}
+        style={{ height: ROW }}
       >
-        <span className="truncate font-medium">{name}</span>
+        {why && hasMore(reason) && (
+          <Tooltip content={`Why (${hint("change-why")})`}>
+            <Button size="icon-sm" variant="ghost" className="size-6" {...holds(k, "Why")} aria-label={`Why, ${name.toLowerCase()}`} aria-expanded={shown} aria-controls={shown ? `${id}-${k}` : undefined} onClick={() => why.onToggle(k)}>
+              <ChevronRight className={cn("transition-transform", shown && "rotate-90")} />
+            </Button>
+          </Tooltip>
+        )}
+        {reason ? (
+          <span className="min-w-0 truncate" title={reason.what} data-testid="change-what">
+            {reason.edited && <span className="text-muted-foreground">{BEFORE_LAST_EDIT} </span>}
+            <Said text={reason.what} />
+          </span>
+        ) : (
+          <span className="truncate font-medium">{name}</span>
+        )}
         <span className="ml-1 flex shrink-0 gap-1.5 tabular-nums">
           {added > 0 && <span className="text-done">+{added}</span>}
           {removed > 0 && <span className="text-destructive">−{removed}</span>}
         </span>
+        {why && !reason && !open && (why.onAsk || why.asked(k)) && (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="shrink-0 aria-disabled:opacity-50"
+            {...holds(k, "Why")}
+            aria-label={`${why.asked(k) ? ASKED_WHY : ASK_WHY}, ${name.toLowerCase()}`}
+            aria-disabled={busy || why.asked(k) || undefined}
+            onClick={() => !busy && !why.asked(k) && why.onAsk?.(k)}
+          >
+            {why.asked(k) ? ASKED_WHY : ASK_WHY}
+          </Button>
+        )}
         <span className="flex-1" />
         {!open && (
           <span className="flex shrink-0 items-center gap-1">
@@ -105,12 +165,21 @@ export function ChangeActions({
         )}
       </div>
     );
-    return here && past ? row : createPortal(row, el, String(k));
+    const under = createPortal(
+      <>
+        {pinned ? <div style={{ height: ROW }} /> : row}
+        {shown && <Reason id={`${id}-${k}`} reason={reason} agent={why!.agent(reason.agent)} tests={why!.tests} onHeight={why!.onHeight} />}
+      </>,
+      el,
+      `at ${k}`,
+    );
+    return { pinned: pinned ? row : null, under };
   });
   return (
     <>
       <span ref={box} hidden />
-      {rows}
+      {all.map((r) => r.pinned)}
+      {all.map((r) => r.under)}
     </>
   );
 }

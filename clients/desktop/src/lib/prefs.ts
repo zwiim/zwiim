@@ -534,6 +534,15 @@ export function rememberFoldFinishedTurns(on: boolean): void {
   write("fold_finished_turns", on);
 }
 
+/** Whether a change gone to in the Editor's review opens to why it was made. */
+export function openReasons(): boolean {
+  return read<unknown>("open_reasons", true) !== false;
+}
+
+export function rememberOpenReasons(on: boolean): void {
+  write("open_reasons", on);
+}
+
 /** Whether a pull request waiting on checks offers Auto-merge. Off leaves plain Merge. */
 export function autoMergeButton(): boolean {
   return read<unknown>("auto_merge_button", true) !== false;

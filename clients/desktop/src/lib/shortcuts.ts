@@ -59,6 +59,7 @@ export type ShortcutId =
   | "change-keep"
   | "change-undo"
   | "change-ask"
+  | "change-why"
   | "review-next"
   | "review-prev"
   | "review-viewed"
@@ -457,6 +458,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "change-keep", combo: "Y", label: "Keep the change", group: "Editor", scope: "code", note: "In what is to review" },
   { id: "change-undo", combo: "N", label: "Undo the change", group: "Editor", scope: "code", note: "In what is to review" },
   { id: "change-ask", combo: "A", label: "Ask about the change", group: "Editor", scope: "code", note: "In what is to review" },
+  { id: "change-why", combo: "W", label: "Why it was changed", group: "Editor", scope: "code", note: "In what is to review" },
   // An open file reads this from its own key handler, and only where it types nothing: ⌥Z is a letter on some keyboards.
   {
     id: "wrap-lines",

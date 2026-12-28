@@ -1,13 +1,13 @@
 // Reviewing what agents changed: Keep, Undo and Ask on each change, a file or everything, as the Host remembers it.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { ZwiimClientError, type ReviewChange } from "@zwiim/sdk";
+import { ZwiimClientError, type ReviewChange, type ReviewReason } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
-import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
+import { rememberDiffLayout, rememberOpenReasons, rememberWelcomed } from "@/lib/prefs";
 import { ChangeActions } from "@/panels/editor/review/ChangeActions";
-import { rowIsPast } from "@/panels/editor/review/marks";
-import { codeLines, codeView, typeCode } from "./code";
+import { overHeight, rowIsPast } from "@/panels/editor/review/marks";
+import { caretTo, codeLines, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 
@@ -33,6 +33,9 @@ function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Recor
   let decisions = 0;
   let before: string | null = null;
   const yours = new Set<string>();
+  /** What the agent says, by the text of the line as it is now. */
+  const said: Record<string, Partial<ReviewReason>> = {};
+  const reasonOf = (text: string): ReviewReason | null => (said[text] ? { agent: "claude_code", what: "", why: null, instead_of: null, look_at: null, edited: false, ...said[text] } : null);
   const changesOf = (f: string): ReviewChange[] => now[f]!.flatMap((l, i) => (l === kept[f]![i] ? [] : [{ old: [i + 1, 1], new: [i + 1, 1] } as ReviewChange]));
   const pending = () => Object.keys(now).filter((f) => changesOf(f).length);
   const id = (all: Record<string, string[]>, f: string) => all[f]!.join("\n");
@@ -46,7 +49,7 @@ function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Recor
     const changes = changesOf(file);
     if (!changes.length) return { patch: null, changes, kept_id: null, now_id: null, yours: false };
     const body = now[file]!.flatMap((l, i) => (l === kept[file]![i] ? [` ${l}`] : [`-${kept[file]![i]}`, `+${l}`]));
-    return { patch: `@@ -1,30 +1,30 @@\n${body.join("\n")}\n`, changes, kept_id: id(kept, file), now_id: id(now, file), yours: yours.has(file) };
+    return { patch: `@@ -1,30 +1,30 @@\n${body.join("\n")}\n`, changes, reasons: changes.map((c) => reasonOf(now[file]![c.new[0] - 1]!)), kept_id: id(kept, file), now_id: id(now, file), yours: yours.has(file) };
   };
   const decide = (to: Record<string, string[]>, from: Record<string, string[]>) => (p: any) => {
     if (p.seen && (p.seen.kept_id !== id(kept, p.file) || p.seen.now_id !== id(now, p.file))) throw new ZwiimClientError("review_moved", "This change moved while you read it. Look again.");
@@ -66,7 +69,7 @@ function reviewHost(t: FakeTransport, kept: Record<string, string[]>, now: Recor
     before = null;
     return {};
   };
-  return { yours, kept, now };
+  return { yours, kept, now, said };
 }
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -91,7 +94,7 @@ const left = () => within(screen.getByTestId("review-list")).getAllByRole("butto
 const params = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 
 /** The Editor on w2 with a.txt (3 changes) and b.txt (1) to review; a.txt opened from the list. */
-async function review({ yours = false, prepare = (_: FakeTransport) => {}, open = true, has = true } = {}) {
+async function review({ yours = false, said = {} as Record<string, Partial<ReviewReason>>, prepare = (_: FakeTransport) => {}, open = true, has = true } = {}) {
   const t = workbenchHost();
   const host = reviewHost(
     t,
@@ -99,6 +102,7 @@ async function review({ yours = false, prepare = (_: FakeTransport) => {}, open 
     { "a.txt": lines({ 2: "A", 15: "B", 28: "C" }), "b.txt": lines({ 5: "D" }) },
   );
   if (yours) host.yours.add("a.txt");
+  Object.assign(host.said, said);
   t.handlers["session.follow_up"] = () => ({ outcome: "sent" });
   const hello = t.handlers["host.hello"]!({}) as { capabilities: string[] };
   if (has) t.handlers["host.hello"] = () => ({ ...hello, capabilities: [...hello.capabilities, "workspace.review"] });
@@ -424,16 +428,22 @@ describe("the list of changes", () => {
     const els = [document.createElement("div")];
     document.body.append(els[0]!);
     const on = vi.fn();
+    const reason: ReviewReason = { agent: "claude_code", what: "Adds it", why: "Asked for", instead_of: null, look_at: null, edited: false };
+    const why = { reasons: [reason], opened: 0, onToggle: on, agent: () => "Claude Code", tests: null, onAsk: null, asked: () => false, onHeight: on };
     const ui = (past: boolean) => (
-      <ChangeActions els={els} counts={[{ added: 1, removed: 0 }]} at={0} asking={false} past={past} tight={false} busy={false} cannot={null} cannotUndo={null} onKeep={on} onUndo={on} onAsk={on} />
+      <ChangeActions why={why} els={els} counts={[{ added: 1, removed: 0 }]} at={0} asking={false} past={past} tight={false} busy={false} cannot={null} cannotUndo={null} onKeep={on} onUndo={on} onAsk={on} />
     );
     const { rerender } = render(ui(false));
-    const undo = () => button("Undo, change 1 of 1");
-    act(() => undo().focus());
-    for (const past of [true, false]) {
-      rerender(ui(past));
-      expect(els[0]!.contains(undo())).toBe(!past);
-      expect(document.activeElement).toBe(undo());
+    for (const name of ["Undo, change 1 of 1", "Why, change 1 of 1"]) {
+      const held = () => button(name);
+      act(() => held().focus());
+      for (const past of [true, false]) {
+        rerender(ui(past));
+        expect(els[0]!.contains(held())).toBe(!past);
+        expect(document.activeElement).toBe(held());
+        // What is open under it stays where it is.
+        expect((els[0]!.firstElementChild as HTMLElement).style.height).toBe("34px");
+      }
     }
     els[0]!.remove();
   });
@@ -446,6 +456,146 @@ describe("the list of changes", () => {
     expect(within(screen.getByRole("contentinfo")).getByTestId("file-status").textContent).toContain("Ln ");
     expect(screen.getAllByTestId("file-status")).toHaveLength(1);
     c.dispose();
+  });
+});
+
+describe("why a change was made", () => {
+  const SAID = {
+    A: { what: "Names it `A`", why: "The caller asks for it", look_at: "Not the old callers" },
+    B: { what: "Only a line" },
+    C: { what: "Ends with C", instead_of: "Dropping it", edited: true },
+  };
+  const row = (k: number) => within(screen.getByRole("group", { name: `Change ${k} of 3` }));
+  const why = (k: number) => row(k).queryByRole("button", { name: `Why, change ${k} of 3` });
+  const texts = () => screen.queryAllByRole("definition").map((d) => d.textContent);
+  beforeEach(() => rememberOpenReasons(true));
+
+  it("says what each does, and opens the one gone to", async () => {
+    const { c } = await review({ said: SAID });
+    expect(screen.getAllByTestId("change-what").map((w) => w.textContent)).toEqual(["Names it A", "Only a line", "Before the last edit: Ends with C"]);
+    // The first is open; what the agent says and what Zwiim knows stand apart.
+    expect(why(1)!.getAttribute("aria-expanded")).toBe("true");
+    expect(texts()).toEqual(["The caller asks for it", "Not the old callers"]);
+    expect(screen.getByRole("heading", { name: "Claude Code says" })).toBeTruthy();
+    expect(screen.getByText("No test file is to review with it.")).toBeTruthy();
+    // One with no more than its line has nothing to open.
+    codeView(CHANGES).focus();
+    await press({ key: "j" });
+    expect(why(2)).toBeNull();
+    expect(texts()).toEqual([]);
+    await press({ key: "j" });
+    expect(texts()).toEqual(["Dropping it"]);
+    c.dispose();
+  });
+
+  it("stays closed once closed, and opens again once opened", async () => {
+    const { c } = await review({ said: SAID });
+    codeView(CHANGES).focus();
+    await press({ key: "w" });
+    expect(texts()).toEqual([]);
+    await press({ key: "j" });
+    await press({ key: "j" });
+    expect(texts()).toEqual([]);
+    await click(why(3)!);
+    expect(texts()).toEqual(["Dropping it"]);
+    // Only one is open, and walking the lines moves none.
+    await click(why(1)!);
+    expect(texts()).toEqual(["The caller asks for it", "Not the old callers"]);
+    act(() => {
+      const view = codeView(CHANGES);
+      view.dispatch({ selection: { anchor: view.state.doc.length }, userEvent: "select" });
+    });
+    expect(texts()).toEqual(["The caller asks for it", "Not the old callers"]);
+    c.dispose();
+  });
+
+  it("asks why where nothing was said, once the agent is done", async () => {
+    const { t, c } = await live({ said: { A: SAID.A } });
+    await click(button("Ask why, change 2 of 3"));
+    const [sent] = params(t, "session.follow_up") as { blocks: { text: string }[] }[];
+    expect(sent!.blocks[0]!.text).toMatch(/^Why did you make this change\? .*`explain_changes`/);
+    expect(sent!.blocks[0]!.text).toContain("`a.txt`, line 15:\n\n```diff\n-line 15\n+B\n```");
+    expect(screen.queryByRole("button", { name: "Ask why, change 2 of 3" })).toBeNull();
+    // It stays where the focus is, and cannot be asked twice.
+    const asked = button("Asked why, change 2 of 3");
+    expect(asked.getAttribute("aria-disabled")).toBe("true");
+    await click(asked);
+    expect(params(t, "session.follow_up")).toHaveLength(1);
+    expect(button("Ask why, change 3 of 3")).toBeTruthy();
+    // While it works it may still say so by itself.
+    const [session] = t.handlers["session.list"]!({ workspace_id: "w2" }) as object[];
+    await t.feedEvent("session.changed", { session: { ...session, workspace_id: "w2", live: true, activity: "working", status: "in_progress", agent_status: "prompting" } } as never);
+    await tick();
+    expect(screen.queryByRole("button", { name: /^Ask why/ })).toBeNull();
+    expect(button("Asked why, change 2 of 3")).toBeTruthy();
+    // Its turn over without an answer, it can be asked again.
+    await t.feedEvent("session.changed", { session: { ...session, workspace_id: "w2", live: true, activity: "idle", status: "pending_review", agent_status: "connected" } } as never);
+    await tick();
+    expect(button("Ask why, change 2 of 3")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("opens the change the caret is at, coming from the file's text", async () => {
+    const { c } = await review({ said: SAID });
+    const show = (name: string) => click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name }));
+    await show("Edit");
+    caretTo("Code of a.txt", 28);
+    await show("Changes");
+    expect(bar().textContent).toContain("Change 3 of 3");
+    expect(texts()).toEqual(["Dropping it"]);
+    c.dispose();
+  });
+
+  it("asks why side by side too", async () => {
+    rememberDiffLayout("split");
+    const { c } = await review();
+    expect(screen.getAllByRole("button", { name: /^Ask why/ })).toHaveLength(3);
+    c.dispose();
+  });
+
+  it("starts a message on why a change was undone", async () => {
+    const { t, c } = await live({ said: SAID });
+    await click(button("Undo, change 2 of 3"));
+    await click(inBar("Tell the agent why"));
+    expect(within(bar()).queryByRole("button", { name: "Tell the agent why" })).toBeNull();
+    expect(inBar("Put it back")).toBeTruthy();
+    expect((document.activeElement as HTMLElement).tagName).toBe("TEXTAREA");
+    fireEvent.change(document.activeElement!, { target: { value: "It must stay." } });
+    await press({ key: "Enter" });
+    const sent = JSON.stringify(params(t, "session.follow_up").concat(params(t, "session.send")));
+    expect(sent).toContain("I undid this change of yours.");
+    expect(sent).toContain("It must stay.");
+    c.dispose();
+  });
+
+  it("names tests that are to review too", async () => {
+    const d = await review({ said: SAID, prepare: (t) => {
+      const list = t.handlers["review.list"]!;
+      t.handlers["review.list"] = (p) => {
+        const all = list(p) as { files: object[] };
+        return { ...all, files: [...all.files, { path: "src/b.test.ts", change: "modified", additions: 1, deletions: 0, binary: false, too_large: false, untracked: false, changes: 1, yours: false }] };
+      };
+    } });
+    expect(screen.getByText("Tests to review too: b.test.ts")).toBeTruthy();
+    d.c.dispose();
+  });
+
+  it("has nothing of this on a Host that keeps no reasons", async () => {
+    const { c } = await review({ prepare: (t) => {
+      const file = t.handlers["review.file"]!;
+      t.handlers["review.file"] = (p) => ({ ...(file(p) as object), reasons: undefined });
+    } });
+    expect(screen.queryByRole("button", { name: /^Ask why/ })).toBeNull();
+    expect(row(1).getByText("Change 1 of 3")).toBeTruthy();
+    c.dispose();
+  });
+
+  it("makes the room over a change that it takes, on both sides", () => {
+    expect([0, 1].map((k) => overHeight({ k: 1, height: 90 }, k))).toEqual([34, 124]);
+    // Open, its row is off the top long before its lines are.
+    const change = { top: 400, bottom: 1400, over: 124 };
+    expect(rowIsPast(change, 280, 20)).toBe(false);
+    expect(rowIsPast(change, 300, 20)).toBe(true);
   });
 });
 

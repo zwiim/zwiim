@@ -280,7 +280,7 @@ describe("the rows over changes side by side", () => {
   const rowsIn = (name: string) => [...codeView(name).contentDOM.querySelectorAll<HTMLElement>(".bg-card")];
   function marked(lines: readonly FileLine[]) {
     const els = lines.reduce((n, l, i) => n + (l.kind !== "ctx" && (i === 0 || lines[i - 1]!.kind === "ctx") ? 1 : 0), 0);
-    const marks = { els: Array.from({ length: els }, () => document.createElement("div")), onAt: vi.fn(), onPast: vi.fn(), handle: { current: null } };
+    const marks = { els: Array.from({ length: els }, () => document.createElement("div")), onAt: vi.fn(), onPast: vi.fn(), handle: { current: null }, room: null };
     show(lines, { layout: "split", marks });
     return marks.els;
   }

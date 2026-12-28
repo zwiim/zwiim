@@ -11,6 +11,14 @@ export interface Said {
   text: string;
   putBack: string | null;
   error: boolean;
+  /** What was undone, to tell the agent why. */
+  undone?: Undone | null;
+}
+
+/** An undone change or file, as the agent is told of it. */
+export interface Undone {
+  label: string;
+  text: string;
 }
 
 interface Place {
@@ -114,7 +122,7 @@ export function useReviewFile(id: string, path: string, review: Review | null, o
 export type Decision = "keep" | "undo";
 
 /** Keep or undo `target`, `what` it is in words. False, and said, when the Host did not. */
-export async function decide(controller: HostController, id: string, decision: Decision, target: ReviewTarget, what: string): Promise<boolean> {
+export async function decide(controller: HostController, id: string, decision: Decision, target: ReviewTarget, what: string, undone: Undone | null = null): Promise<boolean> {
   if (placeOf(controller, id).busy) return false;
   put(controller, id, { busy: true });
   const next = () => placeOf(controller, id).decisions + 1;
@@ -123,7 +131,7 @@ export async function decide(controller: HostController, id: string, decision: D
     const done = decision === "keep" ? { ...(await controller.client.request("review.keep", params)), left: [] } : await controller.client.request("review.undo", params);
     const left = done.left.length ? ` ${plural(done.left.length, "file", "files")} could not be undone.` : "";
     const text = `${decision === "keep" ? "Kept" : "Undid"} ${what}.${left}`;
-    put(controller, id, { busy: false, decisions: next(), said: { text, putBack: done.put_back, error: !!left } });
+    put(controller, id, { busy: false, decisions: next(), said: { text, putBack: done.put_back, error: !!left, undone } });
     return true;
   } catch (e) {
     // It moved: it is read again, and what could be put back still can.
@@ -132,6 +140,17 @@ export async function decide(controller: HostController, id: string, decision: D
     put(controller, id, { busy: false, ...(moved && { decisions: next() }), said: { text: errorMessage(e), putBack: said?.putBack ?? null, error: true } });
     return false;
   }
+}
+
+/** Say that something about the review went wrong, over what was said; the last decision can still be put back. */
+export function sayWrong(controller: HostController, id: string, e: unknown): void {
+  put(controller, id, { said: { text: errorMessage(e), putBack: placeOf(controller, id).said?.putBack ?? null, error: true } });
+}
+
+/** What was undone is being told: it is not offered again. */
+export function toldWhy(controller: HostController, id: string): void {
+  const { said } = placeOf(controller, id);
+  if (said) put(controller, id, { said: { ...said, undone: null } });
 }
 
 /** Take the last decision back. */

@@ -692,6 +692,7 @@ export function FileView({
     blocked: !reviewLines || !!pending || !!ask,
     split: shownLayout === "split" && twoSided,
     drive: driveTo?.sessionId ? drive : null,
+    to: driveTo,
     onAsk: setAsk,
     onFile: (next) => driveTo?.onReview(next),
     focusCode,

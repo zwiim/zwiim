@@ -7,9 +7,9 @@ import type { ReviewTarget } from "@zwiim/sdk";
 import { useController, useOnline } from "@/lib/host-context";
 import { hint } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
-import { decide, putBack, type Review } from "./store";
+import { decide, putBack, type Review, type Undone } from "./store";
 import { UndoDialog } from "./UndoDialog";
-import { ALL_CHANGES, changeName, NOT_CONNECTED, NOTHING_LEFT, PUT_BACK, SAVE_FIRST, TO_REVIEW, YOURS } from "./words";
+import { ALL_CHANGES, changeName, NOT_CONNECTED, NOTHING_LEFT, PUT_BACK, SAVE_FIRST, TELL_WHY, TO_REVIEW, YOURS } from "./words";
 
 /** Where the person is in the review, and the decisions on more than one change. Under the code. */
 export function ReviewBar({
@@ -25,6 +25,7 @@ export function ReviewBar({
   onShowAll,
   onStep,
   onFile,
+  onTellWhy,
 }: {
   workspaceId: string;
   review: Review;
@@ -44,6 +45,8 @@ export function ReviewBar({
   /** To the change before or after, into the next file at the ends. */
   onStep(by: 1 | -1): void;
   onFile(path: string): void;
+  /** Start a message about what was undone; null without a session. */
+  onTellWhy: ((undone: Undone) => void) | null;
 }) {
   const controller = useController();
   const online = useOnline();
@@ -60,7 +63,7 @@ export function ReviewBar({
   const whole: ReviewTarget = { file: path, ...(seen && { seen }) };
   const all: ReviewTarget = { list_id: review.listId };
   const count = plural(files.length, "file", "files");
-  const undoFile = (target: ReviewTarget) => void decide(controller, workspaceId, "undo", target, "the file");
+  const undoFile = (target: ReviewTarget) => void decide(controller, workspaceId, "undo", target, "the file", { label: path, text: `I undid all your changes in \`${path}\`.` });
   const button = (label: string, why: string | null, run: () => void, variant: "ghost" | "secondary" = "ghost") => {
     const el = (
       <Button size="xs" variant={variant} className="shrink-0 aria-disabled:opacity-50" aria-disabled={!!why || busy || undefined} onClick={() => !why && !busy && run()}>
@@ -91,6 +94,7 @@ export function ReviewBar({
         {[said?.text, !files.length && `${NOTHING_LEFT}.`].filter(Boolean).join(" ")}
       </p>
       {said?.putBack && button(PUT_BACK, cannot ?? (unsaved ? SAVE_FIRST : null), () => void putBack(controller, workspaceId))}
+      {said?.undone && onTellWhy && button(TELL_WHY, null, () => onTellWhy(said.undone!))}
       {file && (
         <>
           {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), () => (file.yours ? setAsking({ what: "file", target: whole, files: 1 }) : undoFile(whole)))}

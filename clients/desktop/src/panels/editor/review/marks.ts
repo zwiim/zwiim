@@ -16,6 +16,8 @@ export interface Marks {
   /** Whether the row over the caret's change has scrolled off the top while the change is still on screen. */
   onPast(past: boolean): void;
   handle: RefObject<Handle | null>;
+  /** The change whose row is open, and how much taller that makes it. */
+  room: { k: number; height: number } | null;
 }
 export interface Handle {
   /** Put the caret on change `k` and show it. */
@@ -42,26 +44,42 @@ export const changeAt = (all: readonly [number, number][], i: number): number =>
 /** How tall the row over a change is, in px: both sides alike, side by side. */
 export const ROW = 34;
 
-/** The row over a change has scrolled off the top while the change itself is still read: `top` and `bottom` are the change's lines'. */
-export const rowIsPast = ({ top, bottom }: { top: number; bottom: number }, scrolled: number, line: number): boolean =>
-  top - ROW / 2 < scrolled && bottom - line > scrolled;
+/** How tall what stands over change `k` is: its row, and under it why it was made while that is open. */
+export const overHeight = (room: Marks["room"], k: number): number => ROW + (room?.k === k ? room.height : 0);
+
+/**
+ * The row over a change has scrolled off the top while the change itself is still read: `top` and `bottom` are the change's
+ * lines', `over` how tall what stands over them is, with the row at its top.
+ */
+export const rowIsPast = ({ top, bottom, over = ROW }: { top: number; bottom: number; over?: number }, scrolled: number, line: number): boolean =>
+  top - over + ROW / 2 < scrolled && bottom - line > scrolled;
 
 class Over extends WidgetType {
-  constructor(readonly el: HTMLElement | null) {
+  constructor(
+    readonly el: HTMLElement | null,
+    readonly height: number,
+  ) {
     super();
   }
   override eq(other: Over) {
-    return this.el === other.el;
+    return this.el === other.el && this.height === other.height;
   }
   override toDOM() {
     const el = this.el ?? document.createElement("div");
     el.contentEditable = "false";
     el.className = "bg-card sticky left-(--numbers) z-5 w-(--shown,100%) font-sans";
-    el.style.height = `${ROW}px`;
+    el.toggleAttribute("data-room", !this.el);
+    el.style.height = `${this.height}px`;
     return el;
   }
+  /** Opened or closed it stays the same element: what is drawn in it, and the focus, stay. */
+  override updateDOM(dom: HTMLElement) {
+    if (this.el ? dom !== this.el : !dom.hasAttribute("data-room")) return false;
+    dom.style.height = `${this.height}px`;
+    return true;
+  }
   override get estimatedHeight() {
-    return ROW;
+    return this.height;
   }
   /** Its keys and presses are its own. */
   override ignoreEvent() {
@@ -97,7 +115,7 @@ const clear = EditorView.scrollMargins.of(() => ({ top: ROW }));
  * side with none of its lines has no row either (the merge view measures a line with what stands on it, and makes the room
  * itself), and the buttons are where the lines are.
  */
-export function marking(lines: readonly FileLine[], els: readonly HTMLElement[], side: Side, rowsOf: (state: EditorState) => readonly Row[]): Extension {
+export function marking(lines: readonly FileLine[], { els, room }: Pick<Marks, "els" | "room">, side: Side, rowsOf: (state: EditorState) => readonly Row[]): Extension {
   const all = stretches(lines);
   const has = (kind: "add" | "del", [from, to]: readonly [number, number]) => lines.slice(from, to).some((l) => l.kind === kind);
   const over = EditorView.decorations.compute(["doc"], (state) => {
@@ -107,9 +125,10 @@ export function marking(lines: readonly FileLine[], els: readonly HTMLElement[],
       all.flatMap((change, k) => {
         while (n < rows.length && rows[n]!.i < change[0]) n++;
         const el = els[k] ?? null;
-        if (n > 0) return Decoration.widget({ widget: new Over(side === "before" ? null : el), block: true, side: 1 }).range(state.doc.line(Math.min(n, state.doc.lines)).to);
+        const height = overHeight(room, k);
+        if (n > 0) return Decoration.widget({ widget: new Over(side === "before" ? null : el, height), block: true, side: 1 }).range(state.doc.line(Math.min(n, state.doc.lines)).to);
         if (side !== "both" && !has(side === "before" ? "del" : "add", change)) return [];
-        return Decoration.widget({ widget: new Over(side === "before" && has("add", change) ? null : el), block: true, side: -1 }).range(0);
+        return Decoration.widget({ widget: new Over(side === "before" && has("add", change) ? null : el, height), block: true, side: -1 }).range(0);
       }),
       true,
     );
