@@ -4,6 +4,9 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
+/** A key drawn on a filled button takes the button's own ink. */
+const INKED_KEY = "[&_kbd]:border-current/35 [&_kbd]:text-current";
+
 const buttonVariants = cva(
   // Named transitions only (DESIGN.md "Motion"); a press scales to .96; a disabled button keeps
   // its pointer events so its tooltip still explains why.
@@ -11,9 +14,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground enabled:hover:bg-primary/85",
-        brand: "bg-brand text-brand-foreground enabled:hover:bg-brand/88",
-        done: "bg-done text-done-foreground enabled:hover:bg-done/88",
+        default: `bg-primary text-primary-foreground enabled:hover:bg-primary/85 ${INKED_KEY}`,
+        brand: `bg-brand text-brand-foreground enabled:hover:bg-brand/88 ${INKED_KEY}`,
+        done: `bg-done text-done-foreground enabled:hover:bg-done/88 ${INKED_KEY}`,
         outline: "border-border bg-input/30 enabled:hover:bg-input/60",
         secondary: "bg-secondary text-secondary-foreground enabled:hover:bg-accent",
         ghost: "enabled:hover:bg-accent enabled:hover:text-foreground",
