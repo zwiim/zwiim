@@ -3,29 +3,45 @@ import { editorLayout, inEditor, rememberEditorLayout, rememberInEditor } from "
 import { editorMode } from "@/lib/shell";
 
 const at = (window: number, p: Partial<Parameters<typeof editorMode>[0]> = {}) =>
-  editorMode({ window, explorer: 264, chat: 400, explorerHidden: false, chatHidden: false, ...p });
+  editorMode({ window, explorer: 252, chat: 372, explorerHidden: false, chatHidden: false, ...p });
 
 describe("the Editor's widths", () => {
-  it("keeps 480 for the code before the chat sits beside it", () => {
-    expect(at(1440)).toEqual({ explorer: "docked", chat: "side", chatWidth: 400, explorerWidth: 264 });
-    expect(at(1108)).toEqual({ explorer: "docked", chat: "side", chatWidth: 320, explorerWidth: 264 });
-    expect(at(1107).chat).toBe("dock");
-    expect(at(1107, { explorerHidden: true })).toMatchObject({ chat: "side", chatWidth: 400 });
-    expect(at(1440, { chatHidden: true }).chat).toBe("dock");
+  it("folds the Explorer before the conversation as the window narrows", () => {
+    expect(at(1440)).toEqual({ explorer: "docked", chat: "side", chatWidth: 372, explorerWidth: 252 });
+    expect(at(1200)).toEqual({ explorer: "docked", chat: "side", chatWidth: 372, explorerWidth: 252 });
+    expect(at(1199)).toMatchObject({ explorer: "drawer", chat: "side", chatWidth: 372 });
+    // 860 − 44 − 480.
+    expect(at(860)).toMatchObject({ explorer: "drawer", chat: "side", chatWidth: 336 });
+    expect(at(859)).toMatchObject({ explorer: "drawer", chat: "dock" });
+  });
+
+  it("keeps 480 for the code beside whatever is docked", () => {
+    for (let window = 860; window <= 1720; window += 20)
+      for (const explorer of [200, 252, 420])
+        for (const chat of [320, 372, 560]) {
+          const m = at(window, { explorer, chat });
+          const code = window - 44 - (m.explorer === "docked" ? m.explorerWidth : 0) - (m.chat === "side" ? m.chatWidth : 0);
+          expect(code, `${window} ${explorer} ${chat}`).toBeGreaterThanOrEqual(480);
+          expect(m.chatWidth).toBeGreaterThanOrEqual(320);
+        }
+  });
+
+  it("docks the Explorer from 900 while the conversation is hidden", () => {
+    expect(at(900, { chatHidden: true })).toMatchObject({ explorer: "docked", chat: "dock" });
+    expect(at(899, { chatHidden: true })).toMatchObject({ explorer: "drawer", chat: "dock" });
+    expect(at(930, { explorer: 420, chatHidden: true })).toMatchObject({ explorer: "docked", explorerWidth: 406 });
   });
 
   it("narrows a wide Explorer before the code, never the width it is remembered at", () => {
-    expect(at(930, { explorer: 420 })).toMatchObject({ explorer: "docked", explorerWidth: 406 });
+    expect(at(1200, { explorer: 420 }).explorerWidth).toBe(356);
     expect(at(1440, { explorer: 420 }).explorerWidth).toBe(420);
     // As a drawer it covers the code: nothing to keep.
     expect(at(800, { explorer: 420 }).explorerWidth).toBe(420);
   });
 
-  it("opens the Explorer as a drawer under 900", () => {
-    expect(at(900).explorer).toBe("docked");
-    expect(at(899).explorer).toBe("drawer");
-    // Its column going does not bring the conversation back beside the code: narrower never shows more.
-    for (const window of [899, 864, 720]) expect(at(window).chat).toBe("dock");
+  it("gives a folded Explorer's room to the conversation", () => {
+    expect(at(1240, { chat: 560 }).chatWidth).toBe(464);
+    expect(at(1240, { chat: 560, explorerHidden: true }).chatWidth).toBe(560);
   });
 });
 

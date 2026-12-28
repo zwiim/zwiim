@@ -201,7 +201,7 @@ describe("switching a worktree between Chat and Editor", () => {
 });
 
 describe("the composer in the Editor", () => {
-  it.each([720, 900, 1107, 1108, 1440])("shows at %ipx", async (width) => {
+  it.each([720, 859, 860, 1199, 1200, 1440])("shows at %ipx", async (width) => {
     await resize(width);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await toggleEditor();
@@ -210,7 +210,7 @@ describe("the composer in the Editor", () => {
     c.dispose();
   });
 
-  it("keeps a half-typed message, its files and focus from Chat to Editor and across 1108px", async () => {
+  it("keeps a half-typed message, its files and focus from Chat to Editor and across 860px", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     const box = composer();
     fireEvent.change(box, { target: { value: "half" } });
@@ -225,7 +225,7 @@ describe("the composer in the Editor", () => {
     };
     await toggleEditor();
     same();
-    for (const width of [1100, 1440, 850]) {
+    for (const width of [1100, 1440, 850, 720]) {
       await resize(width);
       same();
     }
@@ -235,7 +235,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("opens the conversation over the code and closes it with Esc, the composer staying put", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
@@ -259,7 +259,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("closes the conversation when the code is pressed", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
@@ -274,7 +274,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("shows a permission card over the docked composer with the conversation closed", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t, { status: "prompting", pending_request: permission });
@@ -287,7 +287,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("closes an open conversation with Esc before the card under it is denied", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.respond"] = () => ({});
     const c = await mount(t, <Workbench bridge={bridge()} />);
@@ -302,7 +302,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("says on the strip what the agent is doing, else what was said last", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -345,7 +345,7 @@ describe("the composer in the Editor", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
     await openEditor();
-    for (const width of [1440, 1000]) {
+    for (const width of [1440, 850]) {
       await resize(width);
       await click(button("Session: old task"));
       const all = screen.getAllByRole("menuitemradio");
@@ -360,7 +360,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("starts a session from the docked composer in a worktree that has none", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.start"] = () => ({ session_id: "s1" });
     const c = await mount(t, <Workbench bridge={bridge()} />);
@@ -815,8 +815,8 @@ describe("the Editor from the keyboard", () => {
     const separator = (name: string) => screen.getByRole("separator", { name });
     const now = (name: string) => Number(separator(name).getAttribute("aria-valuenow"));
     fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
-    expect(now("Resize Explorer")).toBe(280);
-    expect(JSON.parse(localStorage.getItem("zwiim.desktop.editor")!).explorer).toBe(280);
+    expect(now("Resize Explorer")).toBe(268);
+    expect(JSON.parse(localStorage.getItem("zwiim.desktop.editor")!).explorer).toBe(268);
     for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize conversation"), { key: "ArrowLeft" });
     expect(now("Resize conversation")).toBe(560);
     expect(separator("Resize conversation").getAttribute("aria-valuemax")).toBe("560");
@@ -847,7 +847,7 @@ describe("the Editor's edges", () => {
   const transcript = () => screen.getByTestId("transcript");
   const responded = (t: FakeTransport) => t.calls.some((x) => x.op === "session.respond");
   async function docked(patch: Partial<SessionSnapshot> = {}) {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.respond"] = () => ({});
     const c = await mount(t, <Workbench bridge={bridge()} />);
@@ -967,7 +967,7 @@ describe("the Editor's edges", () => {
   });
 
   it("narrows a wide Explorer rather than the code", async () => {
-    localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 400 }));
+    localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 372, chatHidden: true }));
     await resize(930);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
