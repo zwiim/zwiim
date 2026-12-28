@@ -132,7 +132,7 @@ async function live(more: Parameters<typeof review>[0] = {}) {
 describe("each change to review", () => {
   it("lists the files, and draws only what is left of one", async () => {
     const { c } = await review();
-    expect(left()).toEqual(["a.txt3 changes", "b.txt1 change"]);
+    expect(left()).toEqual(["a.txt3 changesM", "b.txt1 changeM"]);
     expect(screen.getByRole("tab", { name: "Changes, 2 files to review" })).toBeTruthy();
     expect(codeLines(CHANGES)).toContain("A");
     expect(codeLines(CHANGES)).not.toContain("was");
@@ -152,7 +152,7 @@ describe("each change to review", () => {
     ]);
     expect(bar().textContent).toContain("Change 2 of 2");
     expect(caretLine()).toBe("line 28");
-    expect(within(bar()).getByRole("status").textContent).toBe("Kept change 2 of 3.");
+    expect(within(bar()).getByTestId("review-said").textContent).toBe("Kept change 2 of 3.");
     expect(params(t, "review.undo")).toEqual([]);
     c.dispose();
   });
@@ -161,10 +161,10 @@ describe("each change to review", () => {
     const { c, host } = await review();
     await click(button("Undo, change 1 of 3"));
     expect(host.now["a.txt"]![1]).toBe("line 2");
-    expect(left()[0]).toBe("a.txt2 changes");
+    expect(left()[0]).toBe("a.txt2 changesM");
     await click(inBar("Put it back"));
     expect(host.now["a.txt"]![1]).toBe("A");
-    expect(left()[0]).toBe("a.txt3 changes");
+    expect(left()[0]).toBe("a.txt3 changesM");
     expect(within(bar()).queryByRole("button", { name: "Put it back" })).toBeNull();
     c.dispose();
   });
@@ -173,6 +173,9 @@ describe("each change to review", () => {
     const { t, c } = await review();
     await click(button("Ask, change 2 of 3"));
     const box = screen.getByRole("group", { name: /^Ask about / });
+    // The box is where that change's buttons were.
+    expect(screen.queryByRole("group", { name: "Change 2 of 3" })).toBeNull();
+    expect(screen.getByRole("group", { name: "Change 1 of 3" })).toBeTruthy();
     const area = within(box).getByRole("textbox");
     fireEvent.change(area, { target: { value: "Why?" } });
     fireEvent.keyDown(area, { key: "Enter" });
@@ -202,7 +205,7 @@ describe("each change to review", () => {
     expect((params(t, "review.undo")[0] as any).change.new).toEqual([15, 1]);
     // The file moved, so it is refused, not aimed at another change.
     expect(host.now["a.txt"]![4]).toBe("New");
-    expect(within(bar()).getByRole("status").textContent).toContain("moved while you read it");
+    expect(within(bar()).getByTestId("review-said").textContent).toContain("moved while you read it");
     c.dispose();
   });
 
@@ -245,7 +248,7 @@ describe("each change to review", () => {
     host.now["a.txt"] = lines({ 2: "A again", 28: "C" });
     await click(button("Undo, change 1 of 3"));
     expect(host.now["a.txt"]![1]).toBe("A again");
-    expect(within(bar()).getByRole("status").textContent).toContain("moved while you read it");
+    expect(within(bar()).getByTestId("review-said").textContent).toContain("moved while you read it");
     expect(codeLines(CHANGES)).toContain("A again");
     expect(params(t, "review.file").length).toBeGreaterThan(1);
     c.dispose();
@@ -341,9 +344,55 @@ describe("beside the rest of the Editor", () => {
         };
       },
     });
+    await click(screen.getByRole("radio", { name: "All changes" }));
     await click(screen.getByRole("button", { name: /^gone\.txt, deleted/ }));
     expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
     expect(screen.queryByRole("button", { name: /^Viewed/ })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("the list of changes", () => {
+  const which = () => screen.queryByRole("radiogroup", { name: "Which changes" });
+  const listed = () => screen.queryAllByRole("list", { name: "Changed files" });
+
+  it("shows one list at a time: what is left to review, or every change", async () => {
+    const { c } = await review();
+    expect(within(which()!).getByRole("radio", { name: "To review 2" }).getAttribute("aria-checked")).toBe("true");
+    expect(listed()).toHaveLength(1);
+    expect(screen.getByTestId("review-list").contains(listed()[0]!)).toBe(true);
+    await click(within(which()!).getByRole("radio", { name: "All changes" }));
+    expect(screen.queryByTestId("review-list")).toBeNull();
+    expect(listed()).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("goes back to every change, with no switch, once nothing is left", async () => {
+    const { c } = await review();
+    await click(inBar("More review actions"));
+    await click(screen.getByRole("menuitem", { name: "Keep all" }));
+    expect(which()).toBeNull();
+    expect(screen.queryByTestId("review-list")).toBeNull();
+    expect(listed()).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("takes no line's room for a change's buttons, but where long lines wrap", async () => {
+    const { c } = await review();
+    const room = () => screen.getByRole("group", { name: "Change 1 of 3" }).parentElement!.style.height;
+    expect(room()).toBe("0rem");
+    await click(button("Wrap long lines"));
+    expect(room()).toBe("2rem");
+    await click(button("Wrap long lines"));
+    c.dispose();
+  });
+
+  it("offers the first file to review while none is open", async () => {
+    const { c } = await review({ open: false });
+    await click(button("Start with a.txt"));
+    expect(inBar("Keep file")).toBeTruthy();
+    expect(within(bar()).getByTestId("file-status").textContent).toContain("Ln ");
+    expect(screen.getAllByTestId("file-status")).toHaveLength(1);
     c.dispose();
   });
 });
@@ -451,7 +500,7 @@ describe("the review bar", () => {
   it("keeps a file, then undoes the rest", async () => {
     const { t, c, host } = await review();
     await click(inBar("Keep file"));
-    expect(left()).toEqual(["b.txt1 change"]);
+    expect(left()).toEqual(["b.txt1 changeM"]);
     await click(inBar("1 to review, next file"));
     await click(inBar("More review actions"));
     await click(screen.getByRole("menuitem", { name: "Undo all" }));
@@ -459,7 +508,7 @@ describe("the review bar", () => {
     expect(params(t, "review.undo")).toEqual([{ workspace_id: "w2", list_id: expect.any(String) }]);
     expect(host.now["b.txt"]).toEqual(lines());
     expect(screen.queryByTestId("review-list")).toBeNull();
-    expect(within(bar()).getByRole("status").textContent).toBe("Undid 1 file. Nothing left to review.");
+    expect(within(bar()).getByTestId("review-said").textContent).toBe("Undid 1 file. Nothing left to review.");
     c.dispose();
   });
 
@@ -486,7 +535,7 @@ describe("the review bar", () => {
     const { c, wrote } = await review();
     await click(inBar("Keep file"));
     await wrote("a.txt", lines({ 2: "A", 15: "B", 28: "C", 7: "E" }));
-    expect(left()).toEqual(["a.txt1 change", "b.txt1 change"]);
+    expect(left()).toEqual(["a.txt1 changeM", "b.txt1 changeM"]);
     c.dispose();
   });
 });

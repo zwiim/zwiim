@@ -58,7 +58,7 @@ import {
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 import { useWriting, writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
-import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, ViewerMenu } from "./ViewerParts";
+import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, ViewerMenu } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 
@@ -867,7 +867,7 @@ export function FileView({
 
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col" data-testid="file-view" onKeyDown={onKeyDown}>
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs">
+      <div className="@container/file flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs">
         <Breadcrumbs path={path} onReveal={onReveal} />
         {inEdit && <EditingPill />}
         <span className="flex-1" />
@@ -1069,13 +1069,12 @@ export function FileView({
           {openError}
         </p>
       )}
-      <div ref={content} data-file-body="" className="flex min-h-0 flex-1 flex-col" onKeyDown={reviewUi.onKeyDown}>
+      <div ref={content} data-file-body="" className="relative flex min-h-0 flex-1 flex-col" onKeyDown={reviewUi.onKeyDown}>
         {body()}
         {lineBox}
         {reviewLines && reviewUi.rows}
       </div>
-      {reviewUi.bar}
-      {(text !== null || (shown && "image" in shown)) && <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />}
+      {reviewUi.bar(text !== null || (shown && "image" in shown) ? { facts, state, readOnly: readOnly && !preview } : null)}
     </div>
   );
 }

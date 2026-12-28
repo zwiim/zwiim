@@ -63,7 +63,7 @@ describe("a file's changes as lines", () => {
     show(FAR);
     expect(codeLines(NAME)).toEqual(["27 unmodified lines", "line 28", "line 29", "line 30", "old", "new", "more", "end 1", "end 2", "end 3"]);
     expect(column(0)).toEqual(["", "28", "29", "30", "", "31", "32", "33", "34", "35"]);
-    expect(column(1)).toEqual(["", "", "", "", "−", "+", "+", "", "", ""]);
+    expect(column(1)).toEqual(["↕", "", "", "", "−", "+", "+", "", "", ""]);
     expect(tinted()).toEqual(["-old", "+new", "+more"]);
   });
 

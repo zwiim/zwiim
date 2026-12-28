@@ -21,12 +21,14 @@ import { changesBetween } from "./text";
 
 /** Lines shown around one that was gone to in a fold. */
 const AROUND = 3;
-const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "" };
+/** A line's height, in px. */
+const LINE = 20;
+const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "↕" };
 const LOOK: Record<Row["kind"], LineLook> = {
   add: { text: "bg-add", number: "bg-add text-done", mark: WORD_ADDED },
   del: { text: "bg-del", number: "bg-del text-destructive", mark: WORD_REMOVED },
   ctx: {},
-  fold: { text: "bg-muted text-muted-foreground cursor-pointer hover:text-foreground", number: "bg-muted" },
+  fold: { text: "bg-muted text-muted-foreground mx-1.5 rounded-control cursor-pointer font-sans hover:text-foreground", number: "text-faint" },
 };
 
 /** A place in a line of the comparison. */
@@ -125,7 +127,7 @@ export function CodeChanges({
   onCaret?(line: number, column: number): void;
   /** Asking about the selected lines. */
   drive?: Drive | null;
-  /** Each change has a row over it, to decide on it. */
+  /** Each change has its buttons under it, to decide on it. */
   marks?: Marks | null;
 }) {
   const [folds, setFolds] = useState<{ lines: readonly FileLine[]; opened: Opened }>({ lines, opened: {} });
@@ -170,7 +172,26 @@ export function CodeChanges({
     for (const v of views.current) goToLine(v, rowAt(v.state.facet(viewRows), i) + 1);
   };
 
-  const sayAt = (i: number) => now.current.marks?.onAt(changeAt(stretches(now.current.lines), i));
+  const sayAt = (i: number) => {
+    now.current.marks?.onAt(changeAt(stretches(now.current.lines), i));
+    sayWhetherSpills();
+  };
+  /** What scrolls: the view's own box, or the one around both sides. */
+  const scrolls = useRef<HTMLElement | null>(null);
+  const sayWhetherSpills = () => {
+    const { marks: m, lines: all } = now.current;
+    const v = views.current.at(-1);
+    const el = scrolls.current;
+    if (!m || !v || !el) return;
+    const changes = stretches(all);
+    const at = changes[changeAt(changes, spot.current?.i ?? 0)];
+    if (!at) return m.onSpill(false);
+    const own = v.state.facet(viewRows);
+    const { top } = v.lineBlockAt(lineIn(v.state, rowAt(own, at[0]) + 1).from);
+    const { bottom } = v.lineBlockAt(lineIn(v.state, rowAt(own, at[1] - 1) + 1).from);
+    const end = el.scrollTop + el.clientHeight;
+    m.onSpill(top + LINE < end && bottom + LINE > end);
+  };
   /** The caret is where it is in `v`: keep it as a line of the comparison, and of the file. */
   const settle = (v: EditorView) => {
     const { head } = v.state.selection.main;
@@ -253,10 +274,10 @@ export function CodeChanges({
     return lineLook.compute([viewRows], (state) => (i) => of(state.facet(viewRows), i));
   }, [words]);
 
-  /** The rows over the changes: beside each other, the buttons are on the side of the file now. */
+  /** The buttons under the changes: beside each other, the buttons are on the side of the file now. */
   const marked = (n: number): Extension => {
     const { marks: m, lines: all } = now.current;
-    return m ? marking(all, split && n === 0 ? null : m.els, (state) => state.facet(viewRows)) : [];
+    return m ? marking(all, split && n === 0 ? null : m.els, wrap || split, (state) => state.facet(viewRows)) : [];
   };
   const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
     surface,
@@ -286,6 +307,7 @@ export function CodeChanges({
       },
     }),
     EditorView.updateListener.of((u) => {
+      if (u.geometryChanged) sayWhetherSpills();
       // Only what the person does: new rows, and going somewhere, say where the caret is themselves.
       if (u.transactions.some((t) => t.selection && t.isUserEvent("select"))) {
         settle(u.view);
@@ -324,6 +346,7 @@ export function CodeChanges({
       scroller = v.scrollDOM;
       end = () => v.destroy();
     }
+    scrolls.current = scroller;
     const last = views.current[views.current.length - 1]!;
     const { i, column } = spotNow();
     caretOn(i, column);
@@ -350,6 +373,7 @@ export function CodeChanges({
     if (kept.current && kept.current.focus >= 0) (views.current[kept.current.focus] ?? last).focus();
     // Scrolled away from the caret, what is on screen is where the person is.
     const scrolled = () => {
+      sayWhetherSpills();
       const caret = last.lineBlockAt(last.state.selection.main.head);
       const seen = caret.bottom > scroller.scrollTop && caret.top < scroller.scrollTop + scroller.clientHeight;
       const top = last.state.facet(viewRows)[topLine(last, scroller) - 1];
@@ -430,7 +454,7 @@ export function CodeChanges({
   useLayoutEffect(() => {
     views.current.forEach((v, n) => v.dispatch({ effects: parts.current.marks.reconfigure(marked(n)) }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [markEls]);
+  }, [markEls, wrap]);
   useLayoutEffect(() => {
     if (!marks) return;
     const { handle } = marks;

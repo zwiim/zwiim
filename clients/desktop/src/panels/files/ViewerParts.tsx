@@ -14,7 +14,7 @@ export function Breadcrumbs({ path, onReveal }: { path: string; onReveal?(path: 
         const last = i === parts.length - 1;
         const at = parts.slice(0, i + 1).join("/");
         return (
-          <span key={at} className={cn("flex items-center", !last && "min-w-0 shrink")}>
+          <span key={at} className={cn("flex items-center", !last && (part.length > 4 ? "min-w-0 shrink" : "shrink-0"))}>
             {i > 0 && (
               <span className="text-faint px-0.5" aria-hidden>
                 /
@@ -60,7 +60,7 @@ export function EditingPill() {
 export function ChangeChip({ letter, additions, deletions }: { letter: string; additions: number | null; deletions: number | null }) {
   return (
     <Tooltip content="Changed on this branch">
-      <span className="bg-muted flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 font-mono text-xs" data-testid="change-chip">
+      <span className="bg-muted flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 font-mono text-xs @max-[560px]/file:hidden" data-testid="change-chip">
         <span className="font-semibold">{letter}</span>
         {additions !== null && <span className="text-done">+{additions}</span>}
         {deletions !== null && <span className="text-destructive">−{deletions}</span>}
@@ -135,24 +135,40 @@ export function ViewerMenu({ actions, opening }: { actions: ViewerActions; openi
 }
 
 /** The strip under the file: where the caret is and what the file is on the left, whether it is saved on the right. */
-export function StatusBar({ facts, state, readOnly }: { facts: string[]; state: string | null; readOnly: boolean }) {
+export function StatusBar(status: FileStatus) {
   return (
-    <div
-      className="text-muted-foreground flex h-6 shrink-0 items-center gap-3 border-t px-4 text-xs tabular-nums"
-      data-testid="file-status"
-    >
+    <div className="flex h-6 shrink-0 border-t px-4">
+      <StatusFacts {...status} className="flex-1" />
+    </div>
+  );
+}
+
+/** What the line under a file says: where the caret is, what the file is, whether it is saved. */
+export interface FileStatus {
+  facts: string[];
+  state: string | null;
+  readOnly: boolean;
+}
+
+/** The status line's words, on a bar of their own or in the review's. */
+export function StatusFacts({ facts, state, readOnly, className }: FileStatus & { className?: string }) {
+  return (
+    <div className={cn("text-muted-foreground flex items-center gap-3 text-xs whitespace-nowrap tabular-nums", className)} data-testid="file-status">
       {readOnly && (
         <span className="flex items-center gap-1">
           <Lock className="size-3" aria-hidden />
           Read only
         </span>
       )}
-      {facts.map((f) => (
-        <span key={f}>{f}</span>
+      {/* In the review's bar only the caret's place, and where the decisions need the room nothing: the bar never
+          grows a row as the agent writes, and Save is in the file's own bar. */}
+      {facts.map((f, i) => (
+        <span key={f} className={i ? "@max-[840px]/review:hidden" : "@max-[600px]/review:hidden"}>
+          {f}
+        </span>
       ))}
-      <span className="flex-1" />
       {state && (
-        <span role="status" data-testid="file-saved">
+        <span className="ml-auto @max-[600px]/review:sr-only" role="status" data-testid="file-saved">
           {state}
         </span>
       )}
