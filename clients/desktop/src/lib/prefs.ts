@@ -143,12 +143,16 @@ export function rememberPanel(layout: PanelLayout): void {
   write("panel", layout);
 }
 
-/** The Editor's columns: the Explorer's and the conversation's widths, and whether the person hid each. */
+/** The Explorer's two lists, one over the other. */
+export type ExplorerSection = "files" | "changes";
+
+/** The Editor's columns: the Explorer's and the conversation's widths, whether the person hid each, and which of the Explorer's lists are folded. */
 export interface EditorLayout {
   explorer: number;
   chat: number;
   explorerHidden: boolean;
   chatHidden: boolean;
+  folded: Record<ExplorerSection, boolean>;
 }
 
 export function editorLayout(): EditorLayout {
@@ -160,6 +164,7 @@ export function editorLayout(): EditorLayout {
     chat: Math.min(EDITOR_CHAT.max, Math.max(EDITOR_CHAT.min, chat)),
     explorerHidden: v.explorerHidden === true,
     chatHidden: v.chatHidden === true,
+    folded: { files: v.folded?.files === true, changes: v.folded?.changes === true },
   };
 }
 

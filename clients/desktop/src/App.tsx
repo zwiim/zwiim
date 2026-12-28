@@ -41,6 +41,7 @@ import { draggedFile } from "@/lib/file-drag";
 import { errorMessage, HostProvider, RemoteHostContext, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
+  type ExplorerSection,
   editorLayout,
   hostChoice,
   inEditor,
@@ -569,7 +570,7 @@ export function Workbench({
   const editor = editorMode({ window: windowWidth, ...editorSize });
   const beside = inEditorView && editor.chat === "side";
   /** What the Explorer shows, and whether it is open as a drawer (in a window with no column for it). */
-  const [tool, setTool] = useState<Tool>("changes");
+  const [tool, setTool] = useState<Tool>("explorer");
   const [explorerDrawer, setExplorerDrawer] = useState(false);
   useEffect(() => setExplorerDrawer(false), [workspaceId, editing, editor.explorer]);
   const explorerDocked = editor.explorer === "docked";
@@ -582,6 +583,22 @@ export function Workbench({
   const [searchAsk, setSearchAsk] = useState(0);
   /** The worktree whose terminal bar was asked for while it has no terminal. */
   const [terminalAsked, setTerminalAsked] = useState<string | null>(null);
+  /** One of the Explorer's lists asked for: it unfolds and takes the focus. A new `n` asks again. */
+  const [sectionAsk, setSectionAsk] = useState<{ section: ExplorerSection; n: number } | null>(null);
+  const foldSection = (section: ExplorerSection, on: boolean) =>
+    setEditorSize((l) => (l.folded[section] === on ? l : { ...l, folded: { ...l.folded, [section]: on } }));
+  function openSection(section: ExplorerSection) {
+    setTool("explorer");
+    foldSection(section, false);
+    showExplorer(true);
+    setSectionAsk((a) => ({ section, n: (a?.n ?? 0) + 1 }));
+  }
+  /** Its key: goes to the list, or, already in it, folds the Explorer. */
+  function goToSection(section: ExplorerSection) {
+    const at = document.activeElement?.closest<HTMLElement>("[data-explorer-section]")?.dataset.explorerSection;
+    if (explorerShown && at === section) return showExplorer(false);
+    openSection(section);
+  }
   /** Show a tool in the Explorer; the one that shows already folds it. */
   function showTool(t: Tool) {
     if (explorerShown && tool === t) return showExplorer(false);
@@ -589,8 +606,8 @@ export function Workbench({
     showExplorer(true);
   }
   const canSearch = useHost((s) => hasCapability(s.connection.compat, "files.search"));
-  useShortcut("show-files", () => showTool("files"), editing);
-  useShortcut("show-review", () => showTool("changes"), editing);
+  useShortcut("show-files", () => goToSection("files"), editing);
+  useShortcut("show-review", () => goToSection("changes"), editing);
   useShortcut(
     "search-files",
     () => {
@@ -1353,8 +1370,7 @@ export function Workbench({
             workspace && !readOnly && workspace.is_git_repo
               ? () => {
                   if (!editing) return setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }));
-                  setTool("changes");
-                  showExplorer(true);
+                  openSection("changes");
                 }
               : undefined
           }
@@ -1486,6 +1502,9 @@ export function Workbench({
           maxWidth={explorerMax}
           onWidth={(explorer) => setEditorSize((l) => ({ ...l, explorer }))}
           searchAsk={searchAsk}
+          folded={editorSize.folded}
+          onFold={foldSection}
+          ask={sectionAsk}
           showing={current}
           reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
           onOpen={openInEditor}
@@ -1752,7 +1771,8 @@ export function Workbench({
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;
-                          setTool("files");
+                          setTool("explorer");
+                          foldSection("files", false);
                           showExplorer(true);
                         }}
                         onAddToChat={

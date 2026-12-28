@@ -133,7 +133,7 @@ describe("each change to review", () => {
   it("lists the files, and draws only what is left of one", async () => {
     const { c } = await review();
     expect(left()).toEqual(["a.txt3 changesM", "b.txt1 changeM"]);
-    expect(screen.getByRole("tab", { name: "Changes, 2 files to review" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Files and changes, 2 files to review" })).toBeTruthy();
     expect(codeLines(CHANGES)).toContain("A");
     expect(codeLines(CHANGES)).not.toContain("was");
     expect(screen.getAllByRole("group", { name: /^Change \d of 3$/ })).toHaveLength(3);
@@ -344,7 +344,8 @@ describe("beside the rest of the Editor", () => {
         };
       },
     });
-    await click(screen.getByRole("radio", { name: "All changes" }));
+    await click(button("Which changes"));
+    await click(screen.getByRole("menuitemradio", { name: "All changes" }));
     await click(screen.getByRole("button", { name: /^gone\.txt, deleted/ }));
     expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
     expect(screen.queryByRole("button", { name: /^Viewed/ })).toBeNull();
@@ -353,15 +354,19 @@ describe("beside the rest of the Editor", () => {
 });
 
 describe("the list of changes", () => {
-  const which = () => screen.queryByRole("radiogroup", { name: "Which changes" });
+  const which = () => screen.queryByRole("button", { name: "Which changes" });
+  const heading = (name: string) => screen.queryByRole("button", { name });
   const listed = () => screen.queryAllByRole("list", { name: "Changed files" });
 
   it("shows one list at a time: what is left to review, or every change", async () => {
     const { c } = await review();
-    expect(within(which()!).getByRole("radio", { name: "To review 2" }).getAttribute("aria-checked")).toBe("true");
+    expect(heading("To review, 2 files")).toBeTruthy();
     expect(listed()).toHaveLength(1);
     expect(screen.getByTestId("review-list").contains(listed()[0]!)).toBe(true);
-    await click(within(which()!).getByRole("radio", { name: "All changes" }));
+    await click(which()!);
+    expect(screen.getByRole("menuitemradio", { name: "To review 2" }).getAttribute("aria-checked")).toBe("true");
+    await click(screen.getByRole("menuitemradio", { name: "All changes" }));
+    expect(heading("To review, 2 files")).toBeNull();
     expect(screen.queryByTestId("review-list")).toBeNull();
     expect(listed()).toHaveLength(1);
     c.dispose();
@@ -372,8 +377,19 @@ describe("the list of changes", () => {
     await click(inBar("More review actions"));
     await click(screen.getByRole("menuitem", { name: "Keep all" }));
     expect(which()).toBeNull();
+    expect(screen.getByRole("region", { name: "Changes" })).toBeTruthy();
     expect(screen.queryByTestId("review-list")).toBeNull();
     expect(listed()).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("keeps the focus in the list when the row it was on is decided", async () => {
+    const { c } = await review();
+    const row = within(screen.getByTestId("review-list")).getByRole("button", { name: /^a\.txt, / });
+    act(() => row.focus());
+    await click(inBar("Keep file"));
+    expect(row.isConnected).toBe(false);
+    expect(document.activeElement).toBe(heading("To review, 1 file"));
     c.dispose();
   });
 

@@ -1,17 +1,16 @@
 import type { ReactElement, ReactNode } from "react";
-import { FileDiff, Files, Globe, Keyboard, Search, Settings } from "lucide-react";
-import { CHANGES_LABEL, EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
+import { Files, Globe, Keyboard, Search, Settings } from "lucide-react";
+import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EDITOR_RAIL } from "@/lib/shell";
 import { hint, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
 
-/** What the Explorer shows. */
-export type Tool = "changes" | "files" | "search";
+/** What the Explorer's column shows: the worktree's files over its changes, or a search in the files. */
+export type Tool = "explorer" | "search";
 
 const TOOLS: readonly { id: Tool; label: string; icon: ReactNode; keys: ShortcutId }[] = [
-  { id: "changes", label: CHANGES_LABEL, icon: <FileDiff />, keys: "show-review" },
-  { id: "files", label: "Files", icon: <Files />, keys: "show-files" },
+  { id: "explorer", label: "Files and changes", icon: <Files />, keys: "show-files" },
   { id: "search", label: "Search", icon: <Search />, keys: "search-files" },
 ];
 
@@ -93,13 +92,13 @@ export function EditorRail({
         {tools.map((t) => {
           const selected = explorerShown && tool === t.id;
           return (
-            <Named key={t.id} name={t.id === "changes" && left ? `${t.label}, ${left}` : t.label} keys={t.keys}>
+            <Named key={t.id} name={t.id === "explorer" && left ? `${t.label}, ${left}` : t.label} keys={t.keys}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={selected}
                 aria-controls={EXPLORER_PANE}
-                aria-label={t.id === "changes" && left ? `${t.label}, ${left}` : undefined}
+                aria-label={t.id === "explorer" && left ? `${t.label}, ${left}` : undefined}
                 tabIndex={tool === t.id ? 0 : -1}
                 className={railButton(selected)}
                 onClick={(e) => {
@@ -110,7 +109,7 @@ export function EditorRail({
               >
                 <span aria-hidden>{t.icon}</span>
                 <span className="sr-only">{t.label}</span>
-                {t.id === "changes" && !!unviewed && (
+                {t.id === "explorer" && !!unviewed && (
                   <span
                     className="bg-foreground text-background ring-sidebar text-2xs absolute -top-0.5 -right-0.5 grid ring-2 h-4 min-w-4 place-items-center rounded-full px-1 font-semibold tabular-nums"
                     aria-hidden

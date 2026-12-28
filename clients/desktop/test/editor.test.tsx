@@ -454,16 +454,16 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith();
     const tabs = rail().getByRole("tablist", { name: "Explorer" });
     expect(tabs.getAttribute("aria-orientation")).toBe("vertical");
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Changes2", "Files", "Search"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Files and changes2", "Search"]);
     for (const name of ["Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
-    expect(tool(/^Changes/).getAttribute("aria-selected")).toBe("true");
-    act(() => tool(/^Changes/).focus());
-    await press({ key: "ArrowDown" });
     expect(tool(/^Files/).getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tool(/^Files/));
-    await click(tool(/^Files/));
+    act(() => tool(/^Files/).focus());
+    await press({ key: "ArrowDown" });
+    expect(tool(/^Search/).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tool(/^Search/));
+    await click(tool(/^Search/));
     expect(explorer()).toBeNull();
-    await click(tool(/^Files/));
+    await click(tool(/^Search/));
     expect(explorer()).toBeTruthy();
     c.dispose();
   });
@@ -484,10 +484,10 @@ describe("the Editor's rail and Explorer", () => {
     // Chosen again, its changes show again.
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
-    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 2 files not viewed");
+    expect(tool(/^Files/).getAttribute("aria-label")).toBe("Files and changes, 2 files not viewed");
     await click(button("Viewed: a.rs"));
     expect(button("Viewed: a.rs").getAttribute("aria-pressed")).toBe("true");
-    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 1 file not viewed");
+    expect(tool(/^Files/).getAttribute("aria-label")).toBe("Files and changes, 1 file not viewed");
     expect(noButton(/^Review all/)).toBeNull();
     c.dispose();
   });
@@ -556,7 +556,7 @@ describe("the Editor's rail and Explorer", () => {
     expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
     expect(document.activeElement).toBe(tool(/^Files/));
     // Choosing a file is done with it.
-    await click(tool(/^Changes/));
+    await click(tool(/^Files/));
     await click(within(screen.getByRole("dialog", { name: "Explorer" })).getByRole("button", { name: /^a\.rs, / }));
     expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
@@ -568,21 +568,41 @@ describe("the Editor's rail and Explorer", () => {
     t.handlers["workspace.list"] = () => [{ ...ws("w1"), is_git_repo: false }];
     const c = await openWith(t);
     expect(within(explorer()!).getByText("Not a Git repository")).toBeTruthy();
-    await click(tool(/^Files/));
     expect(within(explorer()!).getByText("a.txt")).toBeTruthy();
     c.dispose();
   });
 
-  it("shows Files, Changes and Search with ⌘⇧E, ⌘⇧R and ⌘⇧F", async () => {
+  /** The Explorer's list with focus in it. */
+  const inList = () => document.activeElement?.closest<HTMLElement>("[data-explorer-section]")?.dataset.explorerSection;
+  const heading = (name: RegExp) => within(explorer()!).getByRole("button", { name });
+
+  it("shows the files over the changes, and goes to each with ⌘⇧E and ⌘⇧R, and to Search with ⌘⇧F", async () => {
     const c = await openWith();
-    for (const [key, name] of [
-      ["E", /^Files/],
-      ["R", /^Changes/],
-      ["F", /^Search/],
-    ] as const) {
-      await press({ key, code: `Key${key}`, shiftKey: true, ...MOD });
-      expect(tool(name).getAttribute("aria-selected")).toBe("true");
-    }
+    expect(within(explorer()!).getByText("a.txt")).toBeTruthy();
+    expect(row("a.rs")).toBeTruthy();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    expect(inList()).toBe("files");
+    await press({ key: "R", code: "KeyR", shiftKey: true, ...MOD });
+    expect(inList()).toBe("changes");
+    await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
+    expect(tool(/^Search/).getAttribute("aria-selected")).toBe("true");
+    c.dispose();
+  });
+
+  it("folds each list, remembered, and unfolds the one that is asked for", async () => {
+    let c = await openWith();
+    await click(heading(/^Changes, 2 files$/));
+    await click(heading(/^Files$/));
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("false");
+    expect(within(explorer()!).queryByRole("tree")).toBeNull();
+    c.dispose();
+    cleanup();
+    c = await mount(changedHost(), <Workbench bridge={bridge()} />);
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("false");
+    await press({ key: "R", code: "KeyR", shiftKey: true, ...MOD });
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("true");
+    expect(inList()).toBe("changes");
+    expect(heading(/^Files$/).getAttribute("aria-expanded")).toBe("false");
     c.dispose();
   });
 
@@ -769,7 +789,7 @@ describe("the Editor from the keyboard", () => {
     expect(area()).toBe("code");
     expect(await round(7)).toEqual(["terminal", "composer", "title", "rail", "explorer", "tabs", "code"]);
     expect(await round(1, { shiftKey: true })).toEqual(["tabs"]);
-    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    await click(panel("Explorer"));
     await click(button("Skip to code"));
     expect(await round(6)).toEqual(["terminal", "composer", "title", "rail", "tabs", "code"]);
     c.dispose();
@@ -997,10 +1017,10 @@ describe("the Editor's edges", () => {
   it("says beside an icon on the rail what it is and its key", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
-    const files = rail().getByRole("tab", { name: "Files" });
-    expect(files.querySelector(".sr-only")!.textContent).toBe("Files");
+    const files = rail().getByRole("tab", { name: "Files and changes" });
+    expect(files.querySelector(".sr-only")!.textContent).toBe("Files and changes");
     fireEvent.pointerEnter(files.parentElement!);
-    expect((await screen.findByRole("tooltip")).textContent).toMatch(/^Files \(.+\)$/);
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/^Files and changes \(.+\)$/);
     c.dispose();
   });
 

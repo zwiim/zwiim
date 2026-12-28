@@ -48,9 +48,10 @@ describe("the Editor's widths", () => {
 describe("the Editor's memory", () => {
   it("clamps a stored layout", () => {
     localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 9999, chat: 1 }));
-    expect(editorLayout()).toEqual({ explorer: 420, chat: 320, explorerHidden: false, chatHidden: false });
-    rememberEditorLayout({ explorer: 300, chat: 500, explorerHidden: true, chatHidden: true });
-    expect(editorLayout()).toEqual({ explorer: 300, chat: 500, explorerHidden: true, chatHidden: true });
+    expect(editorLayout()).toEqual({ explorer: 420, chat: 320, explorerHidden: false, chatHidden: false, folded: { files: false, changes: false } });
+    const layout = { explorer: 300, chat: 500, explorerHidden: true, chatHidden: true, folded: { files: false, changes: true } };
+    rememberEditorLayout(layout);
+    expect(editorLayout()).toEqual(layout);
   });
 
   it("keeps the worktrees in the Editor per host, dropping what is not an id", () => {
