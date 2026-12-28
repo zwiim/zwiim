@@ -60,6 +60,12 @@ export function isPlanning(modes: ModesOption | null, plan: boolean | null | und
   return currentMode(modes)?.kind === MODE_KIND.plan || plan === true;
 }
 
+const Quiet = ({ testId, children }: { testId: string; children: string }) => (
+  <p className="sr-only" role="status" data-testid={testId}>
+    {children}
+  </p>
+);
+
 /**
  * While the agent plans, the composer says so and offers the way out: the agent's ask-first mode, or
  * Codex's Plan switch off. The full-access note takes its place when both are on.
@@ -68,17 +74,22 @@ export function PlanBanner({
   modes,
   plan,
   disabled,
+  quiet = false,
   onChange,
 }: {
   modes: ModesOption | null;
   plan: boolean | null | undefined;
   disabled: boolean;
+  /** Only said to a screen reader: a docked composer says it with its ring and its model chip, which leads out of it too. */
+  quiet?: boolean;
   onChange(request: OptionsRequest): void;
 }) {
   if (!isPlanning(modes, plan) || isFullAccess(modes)) return null;
   const byMode = currentMode(modes)?.kind === MODE_KIND.plan;
   const leave: OptionsRequest | null = byMode ? (askFirstMode(modes) ? { mode_id: askFirstMode(modes)!.value } : null) : { plan: false };
   const label = byMode ? currentMode(modes)!.label : "Plan";
+  const says = `${label} — the agent writes a plan for you to approve before it changes anything.`;
+  if (quiet) return <Quiet testId="plan-banner">{says}</Quiet>;
   return (
     <div
       className="border-plan/25 bg-plan-soft text-plan flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
@@ -86,7 +97,7 @@ export function PlanBanner({
       data-testid="plan-banner"
     >
       <ListChecks className="size-3.5 shrink-0" />
-      <span className="flex-1">{label} — the agent writes a plan for you to approve before it changes anything.</span>
+      <span className="flex-1">{says}</span>
       {leave && (
         <button
           type="button"
@@ -105,15 +116,20 @@ export function PlanBanner({
 export function FullAccessBanner({
   modes,
   disabled,
+  quiet = false,
   onChange,
 }: {
   modes: ModesOption | null;
   disabled: boolean;
+  /** Only said to a screen reader: a docked composer says it with its ring and its model chip, which leads out of it too. */
+  quiet?: boolean;
   onChange(request: OptionsRequest): void;
 }) {
   if (!isFullAccess(modes)) return null;
   const label = currentMode(modes)?.label ?? "";
   const ask = askFirstMode(modes);
+  const says = `${label} — the agent runs commands and edits files without asking.`;
+  if (quiet) return <Quiet testId="full-access-banner">{says}</Quiet>;
   return (
     <div
       className="border-brand/30 bg-brand-soft text-brand flex items-center gap-2 rounded-t-[inherit] border-b px-3 py-1.5 text-xs"
@@ -121,7 +137,7 @@ export function FullAccessBanner({
       data-testid="full-access-banner"
     >
       <ShieldAlert className="size-3.5 shrink-0" />
-      <span className="flex-1">{label} — the agent runs commands and edits files without asking.</span>
+      <span className="flex-1">{says}</span>
       {ask && (
         <button
           type="button"

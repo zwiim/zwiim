@@ -103,6 +103,8 @@ function tabbable(root: HTMLElement | null): HTMLElement[] {
   );
 }
 
+const PLANNING = { label: "Plan", kind: MODE_KIND.plan };
+
 /**
  * The composer's agent, model, effort, fast mode and mode, as one chip that
  * opens a panel: a search over every agent's models and the chat's settings,
@@ -459,7 +461,8 @@ export function ModelPicker({
   }
 
   const fullAccess = isFullAccess(modes);
-  const shownMode = currentMode(modes);
+  // Codex plans by a switch beside its mode: while it is on, that is what the chip says, as the composer's ring does.
+  const shownMode = plan === true && !fullAccess ? PLANNING : currentMode(modes);
   const ModeIcon = shownMode ? modeIcon(shownMode.kind) : null;
   const chipLabel = [
     shownMode && `${shownMode.label} mode`,
@@ -497,7 +500,7 @@ export function ModelPicker({
         aria-expanded={open}
         aria-disabled={disabled || undefined}
         aria-label={chipLabel}
-        title={hint ?? `Agent, model, effort and mode (${shortcutHint("model-picker")})`}
+        title={hint ?? `${chipLabel} (${shortcutHint("model-picker")})`}
         onClick={() => (open ? close() : openPanel())}
         className={cn(
           ring,
@@ -507,12 +510,13 @@ export function ModelPicker({
           open && "bg-secondary",
         )}
       >
-        {/* Short of room, the mode's word and the effort give way before the model's name (the mode keeps its
-            icon); the chip's label and title still say all of it. */}
+        {/* Short of room, the mode's word and then the effort go before the model's name is cut (the mode keeps its
+            icon until the narrowest); the chip's label and title still say all of it. */}
         {shownMode && ModeIcon && (
           <span
             className={cn(
               "flex h-[22px] min-w-[27px] shrink-[4] items-center gap-1 rounded-md px-2 text-2xs font-medium",
+              !fullAccess && "@max-[140px]/controls:hidden",
               fullAccess
                 ? "bg-brand-soft text-brand"
                 : shownMode.kind === MODE_KIND.plan
@@ -521,15 +525,15 @@ export function ModelPicker({
             )}
           >
             <ModeIcon aria-hidden className="size-[11px] shrink-0" />
-            <span className="truncate">{shownMode.label}</span>
+            <span className="truncate @max-[240px]/controls:hidden">{shownMode.label}</span>
           </span>
         )}
         <AgentIcon agent={agent} name={agentName} size={18} />
         {model && <span className="min-w-0 truncate">{currentLabel(model)}</span>}
-        {effort && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{currentLabel(effort)}</span>}
-        {shownSpeed && <span className="text-muted-foreground min-w-0 shrink-[4] truncate">{shownSpeed}</span>}
+        {effort && <span className="text-muted-foreground min-w-0 shrink-[4] truncate @max-[185px]/controls:hidden">{currentLabel(effort)}</span>}
+        {shownSpeed && <span className="text-muted-foreground min-w-0 shrink-[4] truncate @max-[240px]/controls:hidden">{shownSpeed}</span>}
         {fast && <Zap aria-hidden className="text-brand size-3 shrink-0 fill-current" />}
-        <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0" />
+        <ChevronDown aria-hidden className="text-faint size-[13px] shrink-0 @max-[140px]/controls:hidden" />
       </button>
       {hint && <span className="sr-only">{hint}</span>}
       {panel.mounted && (
