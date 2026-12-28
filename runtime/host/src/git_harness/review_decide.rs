@@ -23,6 +23,7 @@ use super::review::{
     cat, delta, hash, load, named_trees, put_entries, ref_name, review_root, save, settle, tree_of,
     with_entries, Delta, Deltas, Entry, Now, Record,
 };
+use super::review_reasons::{self, Reason};
 use super::run::{git, run_with_input};
 use crate::workspace_diff::{
     ChangeKind, DiffFile, MAX_FILES, MAX_PATCH_BYTES, MAX_PATCH_LINES, WHOLE_CONTEXT,
@@ -62,6 +63,8 @@ pub struct ReviewDetail {
     /// to show, is too large, or has nothing to review.
     pub patch: Option<String>,
     pub changes: Vec<ReviewChange>,
+    /// What the agent says of each of `changes`, where it said something.
+    pub reasons: Vec<Option<Reason>>,
     /// What the change is between: a decision names them, and is refused
     /// once either is another.
     pub kept_id: Option<String>,
@@ -126,13 +129,13 @@ fn list_id(pending: &Deltas) -> String {
 
 /// A file that became a link, or a link a file: only whole can it be decided
 /// on, and Git shows it as two changes.
-fn other_kind(d: &Delta) -> bool {
+pub(super) fn other_kind(d: &Delta) -> bool {
     matches!((&d.old, &d.new), (Some(a), Some(b)) if a.mode[..3] != b.mode[..3])
 }
 
 /// Workspace `id`'s record against the worktree now; `None` before its first
 /// turn.
-async fn now(root: &str, id: &str, base: Option<&str>) -> Result<Option<Now>, SkipReason> {
+pub(super) async fn now(root: &str, id: &str, base: Option<&str>) -> Result<Option<Now>, SkipReason> {
     let Some(record) = load(root, id).await? else {
         return Ok(None);
     };
@@ -216,9 +219,11 @@ pub async fn detail(
             Some(_) if !other_kind(d) => changes_of(root, &now, path).await?,
             _ => Vec::new(),
         };
+        let reasons = review_reasons::of_changes(root, id, &now, path, &changes).await?;
         Ok(ReviewDetail {
             patch: whole,
             changes,
+            reasons,
             kept_id: d.old.as_ref().map(|e| e.oid.clone()),
             now_id: d.new.as_ref().map(|e| e.oid.clone()),
             yours: now.record.yours.contains(path),
@@ -579,7 +584,7 @@ async fn splice(
 
 /// `paths` kept against now, as a patch with `context`. One command for the
 /// patch the person sees and the changes a decision names, so they agree.
-async fn diff(
+pub(super) async fn diff(
     root: &str,
     now: &Now,
     paths: &[&str],
@@ -640,7 +645,7 @@ async fn count_changes(
 
 /// `@@ -a,b +c,d @@`. Every line of a file in a patch starts with a sign, so
 /// none reads as one.
-fn hunk(line: &str) -> Option<ReviewChange> {
+pub(super) fn hunk(line: &str) -> Option<ReviewChange> {
     let (ranges, _) = line.strip_prefix("@@ -")?.split_once(" @@")?;
     let (old, new) = ranges.split_once(" +")?;
     let side = |s: &str| -> Option<[usize; 2]> {

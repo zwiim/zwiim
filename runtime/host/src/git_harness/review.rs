@@ -214,11 +214,12 @@ pub async fn renamed(
     }
     record.kept = moved(root, &record.kept, from, to).await?;
     record.yours = record.yours.iter().map(|p| rebased(p, from, to).unwrap_or(p.clone())).collect();
-    save(root, id, &record).await
+    save(root, id, &record).await?;
+    super::review_reasons::renamed(root, id, from, to).await
 }
 
 /// `path` with `to` in place of `from`, which is it or a folder over it.
-fn rebased(path: &str, from: &str, to: &str) -> Option<String> {
+pub(super) fn rebased(path: &str, from: &str, to: &str) -> Option<String> {
     match path.strip_prefix(from)? {
         "" => Some(to.to_string()),
         rest => rest.starts_with('/').then(|| format!("{to}{rest}")),
