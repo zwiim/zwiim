@@ -1316,7 +1316,15 @@ worktree that is archived, or a read-only repository root, has no Editor.
     J and K step, Y keeps, N undoes, A asks, only where nothing is typed and never under an approval. What is one way out asks
     first: Undo all, and an undo where the person's own lines are among the agent's. The commit sheet says
     what is left in a file, and leaves it unticked for someone who keeps and undoes.
-18. **Watching it written.** The agent's text shows in the file as it comes, under "Claude Code is writing…", and the change to
+18. **Why.** Where the agent said what a change does, that line stands in its row in place of `Change 2 of 6`. A chevron before it (W) opens the
+    row to the rest: **Claude Code says**, with Why, Instead of and Look at, each only when there is something in it; and apart from
+    that **Zwiim checked**, what Zwiim knows itself (for now, which tests are to review too), never the agent's word. A change stepped to opens by
+    itself, one only passed or clicked in does not, since opening moves the lines; closing one by hand stops that until one is opened again.
+    One is open at a time, at most 240px, and both sides make the room. Words older than the change's last edit say `Before the last edit:`.
+    A change nothing was said of has Ask why, once the agent is done. After an undo the bar offers Tell the agent why, which puts the undone
+    lines in the composer. The words decide nothing: Keep and Undo never wait for them. Chat and the phone show neither them nor the
+    call that brings them.
+19. **Watching it written.** The agent's text shows in the file as it comes, under "Claude Code is writing…", and the change to
     review takes its place once it is on disk. It gives way to typing, an open box and an approval. An agent that sends
     nothing before it writes has no preview: text is never typed out for show.
 
@@ -2107,3 +2115,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-28 | Desktop: in the Editor sessions are a title with a list, not tabs, and the composer stands under the terminals | People could not tell which session they were in, or find another: tabs in a 400px column showed a word each, and with the conversation hidden its way back was a bare arrow. The composer between the code and a terminal split the work area in two and moved whenever the terminal opened |
 | 2026-12-28 | Desktop: the Editor is laid out as a workbench: a title row and a status bar around rail, Explorer, code and conversation; a change has its row over it again | Chosen by the user from four clickable mockups, for parts that stand where VS Code and Cursor put them. The conversation now outlives the Explorer as a window narrows: people had lost sight of their session. The view switch and each part's toggle have one place, where they were spread over three bars. This takes back the same day's buttons hung under a change: over the end of a line they still hid code and read as clutter, and a row says which change it is and how big. Rows push the code apart; reading a change without anything on it is worth that |
 | 2026-12-28 | Desktop: Git is a tab of the Editor | The branch in the status bar and ⌘⇧G went to the Chat view, and people who pressed them lost the code they were reading. A tab, like the browser's, has the width the graph needs; the Explorer's column does not |
+| 2026-12-28 | Desktop: every change can say why it was made, in the Editor only | Asked for by the user: Keep or Undo is a guess without knowing what a change is for and what else was considered. The agent is asked on every turn that changes files, wherever the message came from, so the reasons are there when the Editor opens; Chat stays as it was. It is a claim, so it is labelled as the agent's and kept apart from what Zwiim checked |
