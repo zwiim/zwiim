@@ -8,7 +8,7 @@ import { extendTailwindMerge } from "tailwind-merge";
  * design-lint checks this list against styles.css.
  */
 export const mergeTheme = {
-  text: ["2xs", "ui", "body"],
+  text: ["2xs", "ui", "body", "code"],
   radius: ["chip", "control", "popover", "card", "dialog", "composer", "bubble", "pip"],
 };
 

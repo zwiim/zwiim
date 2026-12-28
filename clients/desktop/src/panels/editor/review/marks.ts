@@ -62,7 +62,7 @@ class Over extends WidgetType {
   override toDOM() {
     const el = this.el ?? document.createElement("div");
     el.contentEditable = "false";
-    el.className = "bg-card sticky left-(--numbers) z-5 w-[calc(100cqw-var(--numbers))] font-sans";
+    el.className = "bg-card sticky left-(--numbers) z-5 w-[calc(100cqw-var(--numbers)-var(--overview,0px))] font-sans";
     el.style.height = `${ROOM}rem`;
     el.style.marginTop = this.lying ? `-${ROOM}rem` : "";
     return el;

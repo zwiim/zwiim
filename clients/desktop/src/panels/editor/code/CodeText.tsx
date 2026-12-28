@@ -11,10 +11,14 @@ import { START, type Place } from "@/panels/files/place";
 import { driving, isDragging, pickedLines, pickNumber, setBox, type Drive } from "../drive/attach";
 import { handFocusOn, takeFocus } from "./focus";
 import { setColors } from "./colors";
+import { guides } from "./guides";
+import { overview } from "./overview";
+import { useOverview } from "./use-overview";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
 import { changesBetween, indentOf, toDoc, toDocOffsets } from "./text";
 
 const withHistory = { history: historyField };
+const NONE: Extension = [];
 
 /**
  * A file in the Editor: `FileText`'s job, done by a code editor. With `onChange` it is typed in, with undo, several
@@ -64,9 +68,10 @@ export function CodeText({
 
   const how = useMemo(() => access(label, typed, wrap), [label, typed, wrap]);
   const look = useMemo(() => lineLook.of(looksOf(changes, bars, flash)), [changes, bars, flash]);
-  const parts = useRef({ how: new Compartment(), look: new Compartment() });
-  const latest = useRef({ how, look });
-  latest.current = { how, look };
+  const small = useOverview(doc) ? overview : NONE;
+  const parts = useRef({ how: new Compartment(), look: new Compartment(), small: new Compartment() });
+  const latest = useRef({ how, look, small });
+  latest.current = { how, look, small };
 
   const pick = (state: EditorState, u?: ViewUpdate) => {
     const n = pickNumber(u);
@@ -89,6 +94,8 @@ export function CodeText({
       ),
       parts.current.how.of(latest.current.how),
       parts.current.look.of(latest.current.look),
+      guides(indent, indent === "\t" ? 4 : indent.length),
+      parts.current.small.of(latest.current.small),
       EditorView.updateListener.of((u) => {
         const { head } = u.state.selection.main;
         const line = u.state.doc.lineAt(head);
@@ -163,6 +170,7 @@ export function CodeText({
 
   useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.how.reconfigure(how) }), [how]);
   useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.look.reconfigure(look) }), [look]);
+  useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.small.reconfigure(small) }), [small]);
 
   const open = !!drive?.open;
   useLayoutEffect(() => {
@@ -199,7 +207,7 @@ export function CodeText({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goTo?.n, goTo?.line]);
 
-  return <div ref={box} className="min-h-0 min-w-0 flex-1 font-mono text-xs leading-5" data-testid="file-content" />;
+  return <div ref={box} className="min-h-0 min-w-0 flex-1 font-mono text-code" data-testid="file-content" />;
 }
 
 /** Changed lines get a bar beside their numbers (or a tint), removals a red rule, and lines that just changed glow once. */

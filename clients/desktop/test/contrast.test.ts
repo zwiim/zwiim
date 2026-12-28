@@ -91,6 +91,20 @@ describe("palette contrast", () => {
     expect(below).toEqual([]);
   });
 
+  it.each(MODES)("%s: a function's name is at least 4.5:1 on the code and on both diff tints", (mode) => {
+    const t = tokens(mode);
+    const channels = (c: string) =>
+      c.startsWith("#") ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/[\d.]+/g)!.map(Number);
+    const over = (tint: string, under: string) => {
+      const [r, g, b, a] = channels(tint) as [number, number, number, number];
+      const page = channels(under);
+      return `#${[r, g, b].map((v, i) => Math.round(v * a + page[i]! * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
+    };
+    const page = t["--background"]!;
+    for (const bg of [page, over(t["--add-bg"]!, page), over(t["--del-bg"]!, page)])
+      expect(ratio(t["--syntax-token-function"]!, bg), bg).toBeGreaterThanOrEqual(4.5);
+  });
+
   it.each(MODES)("%s: off-state control graphics are at least 3:1", (mode) => {
     const t = tokens(mode);
     for (const bg of ["--background", "--card"]) expect(ratio(t["--control-off"], t[bg])).toBeGreaterThanOrEqual(3);

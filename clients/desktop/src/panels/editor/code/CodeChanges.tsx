@@ -14,15 +14,18 @@ import { START, type Place } from "@/panels/files/place";
 import { driving, isDragging, pickedLines, pickNumber, setBox, setGap, type Drive } from "../drive/attach";
 import { handFocusOn, takeFocus } from "./focus";
 import { setColors, type LineColors } from "./colors";
+import { guides } from "./guides";
+import { overview } from "./overview";
 import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
 import { changeAt, marking, ROW, rowIsPast, stretches, type Marks } from "../review/marks";
 import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
-import { changesBetween } from "./text";
+import { changesBetween, indentOf } from "./text";
+import { useOverview } from "./use-overview";
 
 /** Lines shown around one that was gone to in a fold. */
 const AROUND = 3;
 /** A line's height, in px. */
-const LINE = 20;
+const LINE = 21;
 const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "↕" };
 const LOOK: Record<Row["kind"], LineLook> = {
   add: { text: "bg-add", number: "bg-add text-done", mark: WORD_ADDED },
@@ -30,6 +33,8 @@ const LOOK: Record<Row["kind"], LineLook> = {
   ctx: {},
   fold: { text: "bg-muted text-muted-foreground mx-1.5 rounded-control cursor-pointer font-sans hover:text-foreground", number: "text-faint" },
 };
+
+const NONE: Extension = [];
 
 /** A place in a line of the comparison. */
 interface Spot {
@@ -143,7 +148,10 @@ export function CodeChanges({
   const box = useRef<HTMLDivElement>(null);
   /** One view, or the file before and then the file now. */
   const views = useRef<EditorView[]>([]);
-  const parts = useRef({ marks: new Compartment(), how: new Compartment(), rows: new Compartment(), look: new Compartment() });
+  const whole = useMemo(() => lines.map((l) => l.text).join("\n"), [lines]);
+  const indent = useMemo(() => indentOf(whole, languageFor(path)), [whole, path]);
+  const small = useOverview(whole) && !split ? overview : NONE;
+  const parts = useRef({ small: new Compartment(), marks: new Compartment(), how: new Compartment(), rows: new Compartment(), look: new Compartment() });
   const now = useRef({ rows, lines, onCaret, drive, marks });
   now.current.onCaret = onCaret;
   now.current.drive = drive;
@@ -295,6 +303,9 @@ export function CodeChanges({
       (i, state) => SIGN[state.facet(viewRows)[i]?.kind ?? "ctx"],
       () => SIGN.add,
     ),
+    guides(indent, indent === "\t" ? 4 : indent.length),
+    EditorState.tabSize.of(indent === "\t" ? 4 : indent.length),
+    parts.current.small.of(small),
     copied,
     announced(era),
     EditorView.domEventHandlers({
@@ -402,6 +413,10 @@ export function CodeChanges({
   useLayoutEffect(() => {
     views.current.forEach((v, n) => v.dispatch({ effects: parts.current.how.reconfigure(how[n]!) }));
   }, [how]);
+
+  useLayoutEffect(() => {
+    for (const v of views.current) v.dispatch({ effects: parts.current.small.reconfigure(small) });
+  }, [small]);
 
   const boxOpen = !!drive?.open;
   useLayoutEffect(() => {
@@ -537,7 +552,7 @@ export function CodeChanges({
       {note && <p className="text-muted-foreground shrink-0 border-b px-4 py-1.5 text-xs">{note}</p>}
       <div
         ref={box}
-        className="min-h-0 min-w-0 flex-1 font-mono text-xs leading-5 [&>.cm-mergeView]:h-full [&>.cm-mergeView]:overflow-auto"
+        className="min-h-0 min-w-0 flex-1 font-mono text-code [&>.cm-mergeView]:h-full [&>.cm-mergeView]:overflow-auto"
       />
     </div>
   );

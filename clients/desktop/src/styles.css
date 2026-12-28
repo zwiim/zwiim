@@ -87,7 +87,7 @@
   --syntax-foreground: #101214;
   --syntax-token-comment: #767a7e;
   --syntax-token-keyword: #1a68b3;
-  --syntax-token-function: #0b0c0e;
+  --syntax-token-function: #7a4f10;
   --syntax-token-string: #11766a;
   --syntax-token-string-expression: #11766a;
   --syntax-token-constant: #6e46c2;
@@ -153,7 +153,7 @@
   --syntax-foreground: #d5d8db;
   --syntax-token-comment: #75787c;
   --syntax-token-keyword: #6cb4f0;
-  --syntax-token-function: #e6e8ea;
+  --syntax-token-function: #e3c78f;
   --syntax-token-string: #8fcfc4;
   --syntax-token-string-expression: #8fcfc4;
   --syntax-token-constant: #c4a7f0;
@@ -237,7 +237,7 @@
   --syntax-foreground: #1f1e1c;
   --syntax-token-comment: #77746d;
   --syntax-token-keyword: #2b6cb0;
-  --syntax-token-function: #121110;
+  --syntax-token-function: #7a4f10;
   --syntax-token-parameter: #34322f;
   --syntax-token-punctuation: #6e6c66;
   --syntax-token-link: #2b6cb0;
@@ -286,7 +286,7 @@
   --syntax-foreground: #dad7d0;
   --syntax-token-comment: #77746d;
   --syntax-token-keyword: #7db3e8;
-  --syntax-token-function: #efede8;
+  --syntax-token-function: #e3c78f;
   --syntax-token-parameter: #cfcbc4;
   --syntax-token-punctuation: #a8a49c;
   --syntax-token-link: #7db3e8;
@@ -409,6 +409,9 @@
   --text-xs--letter-spacing: 0.01em;
   --text-ui: 13px;
   --text-ui--line-height: 18px;
+  /* The Editor's code. */
+  --text-code: 13px;
+  --text-code--line-height: 21px;
   --text-sm: 14px;
   --text-sm--line-height: 20px;
   --text-body: 14px;

@@ -808,6 +808,22 @@ describe("the Editor's status bar", () => {
   });
 });
 
+describe("the overview beside the code", () => {
+  it("is drawn from 1200 up, is not told to a screen reader, and goes with the room", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await openFile("a.txt");
+    const small = () => screen.getByTestId("file-content").querySelector("canvas");
+    expect(small()!.getAttribute("aria-hidden")).toBe("true");
+    const text = codeView("Code of a.txt");
+    await resize(1199);
+    expect(small()).toBeNull();
+    // The same view, with its caret and undo.
+    expect(codeView("Code of a.txt")).toBe(text);
+    c.dispose();
+  });
+});
+
 describe("the Editor from the keyboard", () => {
   const area = () => document.activeElement?.closest<HTMLElement>("[data-editor-area]")?.dataset.editorArea;
   async function openWithFile(t = workbenchHost()) {
