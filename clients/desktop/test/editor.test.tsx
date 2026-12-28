@@ -38,7 +38,12 @@ async function click(el: Element) {
   await tick();
 }
 const openEditor = () => click(button("Editor"));
-const backToChat = () => click(button("Back to chat"));
+/** The title row's switch while the Editor shows; null in the Chat view. */
+const chatChoice = () => screen.queryByRole("radio", { name: "Chat" });
+const backToChat = () => click(chatChoice()!);
+const title = () => within(screen.getByRole("banner"));
+/** The title row's button for one of the Editor's parts, which says whether it shows. */
+const panel = (name: string) => title().getByRole("button", { name });
 const OUT_OF_VIEW = '[aria-hidden="true"], [inert], .invisible';
 const inView = (el: Element) => el.closest(OUT_OF_VIEW) === null;
 /** Open a file from the list on screen: the panel's, or the Explorer's (the panel stays mounted behind the Editor). */
@@ -97,15 +102,15 @@ const inConversation = () => {
 const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
 
 describe("switching a worktree between Chat and Editor", () => {
-  it("opens from the panel's tab row and comes back from the same corner", async () => {
+  it("opens from the panel's tab row and comes back from the title row", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     expect(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: "Editor" })).toBeTruthy();
     await openEditor();
-    expect(button("Back to chat")).toBe(document.activeElement);
+    expect(screen.getByRole("radio", { name: "Editor" })).toBe(document.activeElement);
     expect(noButton("Editor")).toBeNull();
     await backToChat();
     expect(button("Editor")).toBe(document.activeElement);
-    expect(noButton("Back to chat")).toBeNull();
+    expect(chatChoice()).toBeNull();
     c.dispose();
   });
 
@@ -114,7 +119,7 @@ describe("switching a worktree between Chat and Editor", () => {
     await press({ key: "∫", code: "KeyB", altKey: true, ...MOD });
     expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: "Editor" })).toBeTruthy();
     await toggleEditor();
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     await toggleEditor();
     expect(button("Editor")).toBeTruthy();
     c.dispose();
@@ -126,12 +131,12 @@ describe("switching a worktree between Chat and Editor", () => {
     await click(screen.getByTestId("workspace-w2").querySelector("button")!);
     expect(button("Editor")).toBeTruthy();
     await click(screen.getByTestId("workspace-w1").querySelector("button")!);
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     expect(JSON.parse(localStorage.getItem("zwiim.desktop.in-editor.h1")!)).toEqual(["w1"]);
     c.dispose();
     cleanup();
     c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     c.dispose();
   });
 
@@ -170,7 +175,7 @@ describe("switching a worktree between Chat and Editor", () => {
     c.dispose();
   });
 
-  it("shows the chat again on Back to chat, and the same file on the way in", async () => {
+  it("shows the chat again on Chat, and the same file on the way in", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
     expect(screen.getByText("No file open")).toBeTruthy();
@@ -193,9 +198,36 @@ describe("switching a worktree between Chat and Editor", () => {
     await openEditor();
     await t.feedEvent("workspace.changed", { workspace: { ...ws("w2"), removed: true } });
     await tick();
-    expect(noButton("Back to chat")).toBeNull();
+    expect(chatChoice()).toBeNull();
     expect(noButton("Editor")).toBeNull();
     expect(composer().disabled).toBe(true);
+    c.dispose();
+  });
+});
+
+describe("the Editor's title row", () => {
+  it("shows and hides each part, and says which show", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    const explorer = () => screen.queryByRole("complementary", { name: "Explorer" });
+    expect(explorer()).toBeTruthy();
+    await click(panel("Explorer"));
+    expect(explorer()).toBeNull();
+    expect(panel("Explorer").getAttribute("aria-pressed")).toBe("false");
+    await click(panel("Explorer"));
+    expect(explorer()).toBeTruthy();
+    // Too narrow for a column of its own, the conversation is not offered one.
+    await resize(850);
+    expect(title().queryByRole("button", { name: "Conversation" })).toBeNull();
+    expect(title().getByRole("radio", { name: "Chat" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("goes to a file", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await click(title().getByRole("button", { name: "Go to file" }));
+    expect(screen.getByRole("combobox")).toBe(document.activeElement);
     c.dispose();
   });
 });
@@ -205,7 +237,7 @@ describe("the composer in the Editor", () => {
     await resize(width);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await toggleEditor();
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     expect(inView(composer())).toBe(true);
     c.dispose();
   });
@@ -325,10 +357,16 @@ describe("the composer in the Editor", () => {
     await openSession(t);
     await openEditor();
     expect(inView(screen.getByTestId("transcript"))).toBe(true);
-    await click(button("Hide conversation"));
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("true");
+    act(() => panel("Conversation").focus());
+    await click(panel("Conversation"));
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
-    expect(document.activeElement).toBe(composer());
-    await click(button("Show conversation beside the code"));
+    expect(inView(composer())).toBe(true);
+    expect(document.activeElement).toBe(panel("Conversation"));
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("false");
+    // Its key does the same, and gives the composer the focus the conversation had.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await press({ key: "∫", code: "KeyB", altKey: true, ...MOD });
     expect(inView(screen.getByTestId("transcript"))).toBe(true);
     expect(document.activeElement).toBe(composer());
     c.dispose();
@@ -417,7 +455,7 @@ describe("the Editor's rail and Explorer", () => {
     const tabs = rail().getByRole("tablist", { name: "Explorer" });
     expect(tabs.getAttribute("aria-orientation")).toBe("vertical");
     expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Changes2", "Files", "Search"]);
-    for (const name of ["Worktrees", "Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
+    for (const name of ["Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
     expect(tool(/^Changes/).getAttribute("aria-selected")).toBe("true");
     act(() => tool(/^Changes/).focus());
     await press({ key: "ArrowDown" });
@@ -430,10 +468,10 @@ describe("the Editor's rail and Explorer", () => {
     c.dispose();
   });
 
-  it("opens the worktrees as a drawer from the rail", async () => {
+  it("opens the worktrees as a drawer from the title row", async () => {
     const c = await openWith();
     expect(screen.queryByRole("dialog", { name: "Sidebar" })).toBeNull();
-    await click(rail().getByRole("button", { name: "Worktrees" }));
+    await click(title().getByRole("button", { name: /^Worktrees, / }));
     expect(screen.getByRole("dialog", { name: "Sidebar" })).toBeTruthy();
     c.dispose();
   });
@@ -639,12 +677,12 @@ describe("the Editor's terminal and browser", () => {
     await openEditor();
     expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     expect(screen.getByTestId("center-layout").contains(screen.getByTestId("terminal"))).toBe(true);
-    // Folded and unfolded from the rail.
-    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
-    await click(rail().getByRole("button", { name: "Terminal" }));
+    // Folded and unfolded from the title row.
+    expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
+    await click(panel("Terminal"));
     expect(screen.getByRole("region", { name: "Terminal" }).style.height).toBe("2.25rem");
     await press({ key: "`", code: "Backquote", ctrlKey: true });
-    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
     await backToChat();
     expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     expect(screen.getByTestId("workspace-panel").contains(screen.getByTestId("terminal"))).toBe(true);
@@ -712,7 +750,7 @@ describe("the Editor from the keyboard", () => {
     const terminalKey = { key: "`", code: "Backquote", ctrlKey: true };
     await press(terminalKey);
     expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "New terminal" }));
-    const onRail = () => within(screen.getByRole("navigation", { name: "Tools" })).getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed");
+    const onRail = () => panel("Terminal").getAttribute("aria-pressed");
     expect(onRail()).toBe("true");
     await press(terminalKey);
     expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
@@ -729,11 +767,11 @@ describe("the Editor from the keyboard", () => {
       return seen;
     };
     expect(area()).toBe("code");
-    expect(await round(6)).toEqual(["terminal", "composer", "rail", "explorer", "tabs", "code"]);
+    expect(await round(7)).toEqual(["terminal", "composer", "title", "rail", "explorer", "tabs", "code"]);
     expect(await round(1, { shiftKey: true })).toEqual(["tabs"]);
     await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
     await click(button("Skip to code"));
-    expect(await round(5)).toEqual(["terminal", "composer", "rail", "tabs", "code"]);
+    expect(await round(6)).toEqual(["terminal", "composer", "title", "rail", "tabs", "code"]);
     c.dispose();
   });
 

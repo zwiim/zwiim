@@ -69,7 +69,7 @@ import {
 } from "@/lib/prefs";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
-import { CENTER_MIN, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { CENTER_MIN, CHAT_BESIDE, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
@@ -128,6 +128,7 @@ import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
 import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
+import { EditorTitle } from "@/panels/editor/EditorTitle";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
 import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
 import { useDocHistory } from "@/panels/editor/history";
@@ -613,11 +614,17 @@ export function Workbench({
   /** The conversation is open over the code (it has no column beside it). */
   const [convoOpen, setConvoOpen] = useState(false);
   const composerNext = useRef(false);
-  /** Gives the conversation its column beside the code, or takes it away; focus goes to the composer, which never goes. */
+  /**
+   * Gives the conversation its column beside the code, or takes it away. Focus stays on the title row's button; from anywhere
+   * else it goes to the composer, which never goes.
+   */
   function showChatBeside(on: boolean) {
     setEditorSize((l) => ({ ...l, chatHidden: !on }));
-    composerNext.current = true;
+    composerNext.current = !document.activeElement?.closest('[data-editor-area="title"]');
   }
+  /** There is room for that column, shown or not. */
+  const canBeside = windowWidth >= CHAT_BESIDE;
+  useShortcut("toggle-panel", () => (canBeside ? showChatBeside(!beside) : setConvoOpen((open) => !open)), editing);
   useLayoutEffect(() => {
     if (!composerNext.current) return;
     composerNext.current = false;
@@ -660,7 +667,8 @@ export function Workbench({
     if (!how) return;
     const at = document.activeElement;
     if (how === "key" && at && center.current?.contains(at) && at.closest('[data-active="true"]')) return;
-    document.querySelector<HTMLElement>("[data-view-switch]")?.focus();
+    const to = document.querySelector<HTMLElement>("[data-view-switch]");
+    (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to)?.focus();
   }, [editing]);
   // Nothing open: the task composer starts in a repository's new worktree (a Host with worktrees only).
   const homeRepo = publishable
@@ -1106,7 +1114,7 @@ export function Workbench({
 
   // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
   const sidebarMode: SideMode = editing ? "overlay" : mode.sidebar;
-  // The Editor's rail opens the worktrees itself.
+  // The Editor's title row opens the worktrees itself.
   const menu = !editing && sidebarMode === "overlay" && (
     <Button
       className="text-muted-foreground my-auto shrink-0"
@@ -1152,7 +1160,8 @@ export function Workbench({
   }
 
   const view = (
-    <div className="relative flex h-full">
+    // In the Editor its title row stands over every part, in the room left for it here: nothing is mounted again for it.
+    <div className={cn("relative flex h-full", editing && "pt-10")}>
       <SidebarFrame
         layout={sideLayout}
         onLayout={setSideLayout}
@@ -1430,6 +1439,24 @@ export function Workbench({
         </div>
       )}
       {editing && (
+        <EditorTitle
+          workspace={workspace}
+          panels={{
+            explorer: explorerShown,
+            terminal: hasTerminal ? !panelSize.terminalCollapsed : terminalAsked === workspaceId,
+            conversation: canBeside ? beside : null,
+          }}
+          onPanel={(panel) => {
+            if (panel === "explorer") return showExplorer(!explorerShown);
+            if (panel === "terminal") return void runCommand("toggle-terminal");
+            showChatBeside(!beside);
+          }}
+          onWorktrees={() => openSideDrawer(true)}
+          onGoTo={() => runCommand("open-file")}
+          onChat={() => setEditing(false)}
+        />
+      )}
+      {editing && (
         <EditorRail
           tool={tool}
           explorerShown={explorerShown}
@@ -1443,10 +1470,7 @@ export function Workbench({
             showExplorer(true);
           }}
           browserDot={browserDot}
-          terminalShown={hasTerminal ? !panelSize.terminalCollapsed : terminalAsked === workspaceId}
-          onWorktrees={() => openSideDrawer(true)}
           onBrowser={canBrowse ? openBrowserTab : undefined}
-          onTerminal={() => runCommand("toggle-terminal")}
           onShortcuts={() => runCommand("shortcut-sheet")}
           onSettings={() => setSettings({ tab: "general" })}
         />
@@ -1562,7 +1586,6 @@ export function Workbench({
                         />
                       )}
                       {working && <FollowButton agent={agentName} on={following} onChange={setFollowing} />}
-                      {!beside && <SwitchView to="chat" onClick={() => setEditing(false)} />}
                     </>
                   }
                   shortcuts={editing}
@@ -1591,7 +1614,7 @@ export function Workbench({
                               : openPanelDrawer(true)
                           }
                         />
-                        <SwitchView to="editor" className="ml-1" onClick={() => setEditing(true)} />
+                        <SwitchView className="ml-1" onClick={() => setEditing(true)} />
                       </>
                     ) : null
                   }
@@ -1604,8 +1627,6 @@ export function Workbench({
                   workspaceId={workspaceId}
                   sessionId={sessionId}
                   onSelectSession={selectSession}
-                  onHide={() => showChatBeside(false)}
-                  onBackToChat={() => setEditing(false)}
                 />
               )}
               {beside && (
@@ -2201,7 +2222,7 @@ function WorkspacePanel({
             )}
           </button>
         ))}
-        {!parked && <SwitchView to="editor" className="mr-1 ml-auto self-center" onClick={onEditor} />}
+        {!parked && <SwitchView className="mr-1 ml-auto self-center" onClick={onEditor} />}
         <Button
           className={cn("-mr-1.5 -ml-3 self-center", parked && "ml-auto")}
           size="icon-sm"
@@ -2530,12 +2551,12 @@ function editorGrid(chat: number | null): React.CSSProperties {
     ? {
         gridTemplateAreas: '"bar" "strip" "code" "term" "chat"',
         gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto auto",
+        gridTemplateRows: "2.25rem auto minmax(0, 1fr) auto auto",
       }
     : {
         gridTemplateAreas: '"bar head" "strip strip" "code chat" "term chat"',
         gridTemplateColumns: `minmax(0, 1fr) ${chat}px`,
-        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto",
+        gridTemplateRows: "2.25rem auto minmax(0, 1fr) auto",
       };
 }
 

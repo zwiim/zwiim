@@ -368,7 +368,7 @@ describe("the lines selected, in the composer", () => {
   it("carries nothing in the Chat view, or from another worktree", async () => {
     const { t, c } = await drive();
     selectLines(CODE, 2, 2);
-    await click(button("Back to chat"));
+    await click(screen.getByRole("radio", { name: "Chat" }));
     expect(chip()).toBeNull();
     await send("Hello");
     expect(sent(t)[0]).toHaveLength(1);
@@ -572,7 +572,7 @@ describe("editing lines", () => {
     await ask();
     await turn.starts();
     await write("one\n2\nthree\nfour\n");
-    await click(button("Back to chat"));
+    await click(screen.getByRole("radio", { name: "Chat" }));
     await turn.ends();
     expect(strip()).toBeNull();
     await click(button("Editor"));
@@ -1032,7 +1032,7 @@ describe("what a review of Drive found", () => {
     await turn.starts();
     await event("agent.tool_call", editCall("b.txt"));
     expect(shown()).toBe("b.txt");
-    await click(button("Back to chat"));
+    await click(screen.getByRole("radio", { name: "Chat" }));
     await click(within(screen.getByRole("navigation", { name: "Open tabs" })).getByText("b.txt"));
     await click(button("Edit"));
     fireEvent.change(screen.getByLabelText("File text"), { target: { value: "mine" } });

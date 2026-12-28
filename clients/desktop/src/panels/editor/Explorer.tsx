@@ -23,10 +23,6 @@ export interface OpenFrom {
   line?: number;
 }
 
-// The Explorer's first row is as tall as the files' bar beside it; a second one is a panel's own.
-const FIRST_ROW = { "--toolbar": "2.75rem" } as React.CSSProperties;
-const SECOND_ROW = { "--toolbar": "2.25rem" } as React.CSSProperties;
-
 /**
  * The Editor's side pane: the worktree's changes, its files, or a search in them, as the rail picks. A column beside the
  * code, or in a narrow window a drawer over it. Its panes stay mounted while it is folded, so the rail's count goes on.
@@ -121,12 +117,12 @@ export function Explorer({
           },
         })}
       >
-        <div className={cn("absolute inset-0", docked && "animate-fade-in")} style={FIRST_ROW}>
+        <div className={cn("absolute inset-0", docked && "animate-fade-in")}>
           {pane(
             "changes",
             <div className="flex h-full flex-col">
               {some && (
-                <div className="border-border flex h-11 shrink-0 items-center border-b px-2">
+                <div className="border-border flex h-9 shrink-0 items-center border-b px-2">
                   <SegmentedControl
                     stretch
                     size="sm"
@@ -140,7 +136,7 @@ export function Explorer({
                   />
                 </div>
               )}
-              <div className="relative min-h-0 flex-1" style={some ? SECOND_ROW : undefined}>
+              <div className="relative min-h-0 flex-1">
                 {toReview && <ReviewList review={review!} showing={showing?.path ?? null} onOpen={(path) => onOpen(path, { view: "changes" })} />}
                 <div ref={every} className={cn("absolute inset-0", toReview && "invisible")} aria-hidden={toReview || undefined}>
                   <DiffPanel

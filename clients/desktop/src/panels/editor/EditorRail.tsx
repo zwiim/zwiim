@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from "react";
-import { FileDiff, Files, FolderGit2, Globe, Keyboard, Search, Settings, SquareTerminal } from "lucide-react";
+import { FileDiff, Files, Globe, Keyboard, Search, Settings } from "lucide-react";
 import { CHANGES_LABEL, EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EDITOR_RAIL } from "@/lib/shell";
@@ -32,7 +32,7 @@ const Named = ({ name, keys, children }: { name: string; keys: ShortcutId; child
 );
 
 /**
- * The Editor's rail: the worktrees, what the Explorer shows, and what opens elsewhere. The shown tool pressed again
+ * The Editor's rail: what the Explorer shows, and what opens elsewhere. The shown tool pressed again
  * folds the Explorer.
  */
 export function EditorRail({
@@ -42,11 +42,8 @@ export function EditorRail({
   unviewed: notViewed,
   toReview = null,
   browserDot = false,
-  terminalShown = false,
   onTool,
-  onWorktrees,
   onBrowser,
-  onTerminal,
   onShortcuts,
   onSettings,
 }: {
@@ -60,13 +57,10 @@ export function EditorRail({
   toReview?: number | null;
   /** An agent opened a page not looked at yet. */
   browserDot?: boolean;
-  terminalShown?: boolean;
   /** `press` folds the Explorer when `t` already shows; `arrow` only passes over the tools, and never opens a drawer. */
   onTool(t: Tool, how: "press" | "arrow"): void;
-  onWorktrees(): void;
   /** Absent: this Host has no browser. */
   onBrowser?(): void;
-  onTerminal?(): void;
   onShortcuts(): void;
   onSettings(): void;
 }) {
@@ -80,13 +74,6 @@ export function EditorRail({
       aria-label="Tools"
       data-editor-area="rail"
     >
-      <Named name="Worktrees" keys="toggle-sidebar">
-        <button type="button" className={railButton()} onClick={onWorktrees}>
-          <FolderGit2 aria-hidden />
-          <span className="sr-only">Worktrees</span>
-        </button>
-      </Named>
-      <span className="bg-sidebar-border h-px w-6 shrink-0" aria-hidden />
       <div
         role="tablist"
         aria-label={EXPLORER_LABEL}
@@ -136,7 +123,7 @@ export function EditorRail({
           );
         })}
       </div>
-      {(onBrowser || onTerminal) && <span className="bg-sidebar-border h-px w-6 shrink-0" aria-hidden />}
+      {onBrowser && <span className="bg-sidebar-border h-px w-6 shrink-0" aria-hidden />}
       {onBrowser && (
         <Named name={browserDot ? "Browser, an agent opened a page" : "Browser"} keys="show-browser">
           <button type="button" className={railButton()} onClick={onBrowser}>
@@ -147,14 +134,6 @@ export function EditorRail({
                 <span className="sr-only">, an agent opened a page</span>
               </span>
             )}
-          </button>
-        </Named>
-      )}
-      {onTerminal && (
-        <Named name="Terminal" keys="toggle-terminal">
-          <button type="button" className={railButton(terminalShown)} aria-pressed={terminalShown} onClick={onTerminal}>
-            <SquareTerminal aria-hidden />
-            <span className="sr-only">Terminal</span>
           </button>
         </Named>
       )}

@@ -5,7 +5,24 @@ import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { basename } from "@/lib/diff";
 import { hint, shortcut, useShortcut } from "@/lib/shortcuts";
-import { BROWSER_TAB, docKey, TAB_SHORTCUTS, tabClass, tabClose, type OpenDoc } from "@/panels/center/tabs";
+import { cn } from "@/lib/utils";
+import { BROWSER_TAB, docKey, TAB_SHORTCUTS, type OpenDoc } from "@/panels/center/tabs";
+
+/** A file's tab: flat, the one shown opening onto the code under it. */
+const fileTab = (selected: boolean) =>
+  cn(
+    "group text-ui relative flex h-full max-w-56 shrink-0 items-center gap-1 border-r pr-1.5 pl-3 transition-colors",
+    selected
+      ? "bg-background text-foreground before:bg-brand before:absolute before:inset-x-0 before:top-0 before:h-0.5"
+      : "text-muted-foreground hover:text-foreground",
+  );
+
+/** Its place is kept while it does not show, so a name never moves under the pointer. */
+const closeTab = (selected: boolean) =>
+  cn(
+    "hover:bg-muted grid size-5 shrink-0 place-items-center rounded-chip transition-[opacity,background-color]",
+    !selected && "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+  );
 
 interface Steps {
   canBack: boolean;
@@ -36,7 +53,7 @@ export function EditorTabs({
   history: Steps;
   onSelect(key: string): void;
   onClose(key: string): void;
-  /** The end of the bar: Back to chat, while the conversation has no bar of its own. */
+  /** The end of the bar: what the agent changes now, and Follow. */
   trailing?: ReactNode;
   shortcuts: boolean;
 }) {
@@ -82,7 +99,7 @@ export function EditorTabs({
   const tab = (key: string, name: string, icon: ReactNode, title: string) => {
     const selected = active === key;
     return (
-      <div key={key} className={tabClass(selected)} title={title} onAuxClick={(e) => e.button === 1 && close(key)}>
+      <div key={key} className={fileTab(selected)} title={title} onAuxClick={(e) => e.button === 1 && close(key)}>
         <button
           className="flex min-w-0 items-center gap-2"
           aria-current={selected ? "page" : undefined}
@@ -102,7 +119,7 @@ export function EditorTabs({
             </span>
           )}
         </button>
-        <button className={tabClose(selected)} aria-label={`Close ${name}`} title="Close" onClick={() => close(key)}>
+        <button className={closeTab(selected)} aria-label={`Close ${name}`} title="Close" onClick={() => close(key)}>
           <X className="size-3" />
         </button>
       </div>
@@ -111,13 +128,13 @@ export function EditorTabs({
 
   return (
     <div
-      className="@container/switch flex h-11 min-w-0 items-center gap-1 border-b px-2"
+      className="bg-sidebar @container/switch flex min-w-0 items-center pr-2 shadow-[inset_0_-1px_var(--border)]"
       style={{ gridArea: "bar" }}
       data-editor-area="tabs"
     >
       <Step keys="go-back" icon={<ChevronLeft />} can={history.canBack} onStep={history.back} />
       <Step keys="go-forward" icon={<ChevronRight />} can={history.canForward} onStep={history.forward} />
-      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]" aria-label="Open files">
+      <nav ref={strip} className="flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden border-l [scrollbar-width:none]" aria-label="Open files">
         {docs.map((d) => {
           const { icon: Icon } = fileIcon(basename(d.path));
           return tab(docKey(d), basename(d.path), <Icon className="size-4 shrink-0" />, d.path);
