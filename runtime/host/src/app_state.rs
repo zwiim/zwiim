@@ -237,6 +237,8 @@ pub fn build_delegation_stack(
     // Install the injection on the manager so spawn_agent picks it up
     // without an extra parameter at every call site.
     connection_manager.install_delegation(DelegationInjection {
+        // Each spawn sets it from the settings.
+        explain_changes: false,
         broker: broker.clone(),
         tokens: tokens.clone(),
         socket_path: socket_path.clone(),

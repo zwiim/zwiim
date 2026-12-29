@@ -71,9 +71,11 @@ pub async fn review_file(
 ) -> ZResult<ReviewDetail> {
     let at = place(&state, &p.workspace_id).await?;
     let base = at.base().await;
-    Ok(Json(
-        review_decide::detail(&at.root, &at.id, base.as_deref(), &p.file).await?,
-    ))
+    let mut detail = review_decide::detail(&at.root, &at.id, base.as_deref(), &p.file).await?;
+    if !crate::settings::explain_changes(&state.db.conn).await {
+        detail.reasons.clear();
+    }
+    Ok(Json(detail))
 }
 
 /// The two sides of the file the person decided on, from `review.file`.

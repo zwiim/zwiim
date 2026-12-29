@@ -5007,6 +5007,13 @@ pub(crate) mod tests {
             review_decide::detail(&root, &id, None, "a.txt").await.unwrap().reasons
         };
 
+        // Off unless the person turns it on, also for a session that has the tool.
+        let off = listener.process_explain(call("tok", "a.txt")).await;
+        assert_eq!(off, json!({ "note": crate::review::EXPLAIN_OFF }));
+        assert_eq!(reasons().await, [None]);
+        let on = json!({ crate::settings::EXPLAIN_CHANGES: true });
+        crate::settings::update(&db.conn, on.as_object().unwrap()).await.unwrap();
+
         let forged = listener.process_explain(call("forged", "a.txt")).await;
         assert!(forged["note"].as_str().unwrap().starts_with("Not recorded"));
         let outside = listener.process_explain(call("tok", "../a.txt")).await;

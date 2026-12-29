@@ -1198,7 +1198,7 @@ export interface ReviewDetail {
   /** Every line of the file; null when there are none to show, it is too large, or nothing is left to review. */
   patch: string | null;
   changes: ReviewChange[];
-  /** What is said of each of `changes`, null where nothing is (Hosts with `workspace.review_reasons`). */
+  /** What is said of each of `changes`, null where nothing is; empty while `review.explain_changes` is off (Hosts with `workspace.review_reasons`). */
   reasons?: (ReviewReason | null)[];
   /** Its two sides, null where the file is not there: what a decision names in `seen`. */
   kept_id: string | null;
@@ -1554,7 +1554,10 @@ export interface AgentDefaults {
  * task to another agent on this computer (unset is off, and reads `false`),
  * and from revision 72 `git.archive_deletes_checkout`, whether archiving a
  * worktree deletes its folder (unset is on; off, archive hides it and keeps
- * the checkout on disk).
+ * the checkout on disk), and from revision 76 (capability
+ * `workspace.review_reasons`) `review.explain_changes`, whether agents say
+ * what each of their changes does and why (unset is off: it costs tokens on
+ * every turn that changes files).
  * Null when unset.
  */
 export type HostSettingKey =
@@ -1580,7 +1583,8 @@ export type HostSettingKey =
   | "browser.timeline_mb"
   | "browser.timeline_days"
   | "browser.search_engine"
-  | "delegation.enabled";
+  | "delegation.enabled"
+  | "review.explain_changes";
 
 /** Longest `prompts.*` setting the Host accepts, in UTF-8 bytes. */
 export const MAX_PROMPT_BYTES = 8000;

@@ -1181,9 +1181,10 @@ use serde::{Deserialize, Serialize};
 /// a whole file. A preview only: it is in no snapshot, and a client that
 /// missed the start skips the rest. Older clients ignore it.
 ///
-/// 76 (why an agent changed it): agents say what each of their changes does
-/// and why, once at the end of a turn that changed files. `review.file` gains
-/// `reasons`, one for each of `changes` or null: `{agent, what, why,
+/// 76 (why an agent changed it): with the setting `review.explain_changes` on
+/// (unset is off), agents say what each of their changes does and why, once at
+/// the end of a turn that changed files. `review.file` gains `reasons`, one
+/// for each of `changes` or null, and empty while the setting is off: `{agent, what, why,
 /// instead_of, look_at, edited}`, the last true when the change was edited
 /// after. They are the agent's words and decide nothing. New ones send
 /// `workspace.diff_changed`. The call that brings them is in no session event,

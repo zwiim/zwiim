@@ -5358,6 +5358,9 @@ impl AgentAvailabilityLookup for DbAgentAvailabilityLookup {
 
 #[derive(Clone)]
 pub struct DelegationInjection {
+    /// Whether this launch gets `explain_changes`: the setting as the spawn
+    /// read it, so the tool and the instructions to call it go together.
+    pub explain_changes: bool,
     pub broker: Arc<crate::acp::delegation::broker::DelegationBroker>,
     pub tokens: Arc<crate::acp::delegation::listener::TokenRegistry>,
     pub socket_path: PathBuf,
@@ -5601,8 +5604,7 @@ struct CompanionFeatureFlags {
     /// `show_ui`, on for every launch for the same reason: it only shows the
     /// person a UI in their own chat.
     ui: bool,
-    /// `explain_changes`, on for every launch in a Git repository: it only
-    /// tells the person why their files changed.
+    /// `explain_changes`, in a Git repository, when the person turned it on.
     reasons: bool,
 }
 
@@ -5779,7 +5781,7 @@ async fn companion_feature_flags(
         // Agent UI only draws in the person's own chat, like progress.
         ui: true,
         // Only a Git repository has a review; `launch_companion` looks.
-        reasons: true,
+        reasons: injection.explain_changes,
     };
     (flags, disabled)
 }
@@ -27869,6 +27871,7 @@ mod tests {
                 as Arc<dyn crate::acp::delegation::broker::ConversationDepthLookup>,
         ));
         DelegationInjection {
+            explain_changes: false,
             broker,
             tokens: Arc::new(TokenRegistry::default()),
             socket_path: std::path::PathBuf::from("/tmp/zwiim-mcp.sock"),
@@ -28057,6 +28060,30 @@ mod tests {
         assert!(!groups.reasons, "nothing to review outside a repository");
         assert!(!groups.git, "the agent's own sandbox withholds Git");
         assert!(!groups.delegation);
+
+        // `explain_changes` costs tokens: only when the person turned it on.
+        let repo = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        assert!(init.success());
+        for on in [false, true] {
+            let launch = launch_companion(
+                &DelegationInjection { explain_changes: on, ..injection.clone() },
+                "repo-conn",
+                repo.path(),
+                false,
+                HostToolsPolicy::Default,
+                None,
+                || Some(PathBuf::from("/bin/zwiim-mcp")),
+            )
+            .await
+            .expect("a person's session gets the companion");
+            let entry = injection.tokens.lookup(&launch.injection.token).await.expect("token");
+            assert_eq!(entry.groups.expect("groups").reasons, on);
+        }
 
         let engine = launch_companion(
             &injection,

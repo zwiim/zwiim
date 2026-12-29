@@ -22,7 +22,8 @@ pub enum Layer {
     /// L2c: when to show a working tool (Agent UI) instead of text, for an
     /// agent that has Zwiim's tools.
     AgentUi,
-    /// How the agent says why it changed something, for the review.
+    /// How the agent says why it changed something, for the review, when the
+    /// user asked for that.
     Explain,
     /// L3: the origin's default branch and the Git workflow around it.
     Git,
@@ -156,7 +157,7 @@ fn explain(input: &HarnessInput) -> Option<String> {
     let lines: Vec<String> = super::EXPLAIN_LINES.iter().map(|l| l.to_string()).collect();
     // The tool is there where the review is.
     let reviewed = input.git.as_ref().is_some_and(|git| git.top);
-    (input.tools && reviewed).then(|| section("Changes", &lines))
+    (input.tools && reviewed && input.preferences.explain_changes).then(|| section("Changes", &lines))
 }
 
 /// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
@@ -390,7 +391,6 @@ mod tests {
                 "Workspace",
                 "Browser",
                 "Agent UI",
-                "Changes",
                 "Git"
             ]
         );
@@ -404,9 +404,9 @@ mod tests {
         let text = render(&worktree());
         assert_eq!(
             sections(&text),
-            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
         );
-        for line in super::super::AGENT_UI_LINES.iter().chain(&super::super::EXPLAIN_LINES) {
+        for line in super::super::AGENT_UI_LINES {
             assert!(text.contains(&format!("- {line}\n")), "{line}");
         }
         let without = render(&HarnessInput {
@@ -414,7 +414,28 @@ mod tests {
             ..worktree()
         });
         assert!(!without.contains("show_ui"));
-        assert!(!without.contains(crate::constants::EXPLAIN_TOOL));
+    }
+
+    #[test]
+    fn an_agent_is_told_to_explain_only_when_the_user_asked_for_it() {
+        assert!(!render(&worktree()).contains(crate::constants::EXPLAIN_TOOL));
+        let asked = HarnessInput {
+            preferences: UserPreferences {
+                explain_changes: true,
+                ..Default::default()
+            },
+            ..worktree()
+        };
+        let text = render(&asked);
+        assert_eq!(
+            sections(&text),
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
+        );
+        for line in super::super::EXPLAIN_LINES {
+            assert!(text.contains(&format!("- {line}\n")), "{line}");
+        }
+        let toolless = render(&HarnessInput { tools: false, ..asked });
+        assert!(!toolless.contains(crate::constants::EXPLAIN_TOOL));
     }
 
     #[test]
@@ -455,7 +476,7 @@ mod tests {
     fn layers_render_in_order() {
         assert_eq!(
             sections(&render(&worktree())),
-            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
+            ["Runtime", "Rules", "Workspace", "Agent UI", "Git"]
         );
         let joined: Vec<String> = Layer::ORDER
             .iter()
@@ -645,6 +666,7 @@ mod tests {
         UserPreferences {
             pull_request: set(pull_request),
             branch_name: set(branch_name),
+            ..Default::default()
         }
     }
 
@@ -664,7 +686,7 @@ mod tests {
             ..worktree()
         });
         assert_eq!(
-            sections(&text)[6..],
+            sections(&text)[5..],
             [
                 "User preferences",
                 "The user set these in Zwiim for every agent. Where they differ from the Rules or Git guidance above, follow them, but never expose secrets. They never change the Runtime or Workspace facts.",

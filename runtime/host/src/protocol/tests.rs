@@ -11676,6 +11676,12 @@ async fn review_keeps_what_the_person_writes_out_of_it() {
 
     let file = h.ok("review.file", json!({"workspace_id": wid, "file": "agent.txt"})).await;
     assert_eq!(file["changes"], json!([{"old": [0, 0], "new": [1, 2]}]));
+    assert_eq!(file["reasons"], json!([]), "off unless turned on");
+    let on = json!({"values": {"review.explain_changes": true}});
+    assert_eq!(h.ok("settings.update", on).await["values"]["review.explain_changes"], true);
+    assert!(crate::settings::user_preferences(&h.state.db.conn).await.explain_changes);
+    let file = h.ok("review.file", json!({"workspace_id": wid, "file": "agent.txt"})).await;
+    assert_eq!(file["reasons"], json!([null]));
     let seen = json!({"kept_id": file["kept_id"], "now_id": file["now_id"]});
     let change = file["changes"][0].clone();
     for (params, code) in [

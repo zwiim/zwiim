@@ -183,6 +183,10 @@ impl Reviews {
 pub(crate) const NOTHING_TO_EXPLAIN: &str =
     "Not recorded: this session has no changes to review.";
 
+/// What an agent is told in a session from before the person turned it off.
+pub(crate) const EXPLAIN_OFF: &str =
+    "Not recorded: the person turned this off. Don't call it again in this session.";
+
 /// Keeps what agents say of their changes, for `explain_changes`.
 pub struct Explainer {
     db: DatabaseConnection,
@@ -206,6 +210,9 @@ impl Explainer {
         conversation_id: i32,
         mut said: Vec<Explanation>,
     ) -> Option<String> {
+        if !crate::settings::explain_changes(&self.db).await {
+            return Some(EXPLAIN_OFF.into());
+        }
         let Some((agent, at)) = chat_of(&self.db, conversation_id).await else {
             return Some(NOTHING_TO_EXPLAIN.into());
         };

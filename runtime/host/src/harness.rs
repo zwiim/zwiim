@@ -57,15 +57,17 @@ pub struct GitFacts {
     pub placeholder_branch: Option<String>,
 }
 
-/// What the user asked of every agent about Git, in their own words, from
-/// the Host's settings. Each is trimmed and non-empty when present. Their
-/// general instructions are [`InstructionTexts`].
+/// What the user asked of every agent, from the Host's settings: about Git in
+/// their own words, each trimmed and non-empty when present, and whether to
+/// explain changes. Their general instructions are [`InstructionTexts`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserPreferences {
     /// For opening pull requests.
     pub pull_request: Option<String>,
     /// For naming branches.
     pub branch_name: Option<String>,
+    /// Say why each change was made, with `explain_changes`.
+    pub explain_changes: bool,
 }
 
 /// What the harness knows about a session when it opens.
@@ -742,11 +744,11 @@ mod tests {
     /// on purpose, bump `INSTRUCTIONS_VERSION` and update the digest.
     #[test]
     fn the_version_names_the_text() {
+        let mut input = worktree();
+        input.preferences.explain_changes = true;
+        let made = instruct(&input);
         assert_eq!(
-            (
-                instruct(&worktree()).version,
-                instruct(&worktree()).digest.as_str()
-            ),
+            (made.version, made.digest.as_str()),
             ("zwiim-instructions/9", "742545f20474")
         );
     }
