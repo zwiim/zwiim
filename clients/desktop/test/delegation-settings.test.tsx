@@ -90,3 +90,29 @@ describe("delegation setting", () => {
     c.dispose();
   });
 });
+
+describe("explain changes setting", () => {
+  it("is off until turned on", async () => {
+    const t = host();
+    const c = await mount(t);
+    const dialog = openSettings("Agents & models");
+    await tick();
+    const toggle = () => dialog.getByTestId("explain-changes") as HTMLInputElement;
+    expect(on(toggle())).toBe(false);
+    fireEvent.click(toggle());
+    await tick();
+    expect(updates(t)).toEqual([{ "review.explain_changes": true }]);
+    expect(on(toggle())).toBe(true);
+    c.dispose();
+  });
+
+  it("is not there on an older host", async () => {
+    const t = host();
+    t.handlers["host.hello"] = () => hostHello({ capabilities: CLIENT_CAPABILITIES.filter((x) => x !== "workspace.review_reasons") });
+    const c = await mount(t);
+    const dialog = openSettings("Agents & models");
+    await tick();
+    expect(dialog.queryByTestId("explain-changes")).toBeNull();
+    c.dispose();
+  });
+});

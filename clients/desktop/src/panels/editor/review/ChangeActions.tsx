@@ -62,7 +62,7 @@ export function ChangeActions({
   onKeep(k: number): void;
   onUndo(k: number): void;
   onAsk(k: number): void;
-  /** Null on a Host that keeps no reasons. */
+  /** Null while the agents are not asked to explain (Settings, off at first), and on a Host that keeps no reasons. */
   why?: Why | null;
 }) {
   const id = useId();

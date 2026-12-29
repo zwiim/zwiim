@@ -580,10 +580,10 @@ describe("why a change was made", () => {
     d.c.dispose();
   });
 
-  it("has nothing of this on a Host that keeps no reasons", async () => {
+  it.each([["turned off", []], ["on a Host that keeps no reasons", undefined]])("has nothing of this %s", async (_, reasons) => {
     const { c } = await review({ prepare: (t) => {
       const file = t.handlers["review.file"]!;
-      t.handlers["review.file"] = (p) => ({ ...(file(p) as object), reasons: undefined });
+      t.handlers["review.file"] = (p) => ({ ...(file(p) as object), reasons });
     } });
     expect(screen.queryByRole("button", { name: /^Ask why/ })).toBeNull();
     expect(row(1).getByText("Change 1 of 3")).toBeTruthy();
