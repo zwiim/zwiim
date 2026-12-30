@@ -10,10 +10,10 @@ declare module "monaco-editor/editor/common/core/ranges/lineRange.js" {
   }
 }
 declare module "monaco-editor/editor/common/diff/rangeMapping.js" {
-  import type { IRange } from "monaco-editor/editor/editor.api.js";
+  import type { Range } from "monaco-editor/editor/editor.api.js";
   import type { LineRange } from "monaco-editor/editor/common/core/ranges/lineRange.js";
   export class RangeMapping {
-    constructor(original: IRange, modified: IRange);
+    constructor(original: Range, modified: Range);
   }
   export class DetailedLineRangeMapping {
     constructor(original: LineRange, modified: LineRange, inner: RangeMapping[] | undefined);

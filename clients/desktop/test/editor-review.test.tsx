@@ -6,8 +6,8 @@ import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberDiffLayout, rememberOpenReasons, rememberWelcomed } from "@/lib/prefs";
 import { ChangeActions } from "@/panels/editor/review/ChangeActions";
-import { overHeight, rowIsPast } from "@/panels/editor/review/marks";
-import { caretOf, caretTo, codeInput, codeLines, focusCode, selectLines, typeCode } from "./code";
+import { overHeight, ROW, rowIsPast } from "@/panels/editor/review/marks";
+import { caretOf, caretTo, codeEditor, codeLines, codeText, drawnLines, focusCode, selectLines, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 
@@ -155,7 +155,7 @@ describe("each change to review", () => {
       { workspace_id: "w2", file: "a.txt", change: { old: [15, 1], new: [15, 1] }, seen: { kept_id: lines().join("\n"), now_id: host.now["a.txt"]!.join("\n") } },
     ]);
     expect(bar().textContent).toContain("Change 2 of 2");
-    expect(caretLine()).toBe("line 28");
+    expect(caretLine()).toBe("C");
     expect(within(bar()).getByTestId("review-said").textContent).toBe("Kept change 2 of 3.");
     expect(params(t, "review.undo")).toEqual([]);
     c.dispose();
@@ -348,7 +348,7 @@ describe("beside the rest of the Editor", () => {
     await click(button("Which changes"));
     await click(screen.getByRole("menuitemradio", { name: "All changes" }));
     await click(screen.getByRole("button", { name: /^gone\.txt, deleted/ }));
-    expect(screen.getByTestId("file-changes-view").textContent).toContain("old");
+    expect(codeText("Changes to gone.txt")).toBe("old");
     expect(screen.queryByRole("button", { name: /^Viewed/ })).toBeNull();
     c.dispose();
   });
@@ -396,12 +396,14 @@ describe("the list of changes", () => {
 
   it("stands a row over each change, before its lines, saying which it is and how many lines", async () => {
     const { c } = await review();
-    const drawn = [...codeInput(CHANGES).children];
-    for (const [k, was] of [[1, "line 2"], [2, "line 15"], [3, "line 28"]] as const) {
-      const row = screen.getByRole("group", { name: `Change ${k} of 3` });
-      expect(row.textContent).toMatch(new RegExp(`^Change ${k} of 3\\+1−1`));
-      const next = drawn[drawn.indexOf(row.parentElement!) + 1]!;
-      expect(next.textContent).toBe(was);
+    const code = codeEditor(CHANGES);
+    const rows = [1, 2, 3].map((k) => screen.getByRole("group", { name: `Change ${k} of 3` }));
+    rows.forEach((row, i) => expect(row.textContent).toMatch(new RegExp(`^Change ${i + 1} of 3\\+1−1`)));
+    // Between the line before and the one that came: its row, then the line that went.
+    const line = code.getTopForLineNumber(5) - code.getTopForLineNumber(4);
+    for (const came of ["A", "B", "C"]) {
+      const n = codeLines(CHANGES).indexOf(came) + 1;
+      expect(code.getTopForLineNumber(n) - code.getTopForLineNumber(n - 1)).toBe(line + ROW + line);
     }
     // Only the caret's change shows its keys.
     expect(screen.getAllByRole("group", { name: /^Change \d/ }).map((g) => g.querySelectorAll("kbd").length)).toEqual([2, 0, 0]);
@@ -605,7 +607,7 @@ describe("watching the agent write", () => {
     const { c, host, event, wrote } = await begun();
     await event("agent.writing", { ...WRITING, append: "ni" });
     expect(says()).toMatch(/ is writing…\s*$/);
-    expect(codeLines(CHANGES)).toEqual(expect.arrayContaining(["line 8", "line 9", "ni", "line 10"]));
+    expect(drawnLines(CHANGES)).toEqual(expect.arrayContaining(["line 8", "line 9", "ni", "line 10"]));
     await event("agent.writing", { ...WRITING, start: false, old_text: null, append: "ne\nand a half" });
     expect(codeLines(CHANGES)).toEqual(expect.arrayContaining(["nine", "and a half"]));
     expect(host.now["a.txt"]![8]).toBe("line 9");
@@ -643,7 +645,7 @@ describe("watching the agent write", () => {
   it("writes a whole file over from the top, and what is not reached stays", async () => {
     const { c, event } = await begun();
     await event("agent.writing", { ...WRITING, old_text: null, append: "line 1\nnew" });
-    expect(codeLines(CHANGES).slice(0, 5)).toEqual(["line 1", "A", "new", "line 3", "line 4"]);
+    expect(drawnLines(CHANGES).slice(0, 5)).toEqual(["line 1", "A", "new", "line 3", "line 4"]);
     c.dispose();
   });
 
@@ -685,7 +687,7 @@ describe("the review bar", () => {
     await click(inBar("Next change"));
     expect(at()).toBe("Change 3 of 3");
     await click(inBar("Next change"));
-    expect(caretLine("Changes to b.txt")).toBe("line 5");
+    expect(caretLine("Changes to b.txt")).toBe("D");
     await click(inBar("Next change"));
     expect(at()).toBe("Change 1 of 1");
     c.dispose();
@@ -696,13 +698,13 @@ describe("the review bar", () => {
     await click(inBar("File 1 of 2, next file"));
     await click(inBar("Previous change"));
     expect(bar().textContent).toContain("Change 3 of 3");
-    expect(caretLine()).toBe("line 28");
+    expect(caretLine()).toBe("C");
     await click(inBar("Next change"));
     // Left at its end, by hand.
     toEnd("Changes to b.txt");
     await click(inBar("Previous change"));
     await click(inBar("Next change"));
-    expect(caretLine("Changes to b.txt")).toBe("line 5");
+    expect(caretLine("Changes to b.txt")).toBe("D");
     c.dispose();
   });
 
@@ -712,7 +714,7 @@ describe("the review bar", () => {
     focusCode("Changes to b.txt");
     await press({ key: "k" });
     expect(bar().textContent).toContain("Change 3 of 3");
-    expect(caretLine()).toBe("line 28");
+    expect(caretLine()).toBe("C");
     c.dispose();
   });
 
@@ -723,7 +725,7 @@ describe("the review bar", () => {
     await wrote("a.txt", lines({ 2: "A", 15: "B", 28: "C", 30: "E" }));
     await click(inBar("Previous change"));
     expect(bar().textContent).toContain("Change 4 of 4");
-    expect(caretLine()).toBe("line 30");
+    expect(caretLine()).toBe("E");
     c.dispose();
   });
 
@@ -739,7 +741,7 @@ describe("the review bar", () => {
     await click(button("Save"));
     caretTo("Code of a.txt", 1);
     await show("Changes");
-    expect(caretLine()).not.toBe("line 28");
+    expect(caretLine()).not.toBe("C");
     c.dispose();
   });
 
@@ -791,7 +793,7 @@ describe("the review bar", () => {
     const { c } = await review();
     await click(inBar("More review actions"));
     await click(screen.getByRole("menuitemradio", { name: "All changes" }));
-    expect(codeLines(CHANGES)).toContain("was");
+    expect(drawnLines(CHANGES)).toContain("was");
     expect(screen.queryByRole("group", { name: "Change 1 of 3" })).toBeNull();
     c.dispose();
   });

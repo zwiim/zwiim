@@ -34,6 +34,8 @@ if (typeof window !== "undefined") {
 // jsdom lays nothing out, so every element is 0px tall and the transcript's
 // windowed history would mount no rows. The transcript gets a height (rows
 // stay 0px, so all of them fit); a test can set its own on an element.
+/** What the Editor's code is drawn in, one text or two. */
+const drawsCode = (el: HTMLElement) => el.dataset.code !== undefined || el.classList.contains("monaco-diff-editor");
 if (typeof window !== "undefined") {
   const base = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
   Object.defineProperty(HTMLElement.prototype, "clientHeight", {
@@ -41,7 +43,7 @@ if (typeof window !== "undefined") {
     get(this: HTMLElement) {
       if (this.dataset.testid === "transcript") return 1000;
       // The Editor's code draws the lines it has room for.
-      if (this.dataset.code !== undefined) return 1000;
+      if (drawsCode(this)) return 1000;
       return base?.get?.call(this) ?? 0;
     },
   });
@@ -52,7 +54,7 @@ if (typeof window !== "undefined") {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      return this.dataset.code !== undefined ? 1000 : (base?.get?.call(this) ?? 0);
+      return drawsCode(this) ? 1000 : (base?.get?.call(this) ?? 0);
     },
   });
 }

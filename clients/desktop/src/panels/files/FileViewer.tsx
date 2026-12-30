@@ -269,7 +269,7 @@ export function FileView({
       if (dirty && !saving) void save();
       return;
     }
-    if (code && matchesKey(e, shortcut("wrap-lines").combo) && e.target instanceof Element && e.target.closest('[aria-readonly="true"]')) {
+    if (code && matchesKey(e, shortcut("wrap-lines").combo) && e.target instanceof Element && e.target.closest(`[${CODE_SCROLL}]`)) {
       e.preventDefault();
       rememberCodeWrap(!wrap);
       return;

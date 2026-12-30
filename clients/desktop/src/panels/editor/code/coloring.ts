@@ -61,6 +61,8 @@ const PARTS: Record<string, string> = {
   "menu.separatorBackground": "--border",
   "diffEditor.insertedLineBackground": "--add-bg",
   "diffEditor.removedLineBackground": "--del-bg",
+  "diffEditor.insertedTextBackground": "color-mix(in srgb, var(--done) 25%, transparent)",
+  "diffEditor.removedTextBackground": "color-mix(in srgb, var(--destructive) 25%, transparent)",
   "diffEditorGutter.insertedLineBackground": "--add-bg",
   "diffEditorGutter.removedLineBackground": "--del-bg",
   "diffEditorOverview.insertedForeground": "--done",
@@ -68,7 +70,6 @@ const PARTS: Record<string, string> = {
   "diffEditor.unchangedRegionBackground": "--card",
   "diffEditor.unchangedRegionForeground": "--muted-foreground",
   "diffEditor.border": "--border",
-  "diffEditor.diagonalFill": "--border",
   "minimap.background": "--background",
   "minimapGutter.addedBackground": "--done",
   "minimapGutter.deletedBackground": "--destructive",
@@ -79,7 +80,7 @@ const PARTS: Record<string, string> = {
   "textLink.activeForeground": "--brand",
 };
 /** Drawn by nothing in the app, so not here either. */
-const NOT_DRAWN = ["editor.lineHighlightBorder", "editorOverviewRuler.border", "focusBorder", "contrastBorder", "scrollbar.shadow", "diffEditor.unchangedRegionShadow", "widget.shadow"];
+const NOT_DRAWN = ["editor.lineHighlightBorder", "editorOverviewRuler.border", "focusBorder", "contrastBorder", "scrollbar.shadow", "diffEditor.unchangedRegionShadow", "diffEditor.diagonalFill", "widget.shadow"];
 const CLEAR = "#00000000";
 
 const two = (n: number) => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, "0");
@@ -139,7 +140,7 @@ function restyle(monaco: Monaco): void {
   const probe = root.appendChild(document.createElement("span"));
   probe.hidden = true;
   const color = (c: string) => hexOf(followed(c, page), probe);
-  const parts = Object.entries(PARTS).map(([part, name]) => [part, color(`var(${name})`)]);
+  const parts = Object.entries(PARTS).map(([part, c]) => [part, color(c.startsWith("--") ? `var(${c})` : c)]);
   monaco.editor.defineTheme(THEME, {
     base: isDark() ? "vs-dark" : "vs",
     inherit: true,

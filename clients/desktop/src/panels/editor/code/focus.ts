@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import type { CodeEditor } from "./monaco";
 
 /** Each code editor by the element it is drawn in. */
@@ -12,23 +11,17 @@ export const editorOf = (el: Element): CodeEditor | null => drawnIn.get(el) ?? n
 export function focusOn(el: HTMLElement | null | undefined): void {
   const editor = el && editorOf(el);
   if (editor) return editor.focus();
-  const view = el?.classList.contains("cm-content") ? EditorView.findFromDOM(el) : null;
-  if (view) view.focus();
-  else el?.focus();
+  el?.focus();
 }
-
-/** What code can be focused by, whichever way it is drawn. */
-type Code = CodeEditor | EditorView;
-const hasFocus = (code: Code) => ("hasTextFocus" in code ? code.hasTextFocus() : code.hasFocus);
 
 let handed = false;
 /** Code with focus goes away: the code drawn in its place, in this same draw, takes it (`takeFocus`). */
-export function handFocusOn(code: Code): void {
-  if (!hasFocus(code)) return;
+export function handFocusOn(code: CodeEditor): void {
+  if (!code.hasTextFocus()) return;
   handed = true;
   queueMicrotask(() => (handed = false));
 }
-export function takeFocus(code: Code): void {
+export function takeFocus(code: CodeEditor): void {
   if (!handed) return;
   handed = false;
   code.focus();

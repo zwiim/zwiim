@@ -29,7 +29,7 @@ const comparer = {
       moves: [],
       changes: changes.map(
         ({ before, now, words }) =>
-          new DetailedLineRangeMapping(new LineRange(...before), new LineRange(...now), words?.map((w) => new RangeMapping(w.before, w.now))),
+          new DetailedLineRangeMapping(new LineRange(...before), new LineRange(...now), words?.map((w) => new RangeMapping(monaco.Range.lift(w.before), monaco.Range.lift(w.now)))),
       ),
     };
   },

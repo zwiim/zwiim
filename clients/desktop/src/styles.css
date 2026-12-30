@@ -1143,6 +1143,22 @@
 .monaco-editor .line-numbers.code-added-number {
   color: var(--done);
 }
+.code-removed,
+.code-removed-number {
+  background-color: var(--del-bg);
+}
+.monaco-editor .line-numbers.code-removed-number {
+  color: var(--destructive);
+}
+/* Lines that only came, or only went, have their tint: not a second one as words that changed. */
+.monaco-diff-editor .cdr:is(.char-insert, .char-delete)[style*="width:100%"],
+.monaco-diff-editor .line-delete .view-line.char-delete {
+  background: none;
+}
+/* In one column the file before has no caret to be at. */
+.monaco-diff-editor [inert] .line-numbers.active-line-number {
+  color: var(--muted-foreground);
+}
 .code-here {
   background-color: var(--accent);
 }

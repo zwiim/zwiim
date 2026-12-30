@@ -7,6 +7,7 @@ import { handToChat } from "@/lib/page-handoff";
 import { openReasons, rememberOpenReasons } from "@/lib/prefs";
 import type { OpenAt } from "../../center/tabs";
 import { focusArea } from "../areas";
+import { CODE } from "../code/options";
 import { sameLines } from "../code/rows";
 import type { Drive } from "../drive/attach";
 import { linesText, reference, type Lines } from "../drive/lines";
@@ -277,7 +278,7 @@ export function useReviewUi({
     onKeyDown(e) {
       if (!marks || blocked || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const on = e.target as Element;
-      if (on.closest(`[${LINE_BOX}]`) || !on.closest("[data-change], .cm-content")) return;
+      if (on.closest(`[${LINE_BOX}]`) || !on.closest(`[data-change], [${CODE}]`)) return;
       // On a change's own buttons, it is that change's.
       const row = on.closest<HTMLElement>("[data-change]");
       const which = row ? Number(row.dataset.change) : now;

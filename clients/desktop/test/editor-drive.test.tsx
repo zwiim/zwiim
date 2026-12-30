@@ -7,7 +7,7 @@ import { FOLLOW_SETTLE_MS, FOLLOW_TABS } from "@/constants";
 import { platform } from "@/lib/platform";
 import { moveRequests } from "@/panels/editor/drive/requests";
 import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
-import { caretOf, caretTo, codeInput, codeLines, codeText, drawNow, focusCode, selectCode, selectLines, typeCode } from "./code";
+import { caretOf, caretTo, codeInput, codeLines, codeText, drawnText, drawNow, focusCode, selectCode, selectLines, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 
@@ -210,10 +210,11 @@ describe("asking about lines", () => {
   it("works on Changes, with removed lines marked", async () => {
     const { t, c } = await drive({ patch: OLD });
     await click(screen.getByRole("radio", { name: "Changes" }));
-    selectLines(CHANGES, 2, 3);
+    // The line that went stands between the two.
+    selectLines(CHANGES, 1, 2);
     await askKey();
     await say("Why?");
-    expect(sent(t)[0][0].text).toBe("Why?\n\n`a.txt`, line 2:\n\n```diff\n-old\n+two\n```");
+    expect(sent(t)[0][0].text).toBe("Why?\n\n`a.txt`, lines 1–2:\n\n```diff\n one\n-old\n+two\n```");
     c.dispose();
   });
 
@@ -404,7 +405,7 @@ describe("editing lines", () => {
     await write("one\n2\nthree\nfour\n");
     await turn.ends();
     expect(strip()!.textContent).toContain("Changed since you asked: “Make it 2”");
-    expect(codeText(RESULT)).toBe("one\ntwo\n2\nthree\nfour");
+    expect(drawnText(RESULT)).toBe("one\ntwo\n2\nthree\nfour");
     await click(button("Keep"));
     expect(strip()).toBeNull();
     expect(codeText(CODE)).toBe("one\n2\nthree\nfour\n");
@@ -448,7 +449,7 @@ describe("editing lines", () => {
     await write("one\n2\nthree\nfour\n");
     await turn.ends();
     await write("one\n2\nthree\nFOUR\n");
-    expect(codeText(RESULT)).toBe("one\ntwo\n2\nthree\nFOUR");
+    expect(drawnText(RESULT)).toBe("one\ntwo\n2\nthree\nFOUR");
     await click(button("Undo"));
     expect(writes(t)).toEqual([["one\ntwo\nthree\nFOUR\n", "e3"]]);
     c.dispose();
@@ -601,7 +602,7 @@ describe("approving an edit on the code", () => {
     await event("agent.request", request());
     expect(region()!.textContent).toContain("Claude Code wants to change this file. Nothing is written yet.");
     expect(within(region()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow", "Always allow", "Reject"]);
-    expect(codeText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
+    expect(drawnText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
     // The card keeps its answers, and leaves the change to the code.
     const card = screen.getByTestId("request-card");
     expect(card.textContent).toContain("The change is on the code.");
@@ -660,7 +661,7 @@ describe("approving an edit on the code", () => {
     const { c, turn, event } = await drive(respond);
     await turn.starts();
     await event("agent.request", request([{ path: "a.txt", old_text: "t", new_text: "T" }]));
-    expect(codeText(PROPOSED)).toBe("t\nT");
+    expect(drawnText(PROPOSED)).toBe("t\nT");
     expect(screen.getByText("Shown apart: these lines were not found once in the file")).toBeTruthy();
     c.dispose();
   });
@@ -674,7 +675,7 @@ describe("approving an edit on the code", () => {
     };
     await turn.starts();
     await event("agent.request", request([{ path: "new.txt", old_text: null, new_text: "hi\n" }]));
-    expect(codeText("Changes to new.txt")).toBe("hi");
+    expect(drawnText("Changes to new.txt")).toBe("hi");
     c.dispose();
   });
 
@@ -685,7 +686,7 @@ describe("approving an edit on the code", () => {
     expect(region()!.textContent).toContain("File 1 of 2");
     await click(inRegion("Next file"));
     expect(region()!.textContent).toContain("File 2 of 2");
-    expect(codeText("Changes to b.txt")).toBe("one\n1\ntwo\nthree\nfour");
+    expect(drawnText("Changes to b.txt")).toBe("one\n1\ntwo\nthree\nfour");
     c.dispose();
   });
 
@@ -696,7 +697,7 @@ describe("approving an edit on the code", () => {
     await event("agent.request", request());
     expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
     await click(inRegion("Show the change"));
-    expect(codeText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
+    expect(drawnText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
     await click(inRegion("Back to your typing"));
     expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
     c.dispose();
@@ -710,7 +711,7 @@ describe("approving an edit on the code", () => {
     expect(region()).toBeNull();
     expect(codeText(CODE)).toContain("one!");
     await click(within(screen.getByTestId("request-card")).getByRole("button", { name: "Show the change" }));
-    expect(codeText("Changes to b.txt")).toContain("2");
+    expect(drawnText("Changes to b.txt")).toContain("2");
     c.dispose();
   });
 
@@ -1183,7 +1184,7 @@ describe("what a review of Drive found", () => {
     const { t, c } = await drive({ patch: OLD });
     typeCode(CODE, "zero\n", 0);
     await click(screen.getByRole("radio", { name: "Changes" }));
-    selectLines(CHANGES, 4, 4);
+    selectLines(CHANGES, 3, 3);
     await press({ key: "i", ...MOD });
     await say("Make it so");
     expect(sent(t)[0][0].text).toContain("`a.txt`, line 4:\n\n```txt\nthree");

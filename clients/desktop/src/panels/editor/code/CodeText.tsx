@@ -8,9 +8,10 @@ import { pickedAs, type Drive } from "../drive/attach";
 import { driveOn, isPicked, linesOf, type OnCode } from "../drive/on-code";
 import { languageOf } from "./coloring";
 import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
-import type { Model, Monaco } from "./monaco";
+import type { CodeEditor, Monaco } from "./monaco";
 import { CODE, codeOptions, minimap } from "./options";
-import { changesBetween, indentOf, movedBy, tabOf, toDoc, toDocOffsets } from "./text";
+import { putText, textIn } from "./put";
+import { indentOf, tabOf, toDoc, toDocOffsets } from "./text";
 import { useOverview } from "./use-overview";
 import { WithMonaco } from "./WithMonaco";
 
@@ -43,8 +44,6 @@ export function CodeText(props: Props) {
   return <WithMonaco>{(monaco) => <Code monaco={monaco} {...props} />}</WithMonaco>;
 }
 
-const textIn = (model: Model) => model.getValue(1 /* "\n", whatever the system's own is */);
-
 function Code({ monaco, text, path, matches, current = 0, changes, bars = false, flash, onChange, onCaret, goTo, label, wrap, place, epoch, mine, drive }: Props & { monaco: Monaco }) {
   const box = useRef<HTMLDivElement>(null);
   const code = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -72,29 +71,12 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     calls.current.drive?.onPick({ from, to, rows, caret: selection.isEmpty(), n });
   };
 
-  /** Make `next` the text by what differs, as one step of undo, so the caret and the lines on screen stay. */
+  /** `next` from outside: as one step of undo, apart from what is typed. */
   const put = (e: editor.IStandaloneCodeEditor, next: string) => {
-    const model = e.getModel()!;
-    const edits = changesBetween(textIn(model), next);
-    if (!edits.length) return;
-    const at = (offset: number) => model.getPositionAt(offset);
-    const selections = e.getSelections()!.map((s) => [s.getSelectionStart(), s.getPosition()].map((p) => movedBy(edits, model.getOffsetAt(p))));
-    const first = e.getVisibleRanges()[0]?.startLineNumber ?? 1;
-    const above = e.getScrollTop() - e.getTopForLineNumber(first);
-    const top = movedBy(edits, model.getOffsetAt({ lineNumber: first, column: 1 }));
     outside.current = true;
-    // Never without undo: what was typed before would be taken back at places that have moved.
-    model.pushStackElement();
-    model.pushEditOperations(
-      e.getSelections(),
-      edits.map(({ from, to, insert }) => ({ range: monaco.Range.fromPositions(at(from), at(to)), text: insert })),
-      () => null,
-    );
-    model.pushStackElement();
-    e.setSelections(selections.map(([a, b]) => monaco.Selection.fromPositions(at(a!), at(b!))));
-    e.setScrollTop(e.getTopForLineNumber(at(top).lineNumber) + above, monaco.editor.ScrollType.Immediate);
+    const changed = putText(monaco, e, next, true);
     outside.current = false;
-    pick(false);
+    if (changed) pick(false);
   };
   const fresh = () => {
     const model = monaco.editor.createModel(doc, languageOf(monaco, path ?? ""));
@@ -219,7 +201,7 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
 }
 
 /** Put the caret on `line` (1-based; past the end, the last) and show it, marked until the caret moves on. */
-export function goToLine(monaco: Monaco, e: CodeEditorOf, line: number): void {
+export function goToLine(monaco: Monaco, e: CodeEditor, line: number): void {
   const lineNumber = Math.max(1, Math.min(line, e.getModel()!.getLineCount()));
   e.setPosition({ lineNumber, column: 1 });
   e.revealLineInCenter(lineNumber, monaco.editor.ScrollType.Immediate);
@@ -229,7 +211,6 @@ export function goToLine(monaco: Monaco, e: CodeEditorOf, line: number): void {
     moved.dispose();
   });
 }
-type CodeEditorOf = editor.ICodeEditor;
 
 /** Changed lines get a bar beside their numbers (or a tint), removals a red rule, and lines that just changed glow once. */
 function looksOf(monaco: Monaco, lines: number, changes: FileTextProps["changes"], bars: boolean, flash: FileTextProps["flash"]): editor.IModelDeltaDecoration[] {

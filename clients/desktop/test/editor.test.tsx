@@ -7,7 +7,7 @@ import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { DockLead } from "@/panels/editor/DockStrip";
 import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
-import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, drawnBy, focusCode, marked, selectCode, selectedIn, typeCode, undoCode, wraps } from "./code";
+import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, drawnBy, drawnLines, drawnText, focusCode, marked, selectCode, selectedIn, typeCode, undoCode, wraps } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -507,7 +507,7 @@ describe("the Editor's rail and Explorer", () => {
   it("opens a changed file in its changes, and marks it viewed from the list", async () => {
     const c = await openWith();
     await click(row("a.rs"));
-    expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.rs");
+    expect(drawnText("Changes to a.rs")).toContain("old a.rs");
     await click(screen.getByRole("radio", { name: "Edit" }));
     // Chosen again, its changes show again.
     await click(row("a.rs"));
@@ -542,7 +542,7 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith(t);
     await click(row("gone.rs"));
     await tick();
-    expect(screen.getByTestId("file-changes-view").textContent).toContain("old gone.rs");
+    expect(drawnText("Changes to gone.rs")).toContain("old gone.rs");
     expect(screen.queryByText(/No such file/)).toBeNull();
     c.dispose();
   });
@@ -1345,8 +1345,8 @@ describe("a file's changes in the Editor", () => {
 
   it("goes to Edit and back with ⌘E, on the same line", async () => {
     const { c } = await withChanges();
-    expect(rowNow()).toBe("old");
-    caretTo(CHANGES, caretOf(CHANGES).line + 1, 2);
+    expect(rowNow()).toBe("new");
+    caretTo(CHANGES, caretOf(CHANGES).line, 2);
     focusCode(CHANGES);
     await press({ key: "e", ...MOD });
     await frame();
@@ -1398,9 +1398,8 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await agent(now.replace("line 1\n", "agent 1\n"));
     await click(button("Compare"));
-    const compare = screen.getByTestId("file-compare");
-    expect(compare.textContent).toContain("agent 1");
-    expect(compare.textContent).toContain("mine line 1");
+    expect(screen.getByTestId("file-compare")).toBeTruthy();
+    expect(drawnLines(CHANGES).slice(0, 2)).toEqual(["agent 1", "mine line 1"]);
     expect(rowNow()).toBe("mine line 1");
     c.dispose();
   });
@@ -1534,7 +1533,7 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await click(screen.getByRole("radio", { name: "Changes" }));
     await agent(`top\n${now}`, "@@ -0,0 +1 @@\n+top\n@@ -41 +42 @@\n-old\n+new\n");
-    const text = codeLines(CHANGES);
+    const text = drawnLines(CHANGES);
     expect(text.slice(0, 2)).toEqual(["top", "line 1"]);
     expect(text.slice(-4)).toEqual(["line 40", "old", "new", "end"]);
     c.dispose();
@@ -1554,7 +1553,7 @@ describe("a file's changes in the Editor", () => {
     await act(async () => answer());
     await tick();
     await tick();
-    expect(rowNow()).toBe("old");
+    expect(rowNow()).toBe("new");
     c.dispose();
   });
 
