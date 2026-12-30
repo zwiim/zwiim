@@ -1,20 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  delimitedEditable,
-  delimiterFor,
-  parseDelimited,
-  previewErrorMessage,
-  previewKind,
-  serializeDelimited,
-  type DelimitedTable,
-} from "@zwiim/preview";
-import { hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffRequest, type FileLine } from "@zwiim/sdk";
+import { previewKind } from "@zwiim/preview";
+import { isMarkdown, isSessionWorking, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { SPLIT_ROOM } from "@/constants";
-import { isTauri, openFileBytes } from "@/lib/bridge";
-import { languageFor } from "@/lib/highlight";
+import { isTauri } from "@/lib/bridge";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
-import { plural } from "@/lib/utils";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
 import { codeWrap, diffLayout, markdownStyle, rememberCodeWrap } from "@/lib/prefs";
@@ -22,7 +12,7 @@ import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
-import { indentOf, toDoc } from "../editor/code/text";
+import { toDoc } from "../editor/code/text";
 import { focusOn } from "../editor/code/focus";
 import { hasSides } from "../editor/code/rows";
 import { movedLine } from "../editor/drive/merge";
@@ -30,20 +20,14 @@ import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/dri
 import { FindBar } from "../preview/FindBar";
 import { PreviewLoading } from "../preview/PreviewState";
 import { DriveStrip, ProposalStrip, RequestStrip } from "../editor/drive/DriveStrip";
-import { dropRequest, savedMeanwhile } from "../editor/drive/requests";
-import { ConflictBanner, useConflict } from "./conflict";
+import { dropRequest } from "../editor/drive/requests";
+import { ConflictBanner } from "./conflict";
 import type { Place } from "./place";
-import { lineEnding } from "./FileText";
 import { lineDiff } from "./line-diff";
-import {
-  countLines,
-  head,
-  LARGE_TEXT_CHARS,
-  LARGE_TEXT_LINES,
-  LOAD_ALL_LINES,
-  useFileLoad,
-  type Typed,
-} from "./use-file-load";
+import { useFileEdit } from "./use-file-edit";
+import { countLines, LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES } from "./use-file-load";
+import { useFileStatus } from "./use-file-status";
+import { useOpenElsewhere } from "./use-open-elsewhere";
 import { useFileFind } from "./use-file-find";
 import { useFileChanges, type GivenChanges } from "./use-file-changes";
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
@@ -51,7 +35,7 @@ import { useAgentView } from "../editor/drive/use-agent-view";
 import { writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
 import { ViewerHeader } from "./ViewerHeader";
-import { LargeFileBanner, sizeLabel, StatusBar, StatusFacts } from "./ViewerParts";
+import { LargeFileBanner, StatusBar, StatusFacts } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 
@@ -74,14 +58,6 @@ const WRITING_GOES = -1e6;
 function firstAfter(lines: readonly FileLine[]): number {
   const at = lines.findIndex((l) => l.kind !== "ctx");
   return lines.slice(at).find((l) => l.new !== null)?.new ?? Math.max(1, lines.filter((l) => l.new !== null).at(-1)?.new ?? 1);
-}
-
-/** `lines a–b` for the lines that changed, by index. */
-function linesLabel(lines: ReadonlySet<number>): string {
-  const sorted = [...lines].sort((a, b) => a - b);
-  const first = sorted[0]! + 1;
-  const last = sorted[sorted.length - 1]! + 1;
-  return first === last ? `line ${first}` : `lines ${first}–${last}`;
 }
 
 /**
@@ -143,152 +119,69 @@ export function FileView({
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const elsewhere = useOpenElsewhere(workspaceId, path);
   // A line is a line of the text, not of the page made from it.
   const [mode, setMode] = useState<"rendered" | "source">(openAt?.line ? "source" : "rendered");
-  const markdownFile = isMarkdown(path);
   const [md, setMd] = useState<"preview" | "source" | "split">(openAt?.line ? "source" : "preview");
-  // A CSV/TSV being edited: the table, and the text and etag it was read at.
-  const [sheetEdit, setSheetEdit] = useState<{ table: DelimitedTable; source: string; etag: string } | null>(null);
-  // Typing is on; `textEdit` holds what was typed, once it differs from the file.
-  const [editing, setEditing] = useState(startEditing);
-  const [textEdit, setTextEdit] = useState<Typed | null>(null);
-  const typedRef = useRef<Typed | null>(textEdit);
-  typedRef.current = textEdit;
-  const [saving, setSaving] = useState(false);
-  const [savedOnce, setSavedOnce] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [wholeLarge, setWholeLarge] = useState((openAt?.line ?? 0) > LARGE_TEXT_LINES);
   const [view, setView] = useState<"file" | "changes">(openAt?.view === "changes" ? "changes" : "file");
   const [actual, setActual] = useState(false);
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   // Where the person is in the file, kept from the Chat view to the Editor and from its text to its changes.
   const place = useRef<Place | null>(null);
-  const [epoch, setEpoch] = useState(0);
-  /** The text as Replace left it: the person's doing, even when it is the saved text again. */
-  const [replaced, setReplaced] = useState<string | null>(null);
-  /** What was typed is gone, so there is nothing to undo. */
-  const dropUndo = () => {
-    if (place.current) place.current = { ...place.current, undo: undefined };
-    setEpoch((n) => n + 1);
-  };
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   // A page renders only in the app, where it gets its own origin.
-  const isPage = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
-  const load = useFileLoad({ workspaceId, path, page: isPage, mode, typed: typedRef });
-  const { kind, name, shown, setShown, failure, setFailure, loading, reloads, partial, flash, conflict, lastRead, refresh, revision } = load;
-  const page = isPage;
-  const delimiter = delimiterFor(name);
-  const compat = useHost((s) => s.connection.compat);
-  const canWrite = hasCapability(compat, "files.write");
+  const page = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
+  const file = useFileEdit({
+    workspaceId,
+    path,
+    page,
+    mode,
+    code,
+    startEditing,
+    openLine: openAt?.line,
+    place,
+    onStop: (table) => {
+      // Replace on a CSV/TSV edits it; left open, it would start editing again.
+      if (table) find.setReplacing(false);
+      onStopEditing?.();
+    },
+  });
+  const { read, onDisk, text, typed, dirty, canType, typing, sheet, sheetEditable, large, saving, save, conflict } = file;
+  const { kind, shown, failure, setFailure, loading, reloads, partial, flash, refresh, revision } = file.load;
   const isGitRepo = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId)?.is_git_repo ?? false);
-  const dirty = useMemo(
-    () => (sheetEdit ? serializeDelimited(sheetEdit.table) !== sheetEdit.source : !!textEdit && textEdit.text !== textEdit.source),
-    [sheetEdit, textEdit],
-  );
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   const book = usePref(markdownStyle) === "book";
   const layout = usePref(diffLayout);
   const wrap = usePref(codeWrap);
   const onViewError = useCallback((e: unknown) => setFailure(e), [setFailure]);
-  const conflictActions = useConflict({
-    conflict,
-    setConflict: load.setConflict,
-    typed: textEdit,
-    setTyped: setTextEdit,
-    show: (file) => setShown({ text: file }),
-  });
-
   // Asked again for a file already open.
   const askedAt = useRef(openAt?.n);
   useEffect(() => {
     if (!openAt || openAt.n === askedAt.current) return;
     askedAt.current = openAt.n;
-    if (sheetEdit || (editing && !code)) return;
+    if (sheet || (file.editing && !code)) return;
     // Its text, for a line of it; its changes do not have typing that is not saved.
     if (openAt.view !== "same") {
-      if (!(editing && openAt.view === "changes")) setView(openAt.view ?? "file");
-      conflictActions.setComparing(false);
+      if (!(file.editing && openAt.view === "changes")) setView(openAt.view ?? "file");
+      conflict.setComparing(false);
     }
     if (!openAt.line) return;
     setMd("source");
     setMode("source");
-    if (openAt.line > LARGE_TEXT_LINES) setWholeLarge(true);
+    if (openAt.line > LARGE_TEXT_LINES) file.loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openAt]);
 
-  async function openElsewhere() {
-    setOpening(true);
-    setOpenError(null);
-    try {
-      const chunks = readChunks(controller.client, workspaceId, path);
-      const first = await chunks.next();
-      if (first.done) return;
-      async function* bytes() {
-        yield first.value!.bytes;
-        for await (const c of chunks) yield c.bytes;
-      }
-      await openFileBytes(first.value.name, first.value.mime_type, bytes());
-    } catch (e) {
-      setOpenError(previewErrorMessage(e, name) ?? errorMessage(e));
-    } finally {
-      setOpening(false);
-    }
-  }
-
-  /** Starts editing the CSV/TSV; false, with the reason shown, when it cannot be. */
-  async function startSheetEdit(): Promise<boolean> {
-    if (!delimiter) return false;
-    setEditError(null);
-    try {
-      const file = await controller.client.request("files.read", { workspace_id: workspaceId, path });
-      const table = parseDelimited(file.content, delimiter);
-      if (!delimitedEditable(table)) {
-        setEditError("Only files up to 1,000 rows and 100 columns can be edited here.");
-        return false;
-      }
-      setSheetEdit({ table, source: file.content, etag: file.etag });
-      return true;
-    } catch (e) {
-      setEditError(errorMessage(e));
-      return false;
-    }
-  }
-
-  const sheet = shown && "sheets" in shown ? shown.sheets[0] : undefined;
-  const sheetEditable = !!delimiter && !!sheet && !sheet.truncated && canWrite;
-  const read = shown && "text" in shown ? shown.text : null;
-  const markdown = markdownFile && !!read;
-  // Each line is a row on the page: past the caps only the start shows, read only.
-  const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
-  const tooBig = !!read && (read.content.length > LARGE_TEXT_CHARS || totalLines > LARGE_TEXT_LINES);
-  const canLoadAll = totalLines <= LOAD_ALL_LINES;
-  // Read again, or typed in since, the text is not what Replace left.
-  useEffect(() => setReplaced(null), [read?.etag]);
-  const large = tooBig && !(wholeLarge && canLoadAll);
-  const readText = read ? (large ? head(read.content, LARGE_TEXT_CHARS, LARGE_TEXT_LINES) : read.content) : null;
-  const text = read ? (textEdit?.text ?? readText) : partial ? partial.text : null;
-  // Typing and replace save the whole text back, so only text the Host read
-  // exactly (no U+FFFD standing in for bytes it could not decode), whole and
-  // not too big to draw, into a file it can write.
-  const replaceable = !!read && canWrite && !read.readonly && !read.content.includes("\uFFFD") && !tooBig;
-  // Typing goes through a textarea, which has only "\n": text with one kind of
-  // line ending is edited and saved back with that ending, mixed ones only by replace.
-  const eol = replaceable ? lineEnding(read.content) : null;
-  const canType = !!eol;
-  const typing = (editing || code) && canType;
+  const markdown = isMarkdown(path) && !!read;
+  const preview = markdown && md === "preview";
   // Text that can't be typed into here (replace may still change it).
   const readOnly = (!!read && !canType) || !!partial;
-  const preview = markdown && md === "preview";
-  const largeBytes = useMemo(() => (large && read ? new Blob([read.content]).size : 0), [large, read]);
-  const shownLines = large && readText !== null ? countLines(readText) : 0;
 
   function startEdit() {
-    if (sheetEditable && !sheetEdit) return void startSheetEdit();
-    if (!canType || (editing && !code)) return;
-    if (!code) setEditing(true);
-    if (markdown && md === "preview") setMd("split");
+    if (sheetEditable && !sheet) return void file.startSheet();
+    if (!canType || (file.editing && !code)) return;
+    if (!code) file.startTyping();
+    if (preview) setMd("split");
     setView("file");
     focusCode();
   }
@@ -301,55 +194,6 @@ export function FileView({
     });
   }
 
-  function stopEdit() {
-    // Replace on a CSV/TSV edits it; left open, it would start editing again.
-    if (sheetEdit) find.setReplacing(false);
-    setSheetEdit(null);
-    setTextEdit(null);
-    setEditError(null);
-    // During a conflict the file is what the agent left, not what was read.
-    conflictActions.revert();
-    dropUndo();
-    setEditing(false);
-    if (onStopEditing) onStopEditing();
-  }
-
-  /** Writes what was typed; false when it could not. */
-  async function save(): Promise<boolean> {
-    const edit = sheetEdit ?? textEdit;
-    if (!edit) return true;
-    setSaving(true);
-    setEditError(null);
-    try {
-      const body = sheetEdit ? serializeDelimited(sheetEdit.table) : textEdit!.text;
-      const saved = await controller.client.request("files.write", { workspace_id: workspaceId, path, content: body, etag: edit.etag });
-      setSavedOnce(true);
-      savedMeanwhile(controller, workspaceId, path, edit.source, body);
-      if (sheetEdit) stopEdit();
-      else {
-        // Show what was saved at once; typing that went on during the save stays as edits on top of it.
-        setShown((s) => (s && "text" in s ? { text: { ...s.text, ...saved, content: body } } : s));
-        if (lastRead.current) lastRead.current = { ...lastRead.current, ...saved, content: body };
-        setTextEdit((e) => (e && e.text !== body ? { ...e, source: body, etag: saved.etag } : null));
-        if (code && typedRef.current?.text === body) setEditing(false);
-      }
-      void refresh();
-      return true;
-    } catch (e) {
-      if (e instanceof ZwiimClientError && e.code === "file_changed" && !sheetEdit) {
-        // Someone wrote it since: say so and ask, with what it is now.
-        if (!(await load.conflictFromDisk())) setEditError(errorMessage(e));
-      } else if (e instanceof ZwiimClientError && e.code === "file_changed") {
-        setEditError("This file changed on disk since you started editing. Revert to see the latest version.");
-      } else setEditError(errorMessage(e));
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
-  const onDisk = conflict?.theirs ?? read;
   const changes = useFileChanges({
     workspaceId,
     path,
@@ -368,11 +212,8 @@ export function FileView({
   // What agents changed here and is not kept yet, where the Host remembers it.
   const reviewing = useFileReview(workspaceId, path, { code, active, shown: view === "changes" || gone });
   const [ask, setAsk] = useState<Ask | null>(null);
-  const { comparing } = conflictActions;
-  const compareLines = useMemo(
-    () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
-    [comparing, conflict, textEdit],
-  );
+  const { comparing, theirs } = conflict;
+  const compareLines = useMemo(() => (comparing && theirs && typed ? lineDiff(theirs.content, typed.text) : null), [comparing, theirs, typed]);
   const agent = useAgentView({
     workspaceId,
     path,
@@ -381,7 +222,7 @@ export function FileView({
     driveTo,
     read,
     onDisk,
-    conflicted: !!conflict,
+    conflicted: !!theirs,
     missing: !!failure,
     unread: kind !== "text" || !!partial,
     reviewed: !!reviewing.review,
@@ -409,29 +250,26 @@ export function FileView({
     text,
     page: preview,
     comparison,
-    table: sheetEdit?.table ?? null,
+    table: sheet?.table ?? null,
     onShowText: showText,
-    onText: (next) => {
-      if (!read) return;
-      setReplaced(next);
-      edit(next);
-    },
-    onTable: (table) => setSheetEdit((e) => e && { ...e, table }),
+    onText: file.onReplaced,
+    onTable: file.onTable,
   });
   const { find } = search;
   // Replace works on the source, typed into: opening it leaves the rendered
   // Markdown and starts editing (a CSV/TSV says why it cannot, closing the row again).
   useEffect(() => {
-    if (!find.replacing || !replaceable) return;
-    if (markdown && md === "preview") setMd("source");
-    if (canType && !typing) setEditing(true);
+    if (!find.replacing || !file.replaceable) return;
+    if (preview) setMd("source");
+    if (canType && !typing) file.startTyping();
     if (code) showText();
-  }, [find.replacing, replaceable, markdown, md, canType, typing, code]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find.replacing, file.replaceable, preview, canType, typing, code]);
   const starting = useRef(false);
   useEffect(() => {
-    if (!find.replacing || !sheetEditable || sheetEdit || starting.current) return;
+    if (!find.replacing || !sheetEditable || sheet || starting.current) return;
     starting.current = true;
-    void startSheetEdit().then((ok) => {
+    void file.startSheet().then((ok) => {
       starting.current = false;
       if (!ok) find.setReplacing(false);
     });
@@ -440,18 +278,7 @@ export function FileView({
   /** Leave a comparison for the file's own text. */
   function showText() {
     setView("file");
-    conflictActions.setComparing(false);
-  }
-
-  /** Makes `next` the text; back to what was read, nothing is edited. */
-  function edit(next: string) {
-    if (!read) return;
-    // The Chat view opens on typing that is not saved.
-    if (code) setEditing(next !== (textEdit?.source ?? read.content));
-    setTextEdit((e) => {
-      const source = e?.source ?? read.content;
-      return next === source ? null : { source, etag: e?.etag ?? read.etag, text: next };
-    });
+    conflict.setComparing(false);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -467,7 +294,7 @@ export function FileView({
       return;
     }
     // ⌘E edits here; in a text field elsewhere it dictates.
-    if (matchesKey(e, shortcut("dictate").combo) && !sheetEdit && (code || !editing)) {
+    if (matchesKey(e, shortcut("dictate").combo) && !sheet && (code || !file.editing)) {
       e.preventDefault();
       // In the Editor it goes back too: between a file's text and its changes.
       if (code && view === "file" && changed) {
@@ -481,12 +308,12 @@ export function FileView({
 
   async function undo() {
     if (!agent.request || agent.request.undoing) return;
-    setEditError(null);
+    file.setError(null);
     try {
       await agent.request.undo();
       focusCode();
     } catch (e) {
-      setEditError(errorMessage(e));
+      file.setError(errorMessage(e));
     }
   }
 
@@ -501,9 +328,9 @@ export function FileView({
     saved: comparison ? !!over || !compareLines : !dirty,
     open: ask,
     setOpen: setAsk,
-    save: dirty && !sheetEdit ? save : null,
+    save: dirty && !sheet ? save : null,
     // Changes shows the file as it is on disk; the typing about to be saved moves its lines.
-    moved: (line) => (comparison && !compareLines && textEdit ? movedLine(toDoc(textEdit.source), toDoc(textEdit.text), line) : line),
+    moved: (line) => (comparison && !compareLines && typed ? movedLine(toDoc(typed.source), toDoc(typed.text), line) : line),
     focusCode,
   });
   const agentsWork = useHost((s) => !!reviewing.review && !!s.sessionsByWorkspace[workspaceId]?.some((x) => isSessionWorking(x)));
@@ -524,49 +351,33 @@ export function FileView({
     focusCode,
   });
 
-  const editable = (canType && canWrite) || sheetEditable;
+  const editable = canType || sheetEditable;
   // In the Editor typing is no mode to enter or leave: there is Save while there is something to save.
-  const inEdit = (typing && !code) || !!sheetEdit;
+  const inEdit = (typing && !code) || !!sheet;
   const canSave = inEdit || (code && dirty);
-  const lines = text === null ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-  const language = languageFor(path);
-  const saved = read?.content ?? null;
-  const indent = useMemo(() => {
-    if (!code || !saved) return null;
-    const unit = indentOf(saved, language);
-    return unit === "\t" ? "Tabs" : plural(unit.length, "space", "spaces");
-  }, [code, saved, language]);
-  const facts: string[] = [];
-  if (shown && "image" in shown) {
-    if (imageSize) facts.push(`${imageSize.w} × ${imageSize.h}`);
-    facts.push(sizeLabel(shown.bytes), (name.split(".").pop() ?? "").toUpperCase());
-  } else if (preview && text !== null) {
-    const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
-    facts.push(`${words} ${words === 1 ? "word" : "words"}`, "Markdown");
-  } else if (text !== null) {
-    facts.push(typing || code ? `Ln ${caret.line}, Col ${caret.col}` : `${lines} ${lines === 1 ? "line" : "lines"}`);
-    if (language) facts.push(language[0]!.toUpperCase() + language.slice(1));
-    if (code && indent) facts.push(indent);
-    if (read) facts.push(lineEnding(read.content) === "\r\n" ? "CRLF" : "LF");
-  }
-  const state = saving
-    ? "Saving…"
-    : dirty
-      ? "Edited · not saved"
-      : flash
-        ? `Updated · ${linesLabel(flash.lines)}`
-        : savedOnce
-          ? "Saved"
-          : inEdit
-            ? "Editing · no changes yet"
-            : null;
+  const status = useFileStatus({
+    path,
+    shown,
+    imageSize,
+    text,
+    saved: read?.content ?? null,
+    page: preview,
+    code,
+    caret: typing || code ? caret : null,
+    saving,
+    dirty,
+    flash: flash?.lines ?? null,
+    savedOnce: file.savedOnce,
+    inEdit,
+  });
   const changed = !given && (read || gone) ? changes.file : null;
   const differs = !inEdit && !over ? changed : null;
-  const codeBody = code ? { wrap, epoch, mine: text !== null && text === replaced } : null;
+  const codeBody = code ? { wrap, epoch: file.epoch, mine: file.mine } : null;
   // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
-  const beyond = code && large && canLoadAll && (openAt?.line ?? 0) > shownLines;
+  const beyond = code && !!large?.canLoadAll && (openAt?.line ?? 0) > large.shown;
   useEffect(() => {
-    if (beyond) setWholeLarge(true);
+    if (beyond) file.loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [beyond]);
   const here = !comparison || gone || openAt?.view === "changes" || openAt?.view === "same";
   // The lines that just changed, once what is drawn has them.
@@ -655,15 +466,11 @@ export function FileView({
       shown,
       failure,
       reloads,
-      opening,
-      onOpenElsewhere: () => void openElsewhere(),
+      opening: elsewhere.opening,
+      onOpenElsewhere: elsewhere.open,
       onError: onViewError,
       onPdf: search.onPdf,
-      sheet: sheetEdit && {
-        table: sheetEdit.table,
-        onChange: (table) => setSheetEdit((e) => e && { ...e, table }),
-        ...search.cells,
-      },
+      sheet: sheet && { table: sheet.table, onChange: file.onTable, ...search.cells },
       actual,
       onImageSize: setImageSize,
     });
@@ -686,12 +493,7 @@ export function FileView({
           flash: flash?.lines,
           matches: search.matches,
           current: search.current,
-          onChange: typing
-            ? (v) => {
-                setReplaced(null);
-                edit(eol === "\r\n" ? v.replace(/\n/g, "\r\n") : v);
-              }
-            : undefined,
+          onChange: typing ? file.onLines : undefined,
           onCaret: (line, col) => setCaret({ line, col }),
           goTo,
         }}
@@ -733,12 +535,12 @@ export function FileView({
         wrap={code && (comparison || (text !== null && !preview)) ? wrap : null}
         sideBySide={twoSided ? { on: layout === "split", narrow } : null}
         onFind={search.where ? () => find.show() : null}
-        save={canSave ? { dirty, saving, onSave: () => void save(), onRevert: stopEdit } : null}
+        save={canSave ? { dirty, saving, onSave: () => void save(), onRevert: file.stop } : null}
         onEdit={!canSave && editable && !typing ? startEdit : null}
         loading={loading}
-        opening={opening}
+        opening={elsewhere.opening}
         menu={{
-          onOpenElsewhere: () => void openElsewhere(),
+          onOpenElsewhere: elsewhere.open,
           onReload: () => void refresh(),
           onCopyPath: () => void navigator.clipboard?.writeText(path).catch(() => {}),
           onAddToChat: onAddToChat && (() => onAddToChat(path)),
@@ -767,27 +569,23 @@ export function FileView({
           onClose={() => dropRequest(controller, agent.request!.request)}
         />
       )}
-      {conflict && (
+      {theirs && (
         <ConflictBanner
           comparing={comparing}
-          onCompare={() => conflictActions.setComparing((c) => !c)}
-          onKeepMine={conflictActions.keepMine}
-          onUseTheirs={() => {
-            conflictActions.useTheirs();
-            dropUndo();
-            if (code) setEditing(false);
-          }}
+          onCompare={() => conflict.setComparing((c) => !c)}
+          onKeepMine={conflict.keepMine}
+          onUseTheirs={conflict.takeTheirs}
         />
       )}
       {(large || partial) && (
         <LargeFileBanner
-          size={partial ? partial.size : largeBytes}
-          lines={read ? totalLines : null}
-          shown={partial ? countLines(partial.text) : shownLines}
-          tooLong={large && !canLoadAll}
-          onLoadAll={large && canLoadAll ? () => setWholeLarge(true) : null}
-          opening={opening}
-          onOpenElsewhere={() => void openElsewhere()}
+          size={partial?.size ?? large!.bytes}
+          lines={large?.lines ?? null}
+          shown={partial ? countLines(partial.text) : large!.shown}
+          tooLong={!!large && !large.canLoadAll}
+          onLoadAll={large?.canLoadAll ? file.loadAll : null}
+          opening={elsewhere.opening}
+          onOpenElsewhere={elsewhere.open}
         />
       )}
       {find.open && search.where && (
@@ -795,18 +593,18 @@ export function FileView({
           find={find}
           count={search.count}
           note={search.where === "page" ? "Switch to Source to search this page." : undefined}
-          onReplace={(replaceable && (search.where === "text" || markdown)) || sheetEdit || sheetEditable ? search.replace : undefined}
+          onReplace={(file.replaceable && (search.where === "text" || markdown)) || sheet || sheetEditable ? search.replace : undefined}
           {...search.pdf}
         />
       )}
-      {editError && (
+      {file.error && (
         <p className="text-destructive px-4 pt-3 text-xs" role="alert">
-          {editError}
+          {file.error}
         </p>
       )}
-      {openError && (
+      {elsewhere.error && (
         <p className="text-destructive px-4 pt-3 text-xs" role="alert" data-testid="open-error">
-          {openError}
+          {elsewhere.error}
         </p>
       )}
       <div ref={content} data-file-body="" className="relative flex min-h-0 flex-1 flex-col" onKeyDown={reviewUi.onKeyDown}>
@@ -817,8 +615,8 @@ export function FileView({
       {reviewUi.bar}
       {(text !== null || (shown && "image" in shown)) &&
         (code
-          ? active && statusSlot && createPortal(<StatusFacts facts={facts} state={state} readOnly={readOnly && !preview} />, statusSlot)
-          : <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />)}
+          ? active && statusSlot && createPortal(<StatusFacts {...status} readOnly={readOnly && !preview} />, statusSlot)
+          : <StatusBar {...status} readOnly={readOnly && !preview} />)}
     </div>
   );
 }
