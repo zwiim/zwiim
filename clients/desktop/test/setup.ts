@@ -89,3 +89,22 @@ if (typeof window !== "undefined") {
   Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 }
+
+// jsdom draws nothing: Monaco (the Editor's code) paints its minimap and rulers on a canvas, and asks for these two.
+if (typeof window !== "undefined") {
+  const pen = new Proxy({} as Record<string | symbol, unknown>, {
+    get: (own, key) =>
+      key in own
+        ? own[key]
+        : key === "measureText"
+          ? (text: string) => ({ width: text.length * 8 })
+          : key === "createImageData" || key === "getImageData"
+            ? (...at: number[]) => ({ data: new Uint8ClampedArray(4 * (at.at(-2) || 1) * (at.at(-1) || 1)), width: at.at(-2), height: at.at(-1) })
+            : () => undefined,
+    set: (own, key, value) => Reflect.set(own, key, value),
+  });
+  HTMLCanvasElement.prototype.getContext = ((kind: string) => (kind === "2d" ? pen : null)) as never;
+  document.queryCommandSupported ??= () => false;
+  globalThis.CSS ??= {} as typeof CSS;
+  CSS.escape ??= (s) => s.replace(/[^\w-]/g, (c) => `\\${c}`);
+}

@@ -15,5 +15,5 @@ export default defineConfig({
     // File-type icons stay separate files, loaded as shown, not inlined into the bundle.
     assetsInlineLimit: (file) => (file.includes("material-icon-theme") ? false : undefined),
   },
-  test: { environment: "jsdom", include: ["test/**/*.test.{ts,tsx}"], setupFiles: ["test/setup.ts"] },
+  test: { environment: "jsdom", include: ["test/**/*.test.{ts,tsx}"], setupFiles: ["test/setup.ts"], server: { deps: { inline: [/monaco-editor/] } } },
 });
