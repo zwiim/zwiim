@@ -60,13 +60,14 @@ export function ReviewBar({
   const file = files[n];
 
   const cannot = online ? null : NOT_CONNECTED;
-  const whole: ReviewTarget = { file: path, ...(seen && { seen }) };
+  const whole: ReviewTarget | null = seen ? { file: path, seen } : null;
   const all: ReviewTarget = { list_id: review.listId };
   const count = plural(files.length, "file", "files");
   const undoFile = (target: ReviewTarget) => void decide(controller, workspaceId, "undo", target, "the file", { label: path, text: `I undid all your changes in \`${path}\`.` });
-  const button = (label: string, why: string | null, run: () => void, variant: "ghost" | "secondary" = "ghost") => {
+  /** Without a `run` there is nothing to do yet. */
+  const button = (label: string, why: string | null, run: (() => void) | null, variant: "ghost" | "secondary" = "ghost") => {
     const el = (
-      <Button size="xs" variant={variant} className="shrink-0 aria-disabled:opacity-50" aria-disabled={!!why || busy || undefined} onClick={() => !why && !busy && run()}>
+      <Button size="xs" variant={variant} className="shrink-0 aria-disabled:opacity-50" aria-disabled={!!why || busy || !run || undefined} onClick={() => !why && !busy && run?.()}>
         {label}
       </Button>
     );
@@ -97,8 +98,8 @@ export function ReviewBar({
       {said?.undone && onTellWhy && button(TELL_WHY, null, () => onTellWhy(said.undone!))}
       {file && (
         <>
-          {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), () => (file.yours ? setAsking({ what: "file", target: whole, files: 1 }) : undoFile(whole)))}
-          {button("Keep file", cannot, () => void decide(controller, workspaceId, "keep", whole, "the file"), "secondary")}
+          {button("Undo file", cannot ?? (unsaved ? SAVE_FIRST : null), whole && (() => (file.yours ? setAsking({ what: "file", target: whole, files: 1 }) : undoFile(whole))))}
+          {button("Keep file", cannot, whole && (() => void decide(controller, workspaceId, "keep", whole, "the file")), "secondary")}
         </>
       )}
       {next && next.path !== path && (

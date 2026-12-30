@@ -8,7 +8,7 @@ import { CHANGES_LABEL, EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import type { ExplorerSection } from "@/lib/prefs";
 import { EXPLORER } from "@/lib/shell";
 import { cn, plural } from "@/lib/utils";
-import type { OpenDoc } from "../center/tabs";
+import type { OpenAt, OpenDoc } from "../center/tabs";
 import { DiffPanel } from "../DiffPanel";
 import { FilesPanel } from "../FilesPanel";
 import { focusArea } from "./areas";
@@ -24,6 +24,7 @@ export interface OpenFrom {
   diff?: DiffRequest;
   view?: "changes";
   line?: number;
+  change?: OpenAt["change"];
 }
 
 // How tall the changes are for `n` files: their rows and what stands over them, up to a share of the column.

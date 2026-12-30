@@ -8,6 +8,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import type { OpenAt } from "../../center/tabs";
 import type { Drive, Picked } from "./attach";
 import { linesName, linesText, reference, type Lines } from "./lines";
 import { letLinesGo, setAsking, setSelected } from "./selection";
@@ -56,8 +57,8 @@ export interface DriveTo {
   onAsked(): void;
   /** Show another file of the worktree, in its changes. */
   onOpen(path: string): void;
-  /** The person goes on to another file to review. */
-  onReview(path: string): void;
+  /** The person goes on to another file to review, at a change of it when they stepped there. */
+  onReview(path: string, change?: OpenAt["change"]): void;
   /** The proposal (its request) drawn in place of the file on screen; null when it is not. */
   onProposal(requestId: string | null): void;
   /** Goes up when the card asks to show it, over typing too. */

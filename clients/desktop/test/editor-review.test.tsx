@@ -699,6 +699,51 @@ describe("the review bar", () => {
     c.dispose();
   });
 
+  it("steps back into a file at its last change, and on into one at its first, wherever they were left", async () => {
+    const { c } = await review();
+    await click(inBar("File 1 of 2, next file"));
+    await click(inBar("Previous change"));
+    expect(bar().textContent).toContain("Change 3 of 3");
+    expect(caretLine()).toBe("line 28");
+    await click(inBar("Next change"));
+    // Left at its end, by hand.
+    const b = codeView("Changes to b.txt");
+    act(() => b.dispatch({ selection: { anchor: b.state.doc.length } }));
+    await click(inBar("Previous change"));
+    await click(inBar("Next change"));
+    expect(caretLine("Changes to b.txt")).toBe("line 5");
+    c.dispose();
+  });
+
+  it("steps back into a file not opened yet at its last change", async () => {
+    const { c } = await review({ open: false });
+    await click(within(screen.getByTestId("review-list")).getByRole("button", { name: /b\.txt/ }));
+    act(() => codeView("Changes to b.txt").focus());
+    await press({ key: "k" });
+    expect(bar().textContent).toContain("Change 3 of 3");
+    expect(caretLine()).toBe("line 28");
+    c.dispose();
+  });
+
+  it("decides on a file only once it has been read", async () => {
+    const { t, c } = await review();
+    const read = t.handlers["review.file"]!;
+    let answer = () => {};
+    t.handlers["review.file"] = (p) => new Promise((done) => (answer = () => done(read(p))));
+    await click(button("Keep, change 1 of 3"));
+    for (const name of ["Keep file", "Undo file"]) {
+      expect(inBar(name).getAttribute("aria-disabled")).toBe("true");
+      await click(inBar(name));
+    }
+    expect(params(t, "review.keep")).toHaveLength(1);
+    expect(params(t, "review.undo")).toEqual([]);
+    await act(async () => answer());
+    await tick();
+    await click(inBar("Keep file"));
+    expect(params(t, "review.keep")[1]).toMatchObject({ file: "a.txt", seen: { kept_id: expect.any(String), now_id: expect.any(String) } });
+    c.dispose();
+  });
+
   it("keeps a file, then undoes the rest", async () => {
     const { t, c, host } = await review();
     await click(inBar("Keep file"));

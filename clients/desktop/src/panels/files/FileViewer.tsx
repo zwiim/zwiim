@@ -694,7 +694,8 @@ export function FileView({
     drive: driveTo?.sessionId ? drive : null,
     to: driveTo,
     onAsk: setAsk,
-    onFile: (next) => driveTo?.onReview(next),
+    asked: openAt,
+    onFile: (next, change) => driveTo?.onReview(next, change),
     focusCode,
   });
 

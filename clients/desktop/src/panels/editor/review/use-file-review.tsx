@@ -5,6 +5,7 @@ import { fullFile, type FileLine, type ReviewChange, type ReviewTarget } from "@
 import { useController, useHost, useOnline } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { openReasons, rememberOpenReasons } from "@/lib/prefs";
+import type { OpenAt } from "../../center/tabs";
 import { focusArea } from "../areas";
 import { sameLines } from "../code/rows";
 import type { Drive } from "../drive/attach";
@@ -66,6 +67,7 @@ export function useReviewUi({
   drive,
   to,
   onAsk,
+  asked: askedAt,
   onFile,
   focusCode,
 }: {
@@ -83,7 +85,9 @@ export function useReviewUi({
   /** The session to ask, and to tell. */
   to: DriveTo | null;
   onAsk(ask: Ask): void;
-  onFile(path: string): void;
+  /** Where the file was asked to open. */
+  asked: OpenAt | undefined;
+  onFile(path: string, change?: OpenAt["change"]): void;
   focusCode(): void;
 }): { marks: Marks | null; rows: ReactNode; bar: ReactNode; onKeyDown(e: KeyboardEvent): void } {
   const controller = useController();
@@ -152,6 +156,17 @@ export function useReviewUi({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail, fresh]);
 
+  // Stepped to from another file: its first change, or its last, wherever it was left.
+  const landed = useRef<number | null>(null);
+  useEffect(() => {
+    if (!askedAt?.change || !n || landed.current === askedAt.n) return;
+    landed.current = askedAt.n;
+    const k = askedAt.change === "last" ? n - 1 : 0;
+    openFor(k);
+    handle.current?.go(k);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedAt, n]);
+
   /** Change `k` as lines to speak of. */
   const linesOf = (k: number): Lines => {
     const [start, size] = changes![k]!.new;
@@ -184,7 +199,7 @@ export function useReviewUi({
     }
     const i = files.findIndex((f) => f.path === path);
     const to = files[i + by];
-    if (i >= 0 && to) onFile(to.path);
+    if (i >= 0 && to) onFile(to.path, by > 0 ? "first" : "last");
   };
 
   const agents = useHost((s) => s.agents);

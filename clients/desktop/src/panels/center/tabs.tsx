@@ -32,6 +32,8 @@ export interface OpenDoc {
 export interface OpenAt {
   view?: "file" | "changes" | "same";
   line?: number;
+  /** Which of the changes left to review, for one stepped to from another file. */
+  change?: "first" | "last";
   n: number;
 }
 

@@ -846,8 +846,8 @@ export function Workbench({
   const opens = useRef(0);
   /** Open a file from the Editor: in its changes or at a line, when asked. A drawer it was picked in is done with. */
   function openInEditor(path: string, from: OpenFrom = {}, byHand = true) {
-    const { diff, view, line } = from;
-    const key = openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, n: ++opens.current } : undefined });
+    const { diff, view, line, change } = from;
+    const key = openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, change, n: ++opens.current } : undefined });
     if (!explorerDrawer || !byHand) return key;
     center.current?.focus();
     setExplorerDrawer(false);
@@ -1764,7 +1764,7 @@ export function Workbench({
                         follow={editing && following && working}
                         statusSlot={statusSlot}
                         onDirty={onDirty}
-                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, agent: agentName, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path) => openInEditor(path, { view: "changes" }), onProposal: setDrawnProposal, showAsked } : null}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, agent: agentName, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path, change) => openInEditor(path, { view: "changes", change }), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;

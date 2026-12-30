@@ -1314,8 +1314,9 @@ worktree that is archived, or a read-only repository root, has no Editor.
     file (filled), the next file, and in `⋯` Keep all, Undo all and All changes. With no file open, the code's place offers the first
     file to review.
     J and K step, Y keeps, N undoes, A asks, only where nothing is typed and never under an approval. What is one way out asks
-    first: Undo all, and an undo where the person's own lines are among the agent's. The commit sheet says
-    what is left in a file, and leaves it unticked for someone who keeps and undoes.
+    first: Undo all, and an undo where the person's own lines are among the agent's. K from a file's first change goes to the
+    last of the file before. The commit sheet says what is left in a file, and leaves it unticked: always in the Editor, in the Chat
+    view for someone who keeps and undoes.
 18. **Why.** Off until **Explain each change** is turned on (Settings, Agents & models, Review), since it costs tokens on every turn that
     changes files; off, a row has neither words nor Ask why. Where the agent said what a change does, that line stands in its row in place of `Change 2 of 6`. A chevron before it (W) opens the
     row to the rest: **Claude Code says**, with Why, Instead of and Look at, each only when there is something in it; and apart from
