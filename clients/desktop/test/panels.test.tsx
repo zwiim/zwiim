@@ -129,6 +129,38 @@ describe("git panel", () => {
     expect(ticked()).toEqual([true, true]);
   });
 
+  it("leaves out what is still to review in the Editor before anything was decided, and while the form is open", async () => {
+    const t = new FakeTransport();
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    let left = [{ path: "a.txt", changes: 2, ...change }, { path: "b.txt", changes: 1, ...change }];
+    t.handlers["workspace.list"] = () => [W1];
+    t.handlers["review.list"] = () => ({ list_id: String(left.length), files: left, truncated: false });
+    t.handlers["review.keep"] = () => {
+      left = left.slice(0, 1);
+      return { put_back: "x" };
+    };
+    t.handlers["git.status"] = () => ["a.txt", "b.txt", "c.txt"].map((file) => ({ status: "M", file }));
+    t.handlers["git.log"] = () => log();
+    const c = await mount(t, <GitPanel workspace={W1} editor />);
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 3 files" }));
+    const ticked = () => (within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1) as HTMLInputElement[]).map((b) => b.checked);
+    expect(ticked()).toEqual([false, false, true]);
+    await act(async () => void (await decide(c, "w1", "keep", { file: "b.txt" }, "the file")));
+    await tick();
+    expect(ticked()).toEqual([false, true, true]);
+    // The next commit leaves it out again.
+    t.handlers["git.commit"] = () => {
+      t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+      return { committed_files: 2 };
+    };
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "some" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Commit/ }));
+    await tick();
+    expect(t.calls.find((x) => x.op === "git.commit")!.params).toMatchObject({ files: ["b.txt", "c.txt"] });
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
+    expect(ticked()).toEqual([false]);
+  });
+
   it("commits with ⌘↵ and keeps a draft when the sheet closes", async () => {
     const t = new FakeTransport();
     t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];

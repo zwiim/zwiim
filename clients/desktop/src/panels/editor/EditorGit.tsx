@@ -24,6 +24,7 @@ export function EditorGit({ workspace, active, onOpenFile }: { workspace: Worksp
       <div ref={graph} className={cn("absolute inset-0", reviewing && "invisible")} inert={reviewing}>
         <GitPanel
           workspace={workspace}
+          editor
           wide
           onOpenDiff={(path, commit) => {
             setFocus((f) => ({ path, commit, n: (f?.n ?? 0) + 1 }));
