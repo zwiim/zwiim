@@ -330,6 +330,9 @@ function Changes({ monaco, path, lines, layout, label, wrap, place, matches, cur
     if (put.current !== sides) {
       put.current = sides;
       asked.current = null;
+      const pane = chosen.current ?? last();
+      // The caret is at lines that went from the end of the file: none of it stands for them.
+      const ended = !!spot.current && linesBefore(last().at, spot.current.i) >= last().at.length;
       quietly(() => {
         let changed = false;
         panes.current.forEach((pane, k) => {
@@ -342,9 +345,11 @@ function Changes({ monaco, path, lines, layout, label, wrap, place, matches, cur
           compareAs(diff.current.getModel()!.modified, sides.changes);
         }
       });
-      const { on, at } = last();
-      const { lineNumber, column } = on.getPosition()!;
-      settle(at[lineNumber - 1] ?? 0, column, undefined);
+      const { lineNumber, column } = pane.on.getPosition()!;
+      const end = stretches(lines).at(-1);
+      if (ended && end && linesBefore(last().at, end[0]) >= last().at.length) settle(end[0], 1, undefined);
+      else settle(pane.at[lineNumber - 1] ?? 0, column, undefined);
+      pane.drive?.selected();
       pick(false);
     }
     panes.current.forEach(({ on }, k) => on.updateOptions({ lineNumbers: numbers(sides.texts[k]!, eras[k]!) }));

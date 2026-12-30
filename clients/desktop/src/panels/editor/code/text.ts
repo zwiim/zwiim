@@ -9,6 +9,9 @@ export function toDoc(raw: string): string {
   return raw.replace(/\r\n/g, "\n");
 }
 
+/** A line's text as Monaco can hold it: it would begin a new line at a "\r", so one inside the line is drawn as a sign. */
+export const oneLine = (line: string): string => line.replace(/\r$/, "").replace(/\r/g, "␍");
+
 /** Matches found in `raw`, in order, as offsets into `toDoc(raw)`. */
 export function toDocOffsets(raw: string, matches: readonly FindMatch[]): readonly FindMatch[] {
   if (!matches.length || !raw.includes("\r\n")) return matches;

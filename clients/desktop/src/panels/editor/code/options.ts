@@ -1,13 +1,15 @@
 // How every code editor in the Editor is set up: the typed file, and both sides of its changes.
 
 import type { editor } from "monaco-editor/editor/editor.api.js";
-import { codeLigatures, onPrefsChange } from "@/lib/prefs";
+import { codeLigatures } from "@/lib/prefs";
 import type { Monaco } from "./monaco";
 import { giveKeysBack } from "./app-keys";
 import { startColors } from "./coloring";
 
 /** The marks a code editor's own element carries: whose keys are the code's (`data-code`). */
 export const CODE = "data-code";
+/** What the code itself is typed into, or read with: Monaco's boxes are inside its element too. */
+export const CODE_INPUT = ".inputarea, .native-edit-context";
 
 let ready = false;
 /** What is Monaco's as a whole, once: the app's colors and keys, and its font once that has loaded. */
@@ -16,9 +18,18 @@ export function setUp(monaco: Monaco): void {
   ready = true;
   startColors(monaco);
   giveKeysBack(monaco);
-  onPrefsChange(() => monaco.editor.getEditors().forEach((e) => e.updateOptions({ fontLigatures: codeLigatures() })));
-  // Measured before the font is there, the caret would stand beside the letters.
-  void document.fonts?.load(`${FONT_PX}px ${fontFamily()}`).then(() => monaco.editor.remeasureFonts(), () => {});
+  let drawn = "";
+  const useFont = () => {
+    const font = { fontFamily: fontFamily(), fontLigatures: codeLigatures() };
+    if (JSON.stringify(font) === drawn) return;
+    drawn = JSON.stringify(font);
+    for (const e of monaco.editor.getEditors()) e.updateOptions(font);
+    // Measured before the font is there, the caret would stand beside the letters.
+    void document.fonts?.load(`${FONT_PX}px ${font.fontFamily}`).then(() => monaco.editor.remeasureFonts(), () => {});
+  };
+  useFont();
+  // The settings for both are put on the page.
+  new MutationObserver(useFont).observe(document.documentElement, { attributes: true });
 }
 
 const page = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -30,8 +41,9 @@ const fontFamily = () => page("--font-mono") || "monospace";
 export function codeOptions({ label, typed, wrap }: { label: string; typed: boolean; wrap: boolean }): editor.IEditorOptions & editor.IGlobalEditorOptions {
   return {
     ariaLabel: label,
-    // What is on screen is what a screen reader reads, whether or not Monaco can tell that there is one.
-    accessibilitySupport: "on",
+    // A screen reader has the lines at the caret either way. "on" would also measure every line on the page to wrap it, which
+    // stops the window for seconds in a long file.
+    accessibilitySupport: "auto",
     readOnly: !typed,
     domReadOnly: !typed,
     wordWrap: wrap ? "on" : "off",

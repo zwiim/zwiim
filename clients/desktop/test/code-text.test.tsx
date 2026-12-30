@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createRef, type ComponentProps } from "react";
+import { createRef, StrictMode, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { platform } from "@/lib/platform";
 import { SHORTCUTS } from "@/lib/shortcuts";
@@ -8,6 +8,7 @@ import { indentOf } from "@/panels/editor/code/text";
 import type { Place } from "@/panels/files/place";
 import { loadMonaco } from "@/panels/editor/code/monaco";
 import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, focusCode, marked, typeCode, undoCode } from "./code";
+import { KEY_CODES } from "./key-codes";
 
 afterEach(cleanup);
 
@@ -30,8 +31,6 @@ function show(over: Partial<Props>) {
   const { rerender, unmount } = render(<CodeText {...props} />);
   return { set: (next: Partial<Props>) => rerender(<CodeText {...(props = { ...props, ...next })} />), unmount };
 }
-/** What browsers number the keys that are not their own letter. */
-const KEY_CODES: Record<string, number> = { "`": 192, ".": 190, ",": 188, "-": 189, "=": 187, "+": 187, "/": 191, "[": 219, "]": 221, ArrowUp: 38, ArrowDown: 40, Tab: 9, F6: 117 };
 const undoes = () => undoCode(NAME);
 const key = (init: KeyboardEventInit) => {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
@@ -235,6 +234,50 @@ describe("typing in the code surface", () => {
     show({ text: "one\n", onChange: undefined });
     focusCode(NAME);
     expect(slash().defaultPrevented).toBe(false);
+  });
+
+  it("stands on the same line of a text that changed while it was away, and says so", () => {
+    const place = createRef<Place>() as Props["place"];
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}\n`).join("");
+    const s = show({ text, place });
+    caretTo(NAME, 20);
+    s.unmount();
+    // Drawn another way meanwhile, the place moved with the text.
+    place.current = { ...place.current!, line: 23, top: 0 };
+    const onCaret = vi.fn();
+    show({ text: `a\nb\nc\n${text}`, place, onCaret });
+    expect(codeLines(NAME)[caretOf(NAME).line - 1]).toBe("line 20");
+    expect(place.current.line).toBe(23);
+  });
+
+  it("says where the caret is once the agent wrote above it", () => {
+    const onCaret = vi.fn();
+    const s = show({ text: "one\ntwo\n", onCaret });
+    caretTo(NAME, 2, 2);
+    s.set({ text: "zero\none\ntwo\n" });
+    expect(onCaret).toHaveBeenLastCalledWith(3, 2);
+  });
+
+  it("draws its marks where React mounts it twice, as it does while the app is developed", () => {
+    render(
+      <StrictMode>
+        <CodeText {...base({ text: "one\ntwo\n", matches: [{ start: 0, end: 3 }], changes: { added: new Set([1]), removedBefore: new Set() }, bars: true })} />
+      </StrictMode>,
+    );
+    expect(marked(NAME, "code-match")).toHaveLength(1);
+    expect(marked(NAME, "code-changed")).toHaveLength(1);
+  });
+
+  it("takes a new code font at once", async () => {
+    show({ text: "one\n" });
+    document.documentElement.style.setProperty("--font-mono", "Courier");
+    await vi.waitFor(() => expect(codeEditor(NAME).getRawOptions().fontFamily).toBe("Courier"));
+    document.documentElement.style.removeProperty("--font-mono");
+  });
+
+  it("shows a lone carriage return in its line, where a file is read", () => {
+    show({ text: "a\rb\nc", onChange: undefined });
+    expect(codeLines(NAME)).toEqual(["a␍b", "c"]);
   });
 
   it("makes no editor for a file that is gone before Monaco has loaded", async () => {

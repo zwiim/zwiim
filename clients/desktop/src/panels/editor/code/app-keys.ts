@@ -4,8 +4,8 @@ import { platform } from "@/lib/platform";
 import { SHORTCUTS } from "@/lib/shortcuts";
 import type { Monaco } from "./monaco";
 
-/** Not in the table: the app's find and replace, and Monaco's list of commands, which the app has its own of. */
-const MORE = ["Mod+F", "Mod+Alt+F", "Mod+H", "F1"];
+/** Not the app's everywhere: its find and replace, the switch of Changes and Edit, and what Monaco's own find and list of commands go by. */
+const MORE = ["Mod+F", "Mod+Alt+F", "Mod+H", "Mod+E", "Mod+G", "Mod+Shift+G", "F3", "Shift+F3", "F1"];
 /** Typed in, the code has these for itself, as people know them from other editors. */
 const TYPED: Record<string, true> = { "Mod+/": true };
 

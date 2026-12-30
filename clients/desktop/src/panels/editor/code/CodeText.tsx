@@ -11,7 +11,7 @@ import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
 import type { CodeEditor, Monaco } from "./monaco";
 import { CODE, codeOptions, minimap } from "./options";
 import { putText, textIn } from "./put";
-import { indentOf, tabOf, toDoc, toDocOffsets } from "./text";
+import { indentOf, oneLine, tabOf, toDoc, toDocOffsets } from "./text";
 import { useOverview } from "./use-overview";
 import { WithMonaco } from "./WithMonaco";
 
@@ -50,13 +50,20 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
   const onCode = useRef<OnCode | null>(null);
   const typed = !!onChange;
   const mark = text.startsWith(BOM) ? BOM : "";
-  const doc = useMemo(() => toDoc(text.slice(mark.length)), [text, mark]);
+  // A file with a "\r" inside a line is only read: typed in, it would lose it.
+  const doc = useMemo(() => {
+    const lines = toDoc(text.slice(mark.length));
+    return lines.includes("\r") ? lines.split("\n").map(oneLine).join("\n") : lines;
+  }, [text, mark]);
   const calls = useRef({ onChange, onCaret, drive, mark });
   calls.current = { onChange, onCaret, drive, mark };
   const lang = path ? languageFor(path) : null;
   // The file's own, as it was opened: typing does not change it.
   const indent = useMemo(() => indentOf(doc, lang), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const small = useOverview(doc);
+  /** Marks that stay with their text as it changes, until they are drawn again. */
+  const lineMarks = useRef<editor.IEditorDecorationsCollection | null>(null);
+  const findMarks = useRef<editor.IEditorDecorationsCollection | null>(null);
   /** The text is being changed from outside, not typed. */
   const outside = useRef(false);
 
@@ -76,7 +83,11 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     outside.current = true;
     const changed = putText(monaco, e, next, true);
     outside.current = false;
-    if (changed) pick(false);
+    if (!changed) return;
+    const { lineNumber, column } = e.getPosition()!;
+    calls.current.onCaret?.(lineNumber, column);
+    onCode.current?.selected();
+    pick(false);
   };
   const fresh = () => {
     const model = monaco.editor.createModel(doc, languageOf(monaco, path ?? ""));
@@ -98,9 +109,11 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     if (drive) onCode.current = driveOn(monaco, e, box.current!, drive, () => pick(false));
 
     if (at) {
+      // The place is one in the text as it is now.
+      put(e, doc);
       const position = model.validatePosition({ lineNumber: at.line, column: at.column });
       e.setPosition(position);
-      put(e, doc);
+      calls.current.onCaret?.(position.lineNumber, position.column);
       if (at.top) e.setScrollTop(e.getTopForLineNumber(at.top), monaco.editor.ScrollType.Immediate);
       else e.revealLineInCenter(position.lineNumber, monaco.editor.ScrollType.Immediate);
     }
@@ -128,6 +141,8 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
       onCode.current?.dispose();
       onCode.current = null;
       code.current = null;
+      lineMarks.current = null;
+      findMarks.current = null;
       // The text is the viewer's to dispose of: what was typed can be taken back when the file is drawn again.
       e.dispose();
     };
@@ -158,8 +173,6 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
   const open = !!drive?.open;
   useLayoutEffect(() => onCode.current?.setOpen(open), [open]);
 
-  /** Marks that stay with their text as it changes, until they are drawn again. */
-  const lineMarks = useRef<editor.IEditorDecorationsCollection | null>(null);
   useLayoutEffect(() => {
     lineMarks.current ??= code.current!.createDecorationsCollection();
     lineMarks.current.set(looksOf(monaco, code.current!.getModel()!.getLineCount(), changes, bars, flash));
@@ -170,7 +183,6 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     const off = mark.length;
     return toDocOffsets(text, matches ?? []).map((m) => ({ ...m, start: m.start - off, end: m.end - off }));
   }, [text, matches, mark]);
-  const findMarks = useRef<editor.IEditorDecorationsCollection | null>(null);
   useEffect(() => {
     const e = code.current!;
     const model = e.getModel()!;

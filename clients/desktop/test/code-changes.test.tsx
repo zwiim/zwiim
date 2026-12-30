@@ -5,9 +5,9 @@ import { createRef, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodeChanges } from "@/panels/editor/code/CodeChanges";
 import { loadMonaco } from "@/panels/editor/code/monaco";
-import { ROW } from "@/panels/editor/review/marks";
+import { ROW, type Handle } from "@/panels/editor/review/marks";
 import type { Place } from "@/panels/files/place";
-import { caretOf, caretTo, codeEditor, codeInput, codeLines, drawNow, focusCode, marked } from "./code";
+import { caretOf, caretTo, codeEditor, codeInput, codeLines, drawnLines, drawNow, focusCode, marked } from "./code";
 import { diff, kept } from "./diff-lines";
 
 afterEach(cleanup);
@@ -96,6 +96,30 @@ describe("a file's changes in one column", () => {
     expect(s.place.current?.line).toBe(22);
   });
 
+  it("keeps the box under its lines when the agent writes above them, and when it grows after", async () => {
+    let tall = 40;
+    let grown = () => {};
+    vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { grown = run; } observe() {} unobserve() {} disconnect() {} });
+    const box = document.createElement("div");
+    box.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
+    const drive = { wanted: { current: false }, bar: document.createElement("div"), box, open: false, onPick: vi.fn(), onDrawn: vi.fn() };
+    const s = await show(diff(" a", " b", "+c", " d"), { drive });
+    caretTo(NAME, 3);
+    await s.set({ drive: { ...drive, open: true } });
+    act(() => grown());
+    await s.set({ lines: diff("+x", "+y", " a", " b", "+c", " d") });
+    tall = 60;
+    act(() => grown());
+    const code = codeEditor(NAME);
+    expect(code.getTopForLineNumber(6) - code.getBottomForLineNumber(5)).toBe(60);
+    vi.unstubAllGlobals();
+  });
+
+  it("draws lines with Windows endings and lone carriage returns as one line each", async () => {
+    await show(diff(" a\r", "-b\r", "+b\rc", " d\r"));
+    expect(codeLines(NAME)).toEqual(["a", "b␍c", "d"]);
+  });
+
   it("is one editor and two texts however often its lines change, and none once it is gone", async () => {
     const monaco = await loadMonaco();
     const [editors, models] = [monaco.editor.getEditors().length, monaco.editor.getModels().length];
@@ -179,6 +203,12 @@ describe("a file's changes side by side", () => {
     expect(numbers(NOW)).toEqual(["28", "29", "30", "31", "32", "33", "34", "35"]);
   });
 
+  it.each(EDGES)("draws what changed in one column too: %s", async (_, lines, want) => {
+    await show(lines);
+    expect(drawnLines(NAME)).toEqual(lines.map((l) => l.text));
+    expect(marked(NAME, "line-insert.cdr").length).toBe(want.filter((w) => w[0] === "+").length);
+  });
+
   it.each(EDGES)("tints only what changed: %s", async (_, lines, want) => {
     await show(lines, { layout: "split" });
     expect(marked(BEFORE, "line-delete.cdr").length).toBe(want.filter((w) => w[0] === "-").length);
@@ -225,6 +255,30 @@ describe("the rows over changes", () => {
     await show(lines, { layout, marks });
     return marks.els;
   }
+
+  it.each(["unified", "split"] as const)("stay over their own changes when the agent writes above them: %s", async (layout) => {
+    const marks = { els: [0, 1].map(() => document.createElement("div")), onAt: vi.fn(), onPast: vi.fn(), handle: { current: null }, room: null };
+    const s = await show(diff(" a", " b", "+P", " c", "+Q", " d", " e", " f"), { layout, marks });
+    // Three now: the second stands where the first stood, two lines further down.
+    const more = { ...marks, els: [...marks.els, document.createElement("div")] };
+    await s.set({ lines: diff("+x", "+y", " a", " b", "+P", " c", "+Q", " d", " e", " f"), marks: more });
+    const name = layout === "split" ? NOW : NAME;
+    const now = codeEditor(name);
+    const line = now.getBottomForLineNumber(1) - now.getTopForLineNumber(1);
+    const over = codeLines(name).map((_, i) => (i ? now.getTopForLineNumber(i + 1) - now.getBottomForLineNumber(i) : now.getTopForLineNumber(1)));
+    expect(line).toBeGreaterThan(0);
+    // One row over each of x, P and Q, and none anywhere else.
+    expect(over).toEqual([ROW, 0, 0, 0, ROW, 0, ROW, 0, 0, 0]);
+  });
+
+  it("keep a removal at the end the current one when the agent writes elsewhere", async () => {
+    const marks = { els: [0, 1].map(() => document.createElement("div")), onAt: vi.fn(), onPast: vi.fn(), handle: { current: null as Handle | null }, room: null };
+    const s = await show(diff("+a", " b", " c", "-z"), { marks });
+    act(() => marks.handle.current!.go(1));
+    expect(marks.onAt).toHaveBeenLastCalledWith(1);
+    await s.set({ lines: diff("+a", "+a2", " b", " c", "-z") });
+    expect(marks.onAt).toHaveBeenLastCalledWith(1);
+  });
 
   it.each(["unified", "split"] as const)("stand on the side of the file now, each before its change's lines: %s", async (layout) => {
     const els = await rowsOver(diff("-a", "-b", " c", " d", "-e", "+f"), layout);

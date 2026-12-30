@@ -59,7 +59,7 @@ export function putBetween(on: CodeEditor, { afterLine, el, height, ordinal, onT
   if (el) sized?.observe(el);
   return {
     move(line) {
-      if (zone.afterLineNumber === line) return;
+      // Said again even when it is the same: Monaco moves it with the lines put in above it, and does not tell.
       zone.afterLineNumber = line;
       change((zones) => zones.layoutZone(id));
     },

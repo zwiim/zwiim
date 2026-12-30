@@ -5,6 +5,7 @@ import type { FileLine } from "@zwiim/sdk";
 import type { Range } from "@/panels/diff/word-diff";
 import { stretches } from "../review/marks";
 import type { LineChange } from "./monaco";
+import { oneLine } from "./text";
 
 /** One text drawn of a comparison. */
 export interface Side {
@@ -15,7 +16,7 @@ export interface Side {
 
 const sideOf = (lines: readonly FileLine[], has: (l: FileLine) => boolean): Side => {
   const at = lines.flatMap((l, i) => (has(l) ? [i] : []));
-  return { text: at.map((i) => lines[i]!.text).join("\n"), at };
+  return { text: at.map((i) => oneLine(lines[i]!.text)).join("\n"), at };
 };
 
 /** Every line, in one text. */

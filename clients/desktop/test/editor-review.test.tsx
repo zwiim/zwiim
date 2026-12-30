@@ -190,6 +190,17 @@ describe("each change to review", () => {
     c.dispose();
   });
 
+  it("takes no letter typed in a box of the code editor's own as a decision", async () => {
+    const { t, c } = await review();
+    focusCode(CHANGES);
+    act(() => codeEditor(CHANGES).trigger("test", "actions.find", null));
+    const find = await screen.findByRole("textbox", { name: "Find", hidden: true });
+    for (const key of ["n", "y"]) fireEvent.keyDown(find, { key });
+    await tick();
+    expect([params(t, "review.undo"), params(t, "review.keep")]).toEqual([[], []]);
+    c.dispose();
+  });
+
   it("asks first when the person's own edits are among them", async () => {
     const { t, c } = await review({ yours: true });
     await click(button("Undo, change 1 of 3"));
