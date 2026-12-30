@@ -14,7 +14,7 @@ import {
   type DelimitedTable,
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
-import { fullFile, hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
+import { hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { SPLIT_ROOM } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
@@ -27,10 +27,9 @@ import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
-import { lineChanges } from "../DiffPanel";
 import { indentOf, toDoc } from "../editor/code/text";
 import { focusOn } from "../editor/code/focus";
-import { hasSides, sameLines } from "../editor/code/rows";
+import { hasSides } from "../editor/code/rows";
 import { movedLine } from "../editor/drive/merge";
 import { besides, fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
 import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
@@ -41,7 +40,7 @@ import { DriveStrip, ProposalStrip, RequestStrip, type Look } from "../editor/dr
 import { dropRequest, savedMeanwhile, undoRequest, useEditRequest, without } from "../editor/drive/requests";
 import { ConflictBanner, useConflict } from "./conflict";
 import type { Place } from "./place";
-import { carryChanges, lineEnding, type LineChanges } from "./FileText";
+import { lineEnding } from "./FileText";
 import { lineDiff } from "./line-diff";
 import {
   countLines,
@@ -52,6 +51,7 @@ import {
   useFileLoad,
   type Typed,
 } from "./use-file-load";
+import { useFileChanges, type GivenChanges } from "./use-file-changes";
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 import { useWriting, writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
@@ -119,7 +119,7 @@ export function FileView({
   path: string;
   active?: boolean;
   /** Lines changed against a base, for the text `text` (the diff tab's edit); else the viewer reads them. */
-  changes?: LineChanges & { text: string };
+  changes?: GivenChanges;
   /** More header buttons, before the file's own. */
   actions?: React.ReactNode;
   /** Opens editing, for a view that only shows the file to edit it. */
@@ -205,26 +205,6 @@ export function FileView({
     show: (file) => setShown({ text: file }),
   });
 
-  // What changed in the file, for its change bars and the Changes view: on the branch, or as the review compared it.
-  // Null until it is known; a comparison that failed names no file.
-  const [diff, setDiff] = useState<{ file: DiffFile | null; patch: string | null; revision: number } | null>(null);
-  const scopeKey = changesFrom ? JSON.stringify(changesFrom) : "";
-  // A commit's change (one commit, or the last) ends at that commit, not at the working copy, so it shows as its
-  // hunks alone and draws no change bars over the file as it is now.
-  const pastImage = changesFrom?.scope === "commit" || changesFrom?.scope === "last_commit";
-  useEffect(() => {
-    if (!isGitRepo || kind !== "text" || given) return;
-    let live = true;
-    controller.loadDiff(workspaceId, path, changesFrom ?? {}).then(
-      (d) => live && setDiff({ file: d.files.find((f) => f.path === path) ?? null, patch: d.patch ?? null, revision }),
-      () => live && setDiff({ file: null, patch: null, revision }),
-    );
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, workspaceId, path, isGitRepo, kind, given, revision, scopeKey]);
-
   // Asked again for a file already open.
   const askedAt = useRef(openAt?.n);
   useEffect(() => {
@@ -284,8 +264,6 @@ export function FileView({
   const sheet = shown && "sheets" in shown ? shown.sheets[0] : undefined;
   const sheetEditable = !!delimiter && !!sheet && !sheet.truncated && canWrite;
   const read = shown && "text" in shown ? shown.text : null;
-  // Gone from disk: all there is to show is what its change removed.
-  const gone = !read && !!failure && diff?.file?.change === "deleted" ? diff : null;
   const markdown = markdownFile && !!read;
   // Each line is a row on the page: past the caps only the start shows, read only.
   const totalLines = useMemo(() => (read ? countLines(read.content) : 0), [read]);
@@ -377,13 +355,28 @@ export function FileView({
 
   // The comparison is with the file on disk, which is not what is shown while typing waits on it.
   const onDisk = conflict?.theirs ?? read;
+  const changes = useFileChanges({
+    workspaceId,
+    path,
+    on: isGitRepo && kind === "text",
+    given,
+    from: changesFrom,
+    revision,
+    loading,
+    onDisk,
+    missing: !read && !!failure,
+    text,
+    view,
+    code,
+  });
+  const { gone } = changes;
   // An Edit asked for from these lines: once its turn is over, what it did shows in place of the file.
   const asked = useEditRequest(controller, workspaceId, path);
   const request = code && !conflict ? asked : null;
   const [settledFor, setSettledFor] = useState(0);
   const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
   // What agents changed here and is not kept yet, where the Host remembers it.
-  const reviewing = useFileReview(workspaceId, path, { code, active, shown: view === "changes" || !!gone });
+  const reviewing = useFileReview(workspaceId, path, { code, active, shown: view === "changes" || gone });
   const undoLines = useMemo(
     () => (!reviewing.review && settledFor === asked?.n && undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
     [undone, read, settledFor, asked, reviewing.review],
@@ -462,19 +455,6 @@ export function FileView({
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  const changesRead = useMemo(() => {
-    if (gone) return fullFile(gone.patch, null);
-    return view === "changes" && diff?.file && onDisk
-      ? fullFile(diff.patch, diff.file.change === "deleted" || pastImage ? null : onDisk.content)
-      : null;
-  }, [view, diff, onDisk, gone, pastImage]);
-  // The file and its comparison are read apart. Until both are of the same moment, and when neither says anything new,
-  // the lines the person is reading in the Editor stay the very ones they were.
-  const reading = useRef<FileLine[] | null>(null);
-  const inStep = !loading && diff?.revision === revision;
-  const changesLines =
-    code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
-  reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
   // What the agent writes here shows as it comes, over anything but what the person is doing.
   const written = useWriting(
@@ -488,7 +468,7 @@ export function FileView({
   const writtenPlace = useRef<Place | null>(null);
   if (!written) writtenPlace.current = null;
   const reviewLines = over || compareLines || written ? null : reviewing.lines;
-  const comparison = code ? (over?.lines ?? compareLines ?? written?.lines ?? reviewLines ?? changesLines) : null;
+  const comparison = code ? (over?.lines ?? compareLines ?? written?.lines ?? reviewLines ?? changes.lines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
@@ -514,15 +494,6 @@ export function FileView({
             ? "page"
             : null;
   const find = useFind(active && !!findIn, root);
-  const baseChanges = useMemo((): (LineChanges & { text: string }) | undefined => {
-    if (given) return given;
-    if (!diff?.file || !onDisk || diff.file.change === "deleted" || !diff.patch || pastImage) return undefined;
-    return { ...lineChanges(fullFile(diff.patch, onDisk.content)), text: onDisk.content };
-  }, [given, diff, onDisk, pastImage]);
-  const shownChanges = useMemo(
-    () => (baseChanges && text !== null ? carryChanges(baseChanges, baseChanges.text, text) : undefined),
-    [baseChanges, text],
-  );
   const query = useDeferredValue(find.query);
   const matches = useMemo(
     () => (find.open && findText !== null ? findMatches(findText, query, find.options) : []),
@@ -728,7 +699,7 @@ export function FileView({
           : inEdit
             ? "Editing · no changes yet"
             : null;
-  const changed = !given && diff?.file && (read || gone) ? diff.file : null;
+  const changed = !given && (read || gone) ? changes.file : null;
   const differs = !inEdit && !over ? changed : null;
   const codeBody = code ? { wrap, epoch, mine: text !== null && text === replaced } : null;
   // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
@@ -736,10 +707,10 @@ export function FileView({
   useEffect(() => {
     if (beyond) setWholeLarge(true);
   }, [beyond]);
-  const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
+  const here = !comparison || gone || openAt?.view === "changes" || openAt?.view === "same";
   // The lines that just changed, once what is drawn has them.
   const [changedTo, setChangedTo] = useState<{ line: number; n: number; openAt?: number } | null>(null);
-  const caughtUp = !isGitRepo || inStep;
+  const caughtUp = !isGitRepo || changes.inStep;
   useEffect(() => {
     // Someone asking about lines, or typing, is not moved off them.
     if (!follow || !active || !flash || !caughtUp || ask || dirty) return;
@@ -809,14 +780,14 @@ export function FileView({
           drive={drive}
         />
       );
-    if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
+    if (gone && changes.lines?.length)
+      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changes.lines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
-    if (failure && openAt?.view === "changes" && isGitRepo && kind === "text" && !diff) return <PreviewLoading />;
+    if (failure && openAt?.view === "changes" && isGitRepo && kind === "text" && !changes.known) return <PreviewLoading />;
     // Its changes were asked for: not its text first, which would leave the caret at the top.
-    if (code && view === "changes" && isGitRepo && kind === "text" && !given && !diff) return <PreviewLoading />;
+    if (code && view === "changes" && isGitRepo && kind === "text" && !given && !changes.known) return <PreviewLoading />;
     const preview_ = PreviewBody({
       workspaceId,
       path,
@@ -846,11 +817,11 @@ export function FileView({
         text={text}
         layout={shownLayout}
         compare={compareLines}
-        changes={changesLines}
+        changes={changes.lines}
         markdown={markdown ? md : null}
         book={book}
         lines={{
-          changes: shownChanges,
+          changes: changes.bars,
           bars: !given,
           flash: flash?.lines,
           matches,
