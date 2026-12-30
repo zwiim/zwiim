@@ -96,6 +96,14 @@ export interface FileTextProps {
 
 /** The height of a line, in pixels (`leading-5`). */
 const LINE = 20;
+/** Lines drawn each as its own before and after those on screen; the rest are one plain text, as tall. */
+const NEAR = 200;
+/** How far it is scrolled before other lines are drawn. */
+const STEP = 100;
+/** The most lines a screen shows, before it is measured. */
+const SCREEN = 100;
+/** The most lines kept for a click to be the start of a selection that a ⇧-click far away ends. */
+const CLICK_KEEPS = 2_000;
 
 /**
  * Text in numbered lines, colored by its language, with find's `matches`
@@ -119,6 +127,7 @@ export function FileText({
   place,
 }: FileTextProps) {
   const box = useRef<HTMLDivElement>(null);
+  const typing = !!onChange;
   const lines = useMemo(() => {
     const out: { start: number; text: string }[] = [];
     const body = text.endsWith("\n") ? text.slice(0, -1) : text;
@@ -149,8 +158,44 @@ export function FileText({
     path ? languageFor(path) : null,
   );
   const colorsOf = useMemo(() => lineColorer(tokens), [tokens]);
+  // Every line as an element is what makes a long file slow to open: only those near the screen are.
+  const [near, setNear] = useState<{ top: number; keep: readonly [number, number] | null }>(() => ({
+    top: goTo && goTo.line <= lines.length && place?.current?.went !== goTo.n ? goTo.line - 1 : (place?.current?.top || place?.current?.line) ?? 0,
+    keep: null,
+  }));
+  const screen = Math.max(SCREEN, Math.ceil((box.current?.clientHeight ?? 0) / LINE));
+  const first = Math.max(0, Math.min(near.top - NEAR, lines.length - screen - NEAR, near.keep?.[0] ?? near.top));
+  const last = Math.min(lines.length, Math.max(near.top + screen + NEAR, near.keep?.[1] ?? 0));
+  /** Draw the lines from `top`. The rows that a selection is in stay: it would go with them. */
+  const drawFrom = (top: number) => {
+    const chosen = getSelection();
+    const ends = [chosen?.anchorNode, chosen?.focusNode].filter((n) => !!n && !!box.current?.contains(n));
+    if (typing || !ends.length) return setNear({ top, keep: null });
+    const far = ends.some((n) => (n instanceof Element ? n : n!.parentElement)?.closest(`[${FAR}]`));
+    // It ends in a text that stands for many lines, which other rows would cut: they come once it is over.
+    if (far && !chosen!.isCollapsed) return;
+    const many = Math.max(last, top + screen) - Math.min(first, top) > CLICK_KEEPS;
+    setNear({ top, keep: chosen!.isCollapsed && many ? null : [first, last] });
+  };
+  /** What to show once its line is drawn. */
+  const wanted = useRef<string | null>(null);
+  const show = (selector: string, line: number) => {
+    const el = box.current;
+    if (!el || line >= lines.length) return;
+    const drawn = line >= first && line < last;
+    wanted.current = drawn ? null : selector;
+    if (drawn) el.querySelector(selector)?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    setNear({ top: line, keep: null });
+  };
+  useLayoutEffect(() => {
+    const selector = wanted.current;
+    wanted.current = null;
+    if (selector) box.current?.querySelector(selector)?.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }, [first, last]);
   useEffect(() => {
-    box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    const line = [...marks].find(([, at]) => at.includes(current))?.[0];
+    if (line !== undefined) show("[data-current]", line);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matches, current]);
   useLayoutEffect(() => {
     const el = box.current;
@@ -161,14 +206,13 @@ export function FileText({
   useEffect(() => {
     if (!goTo || (place && place.current?.went === goTo.n)) return;
     if (place) place.current = { ...START, ...place.current, went: goTo.n };
-    box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    show('[data-line][aria-current="true"]', goTo.line - 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goTo?.n, goTo?.line]);
   // Set through the element, not as a child, so the text is in the page once.
   const area = useRef<HTMLTextAreaElement>(null);
   const typed = useMemo(() => (onChange ? text.replace(/\r\n/g, "\n") : ""), [onChange, text]);
   const filled = useRef(false);
-  const typing = !!onChange;
   // A textarea that comes back (editing again) is filled afresh.
   useLayoutEffect(() => {
     if (!typing) filled.current = false;
@@ -214,12 +258,15 @@ export function FileText({
       tabIndex={onChange ? undefined : 0}
       onDoubleClick={onDoubleClick}
       onScroll={(e) => {
-        if (place) place.current = { ...START, ...place.current, top: Math.floor(e.currentTarget.scrollTop / LINE) + 1 };
+        const at = Math.floor(e.currentTarget.scrollTop / LINE);
+        if (place) place.current = { ...START, ...place.current, top: at + 1 };
+        if (Math.abs(at - near.top) >= STEP) drawFrom(at);
       }}
     >
       <div className="flex min-w-max font-mono text-xs leading-5">
         <div className="text-muted-foreground border-r text-right select-none" aria-hidden>
-          {lines.map((_, i) => (
+          <Far from={0} to={first} line={(i) => String(i + 1)} className="px-2" />
+          {lines.slice(first, last).map((_, n) => first + n).map((i) => (
             <div
               key={i}
               className={cn(
@@ -233,12 +280,15 @@ export function FileText({
               {i + 1}
             </div>
           ))}
+          <Far from={last} to={lines.length} line={(i) => String(i + 1)} className="px-2" />
           {changes?.removedBefore.has(lines.length) && <div className={cn("h-0", removed(lines.length))} />}
         </div>
         <div className="grid flex-1">
           {/* One more line under the text, for the caret after a final newline. */}
           <div className={cn("col-start-1 row-start-1 whitespace-pre", onChange && "pb-5")}>
-            {lines.map((line, i) => {
+            <Far from={0} to={first} line={(i) => lines[i]!.text} className="px-3" />
+            {lines.slice(first, last).map((line, n) => {
+              const i = first + n;
               const colors = marks.has(i) ? null : colorsOf(i, line.text);
               return (
                 <FileLine
@@ -257,6 +307,7 @@ export function FileText({
                 </FileLine>
               );
             })}
+            <Far from={last} to={lines.length} line={(i) => lines[i]!.text} className="px-3" />
           </div>
           {onChange && (
             <textarea
@@ -284,6 +335,20 @@ export function FileText({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Marks a text that stands for many lines. */
+const FAR = "data-far";
+
+/** Lines away from the screen, as one text of their height: found, selected and copied like the rest. */
+function Far({ from, to, line, className }: { from: number; to: number; line(i: number): string; className: string }) {
+  if (from >= to) return null;
+  const text = Array.from({ length: to - from }, (_, n) => line(from + n)).join("\n");
+  return (
+    <div className={cn(className, "whitespace-pre")} style={{ height: (to - from) * LINE }} {...{ [FAR]: "" }}>
+      {text}
     </div>
   );
 }

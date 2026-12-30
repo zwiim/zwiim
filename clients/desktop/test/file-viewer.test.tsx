@@ -62,6 +62,8 @@ function textHost(path: string, initial: string, opts: { git?: boolean } = {}) {
 }
 
 const lines = () => [...screen.getByTestId("file-content").querySelectorAll("[data-line]")];
+/** How many lines the text has, those away from the screen included: they are one text, not a row each. */
+const lineCount = () => screen.getByTestId("file-content").querySelector("[aria-hidden]")!.lastChild!.textContent!.split("\n").at(-1);
 const box = () => screen.getByRole("textbox", { name: "File text" }) as HTMLTextAreaElement;
 
 describe("line diff", () => {
@@ -249,7 +251,7 @@ describe("file viewer", () => {
   it("draws at most 10,000 lines of a long file, and offers Load all only while it stays drawable", async () => {
     const { t } = textHost("long.log", "x\n".repeat(LARGE_TEXT_LINES + 5));
     await mount(t, <FileView workspaceId="w1" path="long.log" />);
-    expect(lines().length).toBe(LARGE_TEXT_LINES);
+    expect(lineCount()).toBe(String(LARGE_TEXT_LINES));
     expect(screen.getByTestId("file-banner").textContent).toContain("10,005 lines. Showing the first 10,000 lines, read only.");
     expect(screen.getByRole("button", { name: "Load all" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
@@ -257,7 +259,7 @@ describe("file viewer", () => {
 
     const huge = textHost("huge.log", "x\n".repeat(LOAD_ALL_LINES + 1));
     await mount(huge.t, <FileView workspaceId="w1" path="huge.log" />);
-    expect(lines().length).toBe(LARGE_TEXT_LINES);
+    expect(lineCount()).toBe(String(LARGE_TEXT_LINES));
     expect(screen.queryByRole("button", { name: "Load all" })).toBeNull();
     const banner = screen.getByTestId("file-banner");
     expect(banner.textContent).toContain("open it in its own app");
@@ -364,7 +366,7 @@ describe("a file opened somewhere in particular", () => {
     const { t } = textHost("a.txt", Array.from({ length: LARGE_TEXT_LINES + 50 }, (_, i) => `l${i + 1}`).join("\n"));
     const line = LARGE_TEXT_LINES + 20;
     const c = await mount(t, <FileView workspaceId="w1" path="a.txt" at={{ line, n: 1 }} />);
-    expect(lines()[line - 1]!.getAttribute("aria-current")).toBe("true");
+    expect(lines().find((l) => l.getAttribute("aria-current") === "true")?.textContent).toBe(`l${line}`);
     c.dispose();
   });
 
