@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { previewKind } from "@zwiim/preview";
-import { isMarkdown, isSessionWorking, type DiffRequest, type FileLine } from "@zwiim/sdk";
+import { isMarkdown, isSessionWorking, type DiffRequest } from "@zwiim/sdk";
 import { SPLIT_ROOM } from "@/constants";
 import { isTauri } from "@/lib/bridge";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
@@ -18,7 +18,6 @@ import { hasSides } from "../editor/code/rows";
 import { movedLine } from "../editor/drive/merge";
 import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
 import { FindBar } from "../preview/FindBar";
-import { PreviewLoading } from "../preview/PreviewState";
 import { DriveStrip, ProposalStrip, RequestStrip } from "../editor/drive/DriveStrip";
 import { dropRequest } from "../editor/drive/requests";
 import { ConflictBanner } from "./conflict";
@@ -30,35 +29,14 @@ import { useFileStatus } from "./use-file-status";
 import { useOpenElsewhere } from "./use-open-elsewhere";
 import { useFileFind } from "./use-file-find";
 import { useFileChanges, type GivenChanges } from "./use-file-changes";
-import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
+import { FileBody } from "./FileBody";
+import { useGoTo } from "./go-to";
 import { useAgentView } from "../editor/drive/use-agent-view";
-import { writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
 import { ViewerHeader } from "./ViewerHeader";
 import { LargeFileBanner, StatusBar, StatusFacts } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
-
-/** What a file with no lines of its own hands the text body. */
-const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
-
-/** Numbers for what takes a file's place, a line to go to each: below any `OpenAt`'s. */
-let flashes = 0;
-const goTos = new Map<string, number>();
-function goToOf(key: string): number {
-  let n = goTos.get(key);
-  if (n === undefined) goTos.set(key, (n = -1 - goTos.size));
-  return n;
-}
-
-/** Following the text as it is written: a line each, below every other number to go to. */
-const WRITING_GOES = -1e6;
-
-/** The line that is now where lines were only taken out. */
-function firstAfter(lines: readonly FileLine[]): number {
-  const at = lines.findIndex((l) => l.kind !== "ctx");
-  return lines.slice(at).find((l) => l.new !== null)?.new ?? Math.max(1, lines.filter((l) => l.new !== null).at(-1)?.new ?? 1);
-}
 
 /**
  * One file's contents in its own tab. Text opens to read; Edit (or a
@@ -147,13 +125,13 @@ export function FileView({
     },
   });
   const { read, onDisk, text, typed, dirty, canType, typing, sheet, sheetEditable, large, saving, save, conflict } = file;
-  const { kind, shown, failure, setFailure, loading, reloads, partial, flash, refresh, revision } = file.load;
+  const { kind, shown, failure, loading, partial, flash, refresh, revision } = file.load;
   const isGitRepo = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId)?.is_git_repo ?? false);
   useEffect(() => onDirty?.(dirty), [onDirty, dirty]);
   const book = usePref(markdownStyle) === "book";
   const layout = usePref(diffLayout);
   const wrap = usePref(codeWrap);
-  const onViewError = useCallback((e: unknown) => setFailure(e), [setFailure]);
+
   // Asked again for a file already open.
   const askedAt = useRef(openAt?.n);
   useEffect(() => {
@@ -194,10 +172,11 @@ export function FileView({
     });
   }
 
+  const comparable = isGitRepo && kind === "text";
   const changes = useFileChanges({
     workspaceId,
     path,
-    on: isGitRepo && kind === "text",
+    on: comparable,
     given,
     from: changesFrom,
     revision,
@@ -372,7 +351,6 @@ export function FileView({
   });
   const changed = !given && (read || gone) ? changes.file : null;
   const differs = !inEdit && !over ? changed : null;
-  const codeBody = code ? { wrap, epoch: file.epoch, mine: file.mine } : null;
   // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
   const beyond = code && !!large?.canLoadAll && (openAt?.line ?? 0) > large.shown;
   useEffect(() => {
@@ -380,131 +358,17 @@ export function FileView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [beyond]);
   const here = !comparison || gone || openAt?.view === "changes" || openAt?.view === "same";
-  // The lines that just changed, once what is drawn has them.
-  const [changedTo, setChangedTo] = useState<{ line: number; n: number; openAt?: number } | null>(null);
-  const caughtUp = !isGitRepo || changes.inStep;
-  useEffect(() => {
+  const goTo = useGoTo({
+    openAt,
+    ready: !beyond && here,
     // Someone asking about lines, or typing, is not moved off them.
-    if (!follow || !active || !flash || !caughtUp || ask || dirty) return;
-    setChangedTo({ line: Math.min(...flash.lines) + 1, n: goToOf(`flash-${++flashes}`), openAt: openAt?.n });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flash, caughtUp]);
-  const asksLine = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
-  const goTo = changedTo && changedTo.openAt === openAt?.n ? changedTo : asksLine;
-  const shownResult = over && {
-    ...over,
-    // It opens on the first line that changed; its number is unlike any `OpenAt`'s.
-    goTo: { line: over.lines.find((l) => l.kind !== "ctx")?.new ?? firstAfter(over.lines), n: goToOf(over.at) },
-  };
-  const body = () => {
-    if (shownResult)
-      return (
-        <TextBody
-          path={path}
-          text=""
-          layout={shownLayout}
-          result={shownResult}
-          compare={null}
-          changes={null}
-          markdown={null}
-          book={false}
-          lines={{ bars: false, matches: search.matches, current: search.current, onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
-          editable={null}
-          place={shownResult.place}
-          code={codeBody}
-          drive={shownResult.proposed ? null : drive}
-        />
-      );
-    if (written) {
-      const line = follow ? writingAt(written.lines) : null;
-      return (
-        <TextBody
-          path={path}
-          text=""
-          layout="unified"
-          result={{ lines: written.lines, testId: "file-writing" }}
-          compare={null}
-          changes={null}
-          markdown={null}
-          book={false}
-          lines={{ ...NO_LINES, goTo: line ? { line, n: WRITING_GOES - line } : undefined }}
-          editable={null}
-          place={written.place}
-          code={codeBody}
-        />
-      );
-    }
-    if (reviewLines)
-      return (
-        <TextBody
-          path={path}
-          text=""
-          layout={shownLayout}
-          result={{ lines: reviewLines as FileLine[], testId: "file-review", note: dirty ? NOT_SAVED_NOTE : undefined, marks: reviewUi.marks }}
-          compare={null}
-          changes={null}
-          markdown={null}
-          book={false}
-          lines={{ bars: false, matches: search.matches, current: search.current, onCaret: (line, col) => setCaret({ line, col }), goTo }}
-          editable={null}
-          place={place}
-          code={codeBody}
-          drive={drive}
-        />
-      );
-    if (gone && changes.lines?.length)
-      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changes.lines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
-    if (gone)
-      return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
-    // It may be gone because it was deleted: that is known once its change is.
-    if (failure && openAt?.view === "changes" && isGitRepo && kind === "text" && !changes.known) return <PreviewLoading />;
-    // Its changes were asked for: not its text first, which would leave the caret at the top.
-    if (code && view === "changes" && isGitRepo && kind === "text" && !given && !changes.known) return <PreviewLoading />;
-    const preview_ = PreviewBody({
-      workspaceId,
-      path,
-      shown,
-      failure,
-      reloads,
-      opening: elsewhere.opening,
-      onOpenElsewhere: elsewhere.open,
-      onError: onViewError,
-      onPdf: search.onPdf,
-      sheet: sheet && { table: sheet.table, onChange: file.onTable, ...search.cells },
-      actual,
-      onImageSize: setImageSize,
-    });
-    if (failure || !partial) {
-      if (preview_ !== null) return preview_;
-    }
-    if (text === null || (!read && !partial)) return <PreviewLoading />;
-    return (
-      <TextBody
-        path={path}
-        text={text}
-        layout={shownLayout}
-        compare={compareLines}
-        changes={changes.lines}
-        markdown={markdown ? md : null}
-        book={book}
-        lines={{
-          changes: changes.bars,
-          bars: !given,
-          flash: flash?.lines,
-          matches: search.matches,
-          current: search.current,
-          onChange: typing ? file.onLines : undefined,
-          onCaret: (line, col) => setCaret({ line, col }),
-          goTo,
-        }}
-        editable={editable && !inEdit ? startEdit : null}
-        place={place}
-        code={codeBody}
-        unsaved={dirty}
-        drive={drive}
-      />
-    );
-  };
+    follow: follow && active && !ask && !dirty,
+    flash,
+    caughtUp: !isGitRepo || changes.inStep,
+  });
+  // A file that cannot be read may be deleted, which is known once its change is. And its text does not come first where its
+  // changes were asked for: that would leave the caret at the top.
+  const waiting = comparable && !changes.known && ((!!failure && openAt?.view === "changes") || (code && view === "changes" && !given));
 
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col" data-testid="file-view" onKeyDown={onKeyDown}>
@@ -608,7 +472,31 @@ export function FileView({
         </p>
       )}
       <div ref={content} data-file-body="" className="relative flex min-h-0 flex-1 flex-col" onKeyDown={reviewUi.onKeyDown}>
-        {body()}
+        <FileBody
+          workspaceId={workspaceId}
+          path={path}
+          file={file}
+          changes={changes}
+          waiting={waiting}
+          bars={!given}
+          agent={agent}
+          review={reviewLines && { lines: reviewLines, marks: reviewUi.marks }}
+          compare={compareLines}
+          search={search}
+          layout={shownLayout}
+          markdown={markdown ? md : null}
+          book={book}
+          code={code ? { wrap, epoch: file.epoch, mine: file.mine } : null}
+          drive={drive}
+          place={place}
+          goTo={goTo}
+          follow={follow}
+          onCaret={(line, col) => setCaret({ line, col })}
+          onEdit={editable && !inEdit ? startEdit : null}
+          elsewhere={elsewhere}
+          actual={actual}
+          onImageSize={setImageSize}
+        />
         {lineBox}
         {reviewLines && reviewUi.rows}
       </div>
