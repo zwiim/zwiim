@@ -100,11 +100,25 @@ if (typeof window !== "undefined") {
           ? (text: string) => ({ width: text.length * 8 })
           : key === "createImageData" || key === "getImageData"
             ? (...at: number[]) => ({ data: new Uint8ClampedArray(4 * (at.at(-2) || 1) * (at.at(-1) || 1)), width: at.at(-2), height: at.at(-1) })
-            : () => undefined,
+            : /ratio$/i.test(String(key))
+              ? undefined
+              : () => undefined,
     set: (own, key, value) => Reflect.set(own, key, value),
   });
   HTMLCanvasElement.prototype.getContext = ((kind: string) => (kind === "2d" ? pen : null)) as never;
   document.queryCommandSupported ??= () => false;
   globalThis.CSS ??= {} as typeof CSS;
   CSS.escape ??= (s) => s.replace(/[^\w-]/g, (c) => `\\${c}`);
+}
+
+// Nor does it measure letters: Monaco reads how wide each is from rows of 256 it draws off the page, and divides by it.
+if (typeof window !== "undefined") {
+  const base = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      const off = this.parentElement?.parentElement?.style.top === "-50000px";
+      return off ? 8 * 256 : (base?.get?.call(this) ?? 0);
+    },
+  });
 }

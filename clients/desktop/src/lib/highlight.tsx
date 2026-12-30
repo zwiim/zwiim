@@ -7,7 +7,7 @@
 // theme, so switching light and dark never re-colors anything.
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import type { GrammarState, HighlighterCore, ThemedToken, ThemeRegistration } from "shiki/core";
+import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistration } from "shiki/core";
 import { bundledLanguages } from "shiki/langs";
 import { bundledThemes } from "shiki/themes";
 import { Coloring } from "@/lib/coloring";
@@ -134,6 +134,34 @@ function loaded(lang: string, def: CodeThemeDef): boolean {
   if (!ready) return false;
   const themes = ready.getLoadedThemes();
   return ready.getLoadedLanguages().includes(lang) && themes.includes(def.light) && themes.includes(def.dark);
+}
+
+/** One look of a theme and a language's grammar in it, for an editor that colors line by line. */
+export interface LineGrammar {
+  /** The look's name: tokens of another look number their colors differently. */
+  look: string;
+  /** The grammar to read a line with. Asked for before each line: other code may have been colored in between. */
+  grammar(): Grammar;
+  /** The color of each number in a token: a hex, or a `var()` of the app's own theme. */
+  colors: readonly string[];
+}
+
+/** Null until `prepare` has loaded both. */
+export function lineGrammar(lang: string, theme: CodeTheme, dark: boolean): LineGrammar | null {
+  const def = themesOf(theme);
+  if (!loaded(lang, def)) return null;
+  const h = ready!;
+  const look = dark ? def.dark : def.light;
+  const { theme: resolved, colorMap } = h.setTheme(look);
+  return {
+    look,
+    grammar: () => {
+      h.setTheme(look);
+      return h.getLanguage(lang);
+    },
+    // The app's theme has stand-ins where its variables go.
+    colors: colorMap.map((c) => (c && resolved.colorReplacements?.[c.toLowerCase()]) || c),
+  };
 }
 
 /** Whether code this size is colored at all. */
