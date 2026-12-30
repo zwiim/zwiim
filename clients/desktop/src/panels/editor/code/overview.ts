@@ -70,9 +70,12 @@ class Overview {
     const pen = height ? this.canvas.getContext("2d") : null;
     if (!pen) return;
     const scale = window.devicePixelRatio || 1;
-    this.canvas.width = WIDTH * scale;
-    this.canvas.height = height * scale;
-    pen.scale(scale, scale);
+    // Sizing it makes it anew, which is too much for every frame of a scroll.
+    const size = [Math.round(WIDTH * scale), Math.round(height * scale)] as const;
+    if (this.canvas.width !== size[0]) this.canvas.width = size[0];
+    if (this.canvas.height !== size[1]) this.canvas.height = size[1];
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    pen.clearRect(0, 0, WIDTH, height);
     const { scrollDOM, state } = this.view;
     const look = state.facet(lineLook);
     const style = getComputedStyle(this.canvas);
