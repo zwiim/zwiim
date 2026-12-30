@@ -1155,6 +1155,10 @@
 .monaco-diff-editor .line-delete .view-line.char-delete {
   background: none;
 }
+/* Monaco writes `visibility: visible` on both sides, which would draw them through a hidden tab. */
+.monaco-diff-editor [style*="visibility: visible"] {
+  visibility: inherit !important;
+}
 /* In one column the file before has no caret to be at. */
 .monaco-diff-editor [inert] .line-numbers.active-line-number {
   color: var(--muted-foreground);

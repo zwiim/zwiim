@@ -42,6 +42,14 @@ const numbers = (name: string) => {
 /** The lines (1-based) some lines of the code are hidden between. */
 const hidden = (name: string) => (codeEditor(name) as unknown as { _getViewModel(): { getHiddenAreas(): { startLineNumber: number; endLineNumber: number }[] } })._getViewModel().getHiddenAreas().map((r) => [r.startLineNumber, r.endLineNumber]);
 
+// Vitest hands CSS imports back empty, so read the file; the package has no Node types.
+declare const process: { cwd(): string };
+const node = (m: string): Promise<any> => import(/* @vite-ignore */ m);
+const [fs, path] = await Promise.all(["node:fs", "node:path"].map(node));
+const styles: string = fs.readFileSync(path.join(process.cwd(), "src", "styles.css"), "utf8");
+/** What it says about the changes view. */
+const looks = [...styles.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/^\.monaco-diff-editor [^{}]+\{[^{}]*\}/gm)].map(([rule]) => rule).join("\n");
+
 const EDGES: [string, FileLine[], string[]][] = [
   ["the first line removed", diff("-a", " b", " c"), ["-a"]],
   ["the last line removed", diff(" a", " b", "-c"), ["-c"]],
@@ -51,6 +59,26 @@ const EDGES: [string, FileLine[], string[]][] = [
   ["changes one kept line apart", diff("-a", " k", "+b"), ["-a", "+b"]],
 ];
 const FAR = diff(...kept(30), "-old", "+new", "+more", ...kept(3, "end"));
+
+describe("a file's changes in a tab that is not shown", () => {
+  it.each(["unified", "split"] as const)("are not drawn over the one that is (%s)", async (layout) => {
+    const sheet = document.head.appendChild(document.createElement("style"));
+    sheet.textContent = looks;
+    const tab = document.body.appendChild(document.createElement("div"));
+    try {
+      render(<CodeChanges path="a.ts" lines={FAR} label={NAME} testId="file-changes-view" layout={layout} wrap={false} place={place()} matches={[]} current={0} />, { container: tab });
+      await act(() => new Promise((done) => setTimeout(done, 30)));
+      const sides = () => [...tab.querySelectorAll(".monaco-diff-editor > .editor")].map((e) => getComputedStyle(e).visibility);
+      expect(sides()).toEqual(["visible", "visible"]);
+      tab.style.visibility = "hidden";
+      expect(sides()).toEqual(["hidden", "hidden"]);
+    } finally {
+      cleanup();
+      tab.remove();
+      sheet.remove();
+    }
+  });
+});
 
 describe("a file's changes in one column", () => {
   it("draws the file as it is now, the lines that went above those that came, and hides what is far from both", async () => {
