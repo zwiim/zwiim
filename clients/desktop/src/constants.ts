@@ -98,3 +98,17 @@ export const DRAG_TO_RESIZE = "Drag to resize";
 /** How far one arrow key moves the terminals' edge, and the height of their folded bar. */
 export const TERMINAL_STEP = 0.05;
 export const TERMINAL_BAR = "2.25rem";
+
+/** Going to a line of the open file: the command, its key's label and the palette's row. */
+export const GO_TO_LINE = "Go to line";
+export const TYPE_ITS_NUMBER = "Type its number";
+export const WRAP_LINES = "Wrap long lines";
+/** A changed file's old lines beside its new ones. */
+export const SIDE_BY_SIDE = "Side by side";
+/** What an agent and the person changed: the Explorer's tool, and a file's view. */
+export const CHANGES_LABEL = "Changes";
+/** A stretch of lines left out of a comparison. */
+export const unmodifiedLines = (n: number) => `${n} unmodified ${n === 1 ? "line" : "lines"}`;
+
+/** The width from which old and new lines fit side by side, and the review's header has its switch for it (`@xl`, 36rem). */
+export const SPLIT_ROOM = 576;

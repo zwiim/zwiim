@@ -3,6 +3,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { fullFile, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
+import { unmodifiedLines } from "@/constants";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { diffLayout } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
@@ -94,7 +95,7 @@ export function RowChanges({
         {/* Between two hunks, the lines neither shows: Open file has them. */}
         {h.gap > 0 && (
           <p className="bg-muted text-muted-foreground px-3 py-1 font-mono text-xs tabular-nums" data-testid="hunk-gap">
-            {h.gap} unmodified {h.gap === 1 ? "line" : "lines"}
+            {unmodifiedLines(h.gap)}
           </p>
         )}
       </Fragment>

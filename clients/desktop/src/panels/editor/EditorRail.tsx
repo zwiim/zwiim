@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { FileDiff, Files, FolderGit2, Globe, Keyboard, Search, Settings, SquareTerminal } from "lucide-react";
-import { EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
+import { CHANGES_LABEL, EXPLORER_LABEL, EXPLORER_PANE } from "@/constants";
 import { EDITOR_RAIL } from "@/lib/shell";
 import { hint, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import { cn, plural } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { cn, plural } from "@/lib/utils";
 export type Tool = "changes" | "files" | "search";
 
 const TOOLS: readonly { id: Tool; label: string; icon: ReactNode; keys: ShortcutId }[] = [
-  { id: "changes", label: "Changes", icon: <FileDiff />, keys: "show-review" },
+  { id: "changes", label: CHANGES_LABEL, icon: <FileDiff />, keys: "show-review" },
   { id: "files", label: "Files", icon: <Files />, keys: "show-files" },
   { id: "search", label: "Search", icon: <Search />, keys: "search-files" },
 ];

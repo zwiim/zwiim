@@ -1,0 +1,375 @@
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { MergeView } from "@codemirror/merge";
+import { Compartment, EditorState, Facet, type Extension } from "@codemirror/state";
+import { EditorView, type KeyBinding } from "@codemirror/view";
+import type { FindMatch } from "@zwiim/preview";
+import { revealStep, type FileLine } from "@zwiim/sdk";
+import { basename } from "@/lib/diff";
+import { languageFor } from "@/lib/highlight";
+import type { DiffLayout } from "@/lib/prefs";
+import { wordHighlights } from "@/panels/diff/word-diff";
+import { useLineColors } from "@/panels/FileChanges";
+import { WORD_ADDED, WORD_REMOVED } from "@/panels/files/looks";
+import { START, type Place } from "@/panels/files/place";
+import { setColors, type LineColors } from "./colors";
+import { carryIndex, carryOpened, eraOf, hasSides, indexOfLine, lineOfIndex, rowAt, rowsOf, sides, textOf, type Era, type Opened, type Row } from "./rows";
+import { access, goToLine, lineColumn, lineIn, lineLook, setMatches, surface, topLine, type LineLook } from "./surface";
+import { changesBetween } from "./text";
+
+/** Lines shown around one that was gone to in a fold. */
+const AROUND = 3;
+const SIGN: Record<Row["kind"], string> = { add: "+", del: "−", ctx: "", fold: "" };
+const LOOK: Record<Row["kind"], LineLook> = {
+  add: { text: "bg-add", number: "bg-add text-done", mark: WORD_ADDED },
+  del: { text: "bg-del", number: "bg-del text-destructive", mark: WORD_REMOVED },
+  ctx: {},
+  fold: { text: "bg-muted text-muted-foreground cursor-pointer hover:text-foreground", number: "bg-muted" },
+};
+
+/** The rows a view draws, one for each of its lines. */
+const viewRows = Facet.define<readonly Row[], readonly Row[]>({ combine: (all) => all[0] ?? [] });
+const rowOn = (state: EditorState, offset: number): Row | undefined => state.facet(viewRows)[state.doc.lineAt(offset).number - 1];
+
+const numberOf = (row: Row | undefined, era: Era) => (row && row.kind !== "fold" ? String(row.line[era] ?? "") : "");
+
+/** What a screen reader hears on reaching a row, before the line itself. */
+function spoken(row: Row, era: Era): string {
+  if (row.kind === "fold") return `${row.text}. Enter shows them.`;
+  if (row.kind === "del") return "Removed line";
+  return `${row.kind === "add" ? "Added line" : "Line"} ${row.line[era]}`;
+}
+
+/** What is copied: the selected lines, without the folds between them. */
+const copied = EditorView.clipboardOutputFilter.of((_, state) =>
+  state.selection.ranges
+    .flatMap((r) => {
+      const out: string[] = [];
+      // With nothing selected at all, it is the caret's whole line.
+      const whole = state.selection.ranges.every((x) => x.empty);
+      for (let n = state.doc.lineAt(r.from).number; n <= state.doc.lineAt(r.to).number; n++) {
+        const line = state.doc.line(n);
+        const from = whole ? line.from : Math.max(r.from, line.from);
+        const to = whole ? line.to : Math.min(r.to, line.to);
+        if (state.facet(viewRows)[n - 1]?.kind !== "fold") out.push(state.sliceDoc(from, to));
+      }
+      return out;
+    })
+    .join("\n"),
+);
+
+/** Said as the caret reaches another row; not when the file changes under it. */
+const announced = (era: Era) =>
+  EditorState.transactionExtender.of((tr) => {
+    if (!tr.selection || !tr.isUserEvent("select")) return null;
+    const from = tr.startState.doc.lineAt(tr.startState.selection.main.head).number;
+    const to = tr.newDoc.lineAt(tr.newSelection.main.head).number;
+    const row = tr.startState.facet(viewRows)[to - 1];
+    return from === to || !row ? null : { effects: EditorView.announce.of(spoken(row, era)) };
+  });
+
+/**
+ * A file's changes in the Editor: a document of its rows, read with a caret, or two of them side by side. Removed lines
+ * are lines like any other, so they can be walked, selected and copied; a fold is a line that Enter, Space or a click
+ * opens.
+ */
+export function CodeChanges({
+  path,
+  lines,
+  layout,
+  label,
+  testId,
+  note,
+  wrap,
+  place,
+  matches,
+  current,
+  goTo,
+  onCaret,
+}: {
+  path: string;
+  /** The whole comparison: kept, removed and added lines. */
+  lines: readonly FileLine[];
+  /** Side by side where the file has two sides; else one column. */
+  layout: DiffLayout;
+  /** What a screen reader calls it. */
+  label: string;
+  testId: string;
+  /** Said over the lines. */
+  note?: string;
+  wrap: boolean;
+  place: RefObject<Place | null>;
+  /** Find's matches, as offsets in the text of `lines`, folded or not. */
+  matches: readonly FindMatch[];
+  current: number;
+  /** A line of the file (1-based) to go to; a new `n` goes there again. */
+  goTo?: { line: number; n: number };
+  /** The file's line and the column the caret is on, as it moves. */
+  onCaret?(line: number, column: number): void;
+}) {
+  const [folds, setFolds] = useState<{ lines: readonly FileLine[]; opened: Opened }>({ lines, opened: {} });
+  // The file changed: what was open stays open.
+  if (folds.lines !== lines) setFolds({ lines, opened: carryOpened(folds.lines, folds.opened, lines) });
+  const { opened } = folds;
+  const rows = useMemo(() => rowsOf(lines, opened), [lines, opened]);
+  const split = layout === "split" && hasSides(lines);
+  const drawn = useMemo(() => rows.flatMap((r) => (r.kind === "fold" ? [] : [r.line])), [rows]);
+  const colors = useLineColors(drawn, languageFor(path));
+  const words = useMemo(() => wordHighlights(drawn), [drawn]);
+
+  const box = useRef<HTMLDivElement>(null);
+  /** One view, or the file before and then the file now. */
+  const views = useRef<EditorView[]>([]);
+  const parts = useRef({ how: new Compartment(), rows: new Compartment(), look: new Compartment() });
+  const now = useRef({ rows, lines, onCaret });
+  now.current.onCaret = onCaret;
+  /** The caret, as a line of the comparison it was last seen in. */
+  const spot = useRef<{ lines: readonly FileLine[]; i: number; column: number } | null>(null);
+  /** A line of the comparison to go to once its fold is open. */
+  const goingTo = useRef<number | null>(null);
+
+  /** Open the fold `row`: a step of it, or as far as line `i`. */
+  const open = (row: Row & { kind: "fold" }, i?: number) =>
+    setFolds((f) => {
+      const shown = f.opened[row.at] ?? 0;
+      const more = Math.max(shown + revealStep(row.count), i === undefined ? 0 : i - row.at + 1 + AROUND);
+      return { ...f, opened: { ...f.opened, [row.at]: more } };
+    });
+  /** Put the caret on line `i` of the comparison and show it, opening its fold first. */
+  const goToIndex = (i: number) => {
+    const row = now.current.rows[rowAt(now.current.rows, i)];
+    if (row?.kind === "fold") {
+      goingTo.current = i;
+      return open(row, i);
+    }
+    for (const v of views.current) goToLine(v, rowAt(v.state.facet(viewRows), i) + 1);
+  };
+
+  /** The caret is where it is in `v`: keep it as a line of the comparison, and of the file. */
+  const settle = (v: EditorView) => {
+    const { head } = v.state.selection.main;
+    const row = rowOn(v.state, head);
+    if (!row) return;
+    const column = head - v.state.doc.lineAt(head).from + 1;
+    const line = lineOfIndex(now.current.lines, row.i);
+    spot.current = { lines: now.current.lines, i: row.i, column };
+    place.current = { ...START, ...place.current, line, column, top: 0 };
+    now.current.onCaret?.(line, column);
+  };
+  /** Put each view's caret on line `i` of the comparison. */
+  const caretOn = (i: number, column: number) => {
+    for (const v of views.current) {
+      const rowsNow = v.state.facet(viewRows);
+      const n = rowAt(rowsNow, i);
+      const line = lineIn(v.state, n + 1);
+      const anchor = rowsNow[n]?.kind === "fold" ? line.from : Math.min(line.from + column - 1, line.to);
+      // Already there, what is selected stays.
+      if (v.state.selection.main.head !== anchor) v.dispatch({ selection: { anchor } });
+    }
+    const line = lineOfIndex(now.current.lines, i);
+    spot.current = { lines: now.current.lines, i, column };
+    place.current = { ...START, ...place.current, line, column };
+    now.current.onCaret?.(line, column);
+  };
+  /** Where the caret goes in the comparison as it is now. */
+  const spotNow = (): { i: number; column: number } => {
+    const was = spot.current;
+    if (was) return { i: carryIndex(was.lines, lines)(was.i) ?? Math.max(0, Math.min(was.i, lines.length - 1)), column: was.column };
+    const at = place.current;
+    if (at) return { i: indexOfLine(lines, at.line), column: at.column };
+    return { i: Math.max(0, lines.findIndex((l) => l.kind !== "ctx")), column: 1 };
+  };
+
+  const how = useMemo(() => {
+    const openHere = (v: EditorView) => {
+      const row = rowOn(v.state, v.state.selection.main.head);
+      if (row?.kind !== "fold") return false;
+      open(row);
+      return true;
+    };
+    const keys: KeyBinding[] = [
+      { key: "Enter", run: openHere },
+      { key: "Space", run: openHere },
+    ];
+    const name = basename(path);
+    return split
+      ? [access(`${name} before`, false, wrap, keys, false), access(`${name} now`, false, wrap, keys)]
+      : [access(label, false, wrap, keys)];
+  }, [split, path, label, wrap]);
+
+  /** What the lines look like: their tints and changed words. */
+  const look: Extension = useMemo(() => {
+    const of = (own: readonly Row[], i: number): LineLook => {
+      const row = own[i];
+      if (!row) return {};
+      return row.kind === "fold" ? LOOK.fold : { ...LOOK[row.kind], marks: words.get(row.line) };
+    };
+    return lineLook.compute([viewRows], (state) => (i) => of(state.facet(viewRows), i));
+  }, [words]);
+
+  const extensions = (own: readonly Row[], n: number, era: Era): Extension => [
+    surface,
+    parts.current.how.of(how[n]!),
+    parts.current.rows.of(viewRows.of(own)),
+    parts.current.look.of(look),
+    lineColumn(
+      (i, state) => numberOf(state.facet(viewRows)[i], era),
+      () => String(now.current.lines.length),
+    ),
+    lineColumn(
+      (i, state) => SIGN[state.facet(viewRows)[i]?.kind ?? "ctx"],
+      () => SIGN.add,
+    ),
+    copied,
+    announced(era),
+    EditorView.domEventHandlers({
+      mousedown: (e, on) => {
+        const line = e.target instanceof Element ? e.target.closest<HTMLElement>(".cm-line") : null;
+        const row = line && e.button === 0 ? rowOn(on.state, on.posAtDOM(line)) : undefined;
+        if (row?.kind !== "fold") return false;
+        e.preventDefault();
+        open(row);
+        return true;
+      },
+    }),
+    EditorView.updateListener.of((u) => {
+      // Only what the person does: new rows, and going somewhere, say where the caret is themselves.
+      if (u.transactions.some((t) => t.selection && t.isUserEvent("select"))) settle(u.view);
+    }),
+  ];
+
+  // One column is one view for as long as it is shown; the two sides are made again for new rows, where the person was.
+  const kept = useRef<{ split: boolean; scroll: number; focus: number } | null>(null);
+  useLayoutEffect(() => {
+    now.current = { ...now.current, rows, lines };
+    let scroller: HTMLElement;
+    let end: () => void;
+    if (split) {
+      const { before, now: after, changes } = sides(rows);
+      const merge = new MergeView({
+        parent: box.current!,
+        a: { doc: textOf(before), extensions: extensions(before, 0, "old") },
+        b: { doc: textOf(after), extensions: extensions(after, 1, "new") },
+        highlightChanges: false,
+        gutter: false,
+        diffConfig: { override: () => changes },
+      });
+      views.current = [merge.a, merge.b];
+      scroller = merge.dom;
+      end = () => merge.destroy();
+    } else {
+      const v = new EditorView({ parent: box.current!, state: EditorState.create({ doc: textOf(rows), extensions: extensions(rows, 0, eraOf(lines)) }) });
+      views.current = [v];
+      scroller = v.scrollDOM;
+      end = () => v.destroy();
+    }
+    const last = views.current[views.current.length - 1]!;
+    const { i, column } = spotNow();
+    caretOn(i, column);
+    // The caret's line is what is on screen.
+    if (place.current) place.current = { ...place.current, top: 0 };
+    // Another layout has other heights: it opens on the caret.
+    if (kept.current?.split === split) scroller.scrollTop = kept.current.scroll;
+    else last.dispatch({ effects: EditorView.scrollIntoView(last.state.selection.main.head, { y: "center" }) });
+    if (kept.current && kept.current.focus >= 0) (views.current[kept.current.focus] ?? last).focus();
+    // Scrolled away from the caret, what is on screen is where the person is.
+    const scrolled = () => {
+      const caret = last.lineBlockAt(last.state.selection.main.head);
+      const seen = caret.bottom > scroller.scrollTop && caret.top < scroller.scrollTop + scroller.clientHeight;
+      const top = last.state.facet(viewRows)[topLine(last, scroller) - 1];
+      if (top) place.current = { ...START, ...place.current, top: seen ? 0 : lineOfIndex(now.current.lines, top.i) };
+    };
+    scroller.addEventListener("scroll", scrolled, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", scrolled);
+      kept.current = { split, scroll: scroller.scrollTop, focus: views.current.findIndex((v) => v.hasFocus) };
+      end();
+      views.current = [];
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [split, split ? rows : eraOf(lines)]);
+
+  useLayoutEffect(() => {
+    views.current.forEach((v, n) => v.dispatch({ effects: parts.current.how.reconfigure(how[n]!) }));
+  }, [how]);
+
+  // New rows in one column: what differs goes in as one change, and the caret stays on its line of the file.
+  useLayoutEffect(() => {
+    const [v] = views.current;
+    if (!split && v && v.state.facet(viewRows) !== rows) {
+      now.current = { ...now.current, rows, lines };
+      v.dispatch({
+        changes: changesBetween(v.state.doc, textOf(rows)),
+        effects: parts.current.rows.reconfigure(viewRows.of(rows)),
+      });
+      const { i, column } = spotNow();
+      caretOn(i, column);
+    }
+    const target = goingTo.current;
+    goingTo.current = null;
+    if (target !== null) goToIndex(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, split]);
+
+  useLayoutEffect(() => {
+    const own: (own: readonly Row[]) => LineColors = (r) => (i) => {
+      const row = r[i];
+      return row && row.kind !== "fold" ? (colors.get(row.line) ?? null) : null;
+    };
+    for (const v of views.current) v.dispatch({ effects: [parts.current.look.reconfigure(look), setColors.of(own(v.state.facet(viewRows)))] });
+  }, [rows, split, colors, look]);
+
+  // Each match as its line of the comparison and where it is in that line: both run forward.
+  const found = useMemo(() => {
+    let i = 0;
+    let from = 0;
+    return matches.map((m) => {
+      while (i + 1 < lines.length && from + lines[i]!.text.length + 1 <= m.start) from += lines[i++]!.text.length + 1;
+      return { i, start: m.start - from, end: m.end - from };
+    });
+  }, [matches, lines]);
+  /** The match last shown: opening a fold by hand does not go back to it. */
+  const shownMatch = useRef<object | undefined>(undefined);
+  useLayoutEffect(() => {
+    const here = found[current];
+    const fresh = shownMatch.current !== here;
+    const row = here && rows[rowAt(rows, here.i)];
+    if (row?.kind !== "fold") shownMatch.current = here;
+    else if (fresh) open(row, here!.i);
+    for (const v of views.current) {
+      const own = v.state.facet(viewRows);
+      const shown = found.flatMap((f) => {
+        const n = rowAt(own, f.i);
+        if (own[n]?.kind === "fold" || own[n]?.i !== f.i) return [];
+        const { from } = v.state.doc.line(n + 1);
+        return [{ f, match: { start: from + f.start, end: from + f.end } }];
+      });
+      const at = shown.findIndex((x) => x.f === here);
+      v.dispatch({
+        effects: [
+          setMatches.of({ matches: shown.map((x) => x.match), current: at }),
+          ...(at >= 0 && fresh ? [EditorView.scrollIntoView(shown[at]!.match.start, { y: "center" })] : []),
+        ],
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, current, rows, split]);
+
+  useLayoutEffect(() => {
+    if (!goTo || place.current?.went === goTo.n) return;
+    place.current = { ...START, ...place.current, went: goTo.n };
+    const i = indexOfLine(lines, goTo.line);
+    caretOn(i, 1);
+    goToIndex(i);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goTo?.n, goTo?.line]);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid={testId}>
+      {note && <p className="text-muted-foreground shrink-0 border-b px-4 py-1.5 text-xs">{note}</p>}
+      <div
+        ref={box}
+        className="min-h-0 min-w-0 flex-1 font-mono text-xs leading-5 [&>.cm-mergeView]:h-full [&>.cm-mergeView]:overflow-auto"
+      />
+    </div>
+  );
+}

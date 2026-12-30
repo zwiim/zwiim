@@ -1,9 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
 import { basename } from "@/lib/diff";
 import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
+import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { cn } from "@/lib/utils";
+import { CHANGE_BAR, findMark, LINE_FLASH, REMOVAL_RULE } from "./looks";
+import { START, type Place } from "./place";
 
 /**
  * The one line ending `text` can be typed in with: "\n", or "\r\n" when every
@@ -70,6 +73,30 @@ export function carryChanges(changes: LineChanges, from: string, to: string): Li
   return { added, removedBefore };
 }
 
+export interface FileTextProps {
+  text: string;
+  /** The file's path, which names its language. */
+  path?: string;
+  matches?: FindMatch[];
+  current?: number;
+  changes?: LineChanges;
+  /** Changed lines get a bar beside their numbers rather than a tint. */
+  bars?: boolean;
+  /** Lines (by index) that just changed; bumping the set's identity flashes them again. */
+  flash?: ReadonlySet<number>;
+  onChange?(text: string): void;
+  /** Where the caret is, 1-based, as it moves. */
+  onCaret?(line: number, column: number): void;
+  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
+  goTo?: { line: number; n: number };
+  onDoubleClick?(): void;
+  /** Where the person is in the file, shared with the Editor's code: opened there, and kept up to date. */
+  place?: RefObject<Place | null>;
+}
+
+/** The height of a line, in pixels (`leading-5`). */
+const LINE = 20;
+
 /**
  * Text in numbered lines, colored by its language, with find's `matches`
  * marked and the `current` one scrolled to; `changes` tint changed lines (or,
@@ -89,24 +116,8 @@ export function FileText({
   onCaret,
   goTo,
   onDoubleClick,
-}: {
-  text: string;
-  /** The file's path, which names its language. */
-  path?: string;
-  matches?: FindMatch[];
-  current?: number;
-  changes?: LineChanges;
-  /** Changed lines get a bar beside their numbers rather than a tint. */
-  bars?: boolean;
-  /** Lines (by index) that just changed; bumping the set's identity flashes them again. */
-  flash?: ReadonlySet<number>;
-  onChange?(text: string): void;
-  /** Where the caret is, 1-based, as it moves. */
-  onCaret?(line: number, column: number): void;
-  /** A line (1-based) to mark and scroll to; a new `n` goes there again. */
-  goTo?: { line: number; n: number };
-  onDoubleClick?(): void;
-}) {
+  place,
+}: FileTextProps) {
   const box = useRef<HTMLDivElement>(null);
   const lines = useMemo(() => {
     const out: { start: number; text: string }[] = [];
@@ -141,8 +152,16 @@ export function FileText({
   useEffect(() => {
     box.current?.querySelector("[data-current]")?.scrollIntoView?.({ block: "center", inline: "nearest" });
   }, [matches, current]);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !place?.current) return;
+    const { top, line } = place.current;
+    el.scrollTop = top ? (top - 1) * LINE : Math.max(0, line * LINE - el.clientHeight / 2);
+  }, [place]);
   useEffect(() => {
-    if (goTo) box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
+    if (!goTo || (place && place.current?.went === goTo.n)) return;
+    if (place) place.current = { ...START, ...place.current, went: goTo.n };
+    box.current?.querySelector('[data-line][aria-current="true"]')?.scrollIntoView?.({ block: "center", inline: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goTo?.n, goTo?.line]);
   // Set through the element, not as a child, so the text is in the page once.
@@ -159,7 +178,9 @@ export function FileText({
     if (!el || !onCaret) return;
     const before = el.value.slice(0, el.selectionStart);
     const line = before.split("\n").length;
-    onCaret(line, before.length - before.lastIndexOf("\n"));
+    const column = before.length - before.lastIndexOf("\n");
+    if (place) place.current = { ...START, ...place.current, line, column };
+    onCaret(line, column);
   };
   useLayoutEffect(() => {
     const el = area.current;
@@ -168,12 +189,17 @@ export function FileText({
     if (!filled.current) {
       el.value = typed;
       filled.current = true;
+      if (place?.current) {
+        const { line, column } = place.current;
+        const at = typed.split("\n").slice(0, line - 1).reduce((n, l) => n + l.length + 1, column - 1);
+        el.setSelectionRange(at, at);
+      }
       return;
     }
     replaceOutside(el, typed);
   }, [typed]);
   // A removal draws as a red rule at the top of the line after it, which never moves a line.
-  const removed = (i: number) => changes?.removedBefore.has(i) && "shadow-[inset_0_2px_0_var(--destructive)]";
+  const removed = (i: number) => changes?.removedBefore.has(i) && REMOVAL_RULE;
   const tint = !bars;
   const flashKey = useFlashKey(flash);
   return (
@@ -182,11 +208,14 @@ export function FileText({
       className="focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
       data-testid="file-content"
       // Read, it scrolls with the arrow keys once focused; typed in, the textarea has the focus.
-      data-code-scroll=""
+      {...{ [CODE_SCROLL]: "" }}
       role="group"
       aria-label={path ? `Lines of ${basename(path)}` : "Lines"}
       tabIndex={onChange ? undefined : 0}
       onDoubleClick={onDoubleClick}
+      onScroll={(e) => {
+        if (place) place.current = { ...START, ...place.current, top: Math.floor(e.currentTarget.scrollTop / LINE) + 1 };
+      }}
     >
       <div className="flex min-w-max font-mono text-xs leading-5">
         <div className="text-muted-foreground border-r text-right select-none" aria-hidden>
@@ -196,7 +225,7 @@ export function FileText({
               className={cn(
                 "px-2",
                 tint && changes?.added.has(i) && "bg-add text-done",
-                bars && changes?.added.has(i) && "shadow-[inset_-3px_0_0_var(--done)]",
+                bars && changes?.added.has(i) && CHANGE_BAR,
                 removed(i),
               )}
               data-changed={bars && changes?.added.has(i) ? "" : undefined}
@@ -221,7 +250,7 @@ export function FileText({
                     "px-3",
                     tint && changes?.added.has(i) && "bg-add",
                     removed(i),
-                    flash?.has(i) && "motion-safe:animate-line-flash",
+                    flash?.has(i) && LINE_FLASH,
                   )}
                 >
                   {marks.has(i) ? <Marked line={line} matches={matches} at={marks.get(i)!} current={current} /> : null}
@@ -234,7 +263,7 @@ export function FileText({
               className="caret-foreground col-start-1 row-start-1 resize-none overflow-hidden bg-transparent px-3 font-mono text-xs leading-5 whitespace-pre text-transparent outline-none"
               ref={area}
               // Focus here is editing: an agent's page does not pull the panel away (spec 7.4.4).
-              data-file-editor=""
+              {...{ [FILE_EDITOR]: "" }}
               aria-label="File text"
               wrap="off"
               spellCheck={false}
@@ -267,7 +296,7 @@ function useFlashKey(flash: ReadonlySet<number> | undefined): number {
 }
 
 /** How long typing pauses before the file is colored again. */
-const COLOR_SETTLE_MS = 300;
+export const COLOR_SETTLE_MS = 300;
 
 /** `value` once it has stayed the same for `ms`; the first value at once. */
 export function useSettled<T>(value: T, ms: number): T {
@@ -371,7 +400,7 @@ function Marked({ line, matches, at, current }: { line: { start: number; text: s
     const end = Math.min(m.end - line.start, line.text.length);
     parts.push(line.text.slice(from, start));
     parts.push(
-      <mark key={i} className={cn("text-foreground rounded-xs", i === current ? "bg-brand/40" : "bg-brand-halo")} data-current={i === current || undefined}>
+      <mark key={i} className={cn("text-foreground", findMark(i === current))} data-current={i === current || undefined}>
         {line.text.slice(start, end)}
       </mark>,
     );

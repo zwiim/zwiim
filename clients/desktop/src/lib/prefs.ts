@@ -429,6 +429,15 @@ export function rememberMarkdownStyle(value: MarkdownStyle): void {
   write("markdown_style", value);
 }
 
+/** Long lines wrap in the Editor's code. */
+export function codeWrap(): boolean {
+  return read<unknown>("code_wrap", false) === true;
+}
+
+export function rememberCodeWrap(on: boolean): void {
+  write("code_wrap", on);
+}
+
 /** How a changed file reads: one column, or old and new side by side. */
 export type DiffLayout = "unified" | "split";
 

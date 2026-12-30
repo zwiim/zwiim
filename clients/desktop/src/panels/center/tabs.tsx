@@ -27,9 +27,9 @@ export interface OpenDoc {
   at?: OpenAt;
 }
 
-/** What an open file is asked to show: its changes or itself, or a line (1-based); a new `n` asks again. */
+/** What an open file is asked to show: its changes or itself ("same" is the one it shows), or a line (1-based); a new `n` asks again. */
 export interface OpenAt {
-  view?: "file" | "changes";
+  view?: "file" | "changes" | "same";
   line?: number;
   n: number;
 }

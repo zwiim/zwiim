@@ -13,6 +13,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
+import { previewKind } from "@zwiim/preview";
 import {
   hasCapability,
   isClientError,
@@ -130,6 +131,9 @@ const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
   a.kind === b.kind && (a.kind === "local" || a.hostId === (b as { hostId: string }).hostId);
 const choiceKey = (c: HostChoice) => (c.kind === "local" ? "local" : `remote:${c.hostId}`);
+
+/** The kinds of file that open as numbered lines. */
+const LINED: ReadonlySet<ReturnType<typeof previewKind>> = new Set(["text", "html"]);
 
 /**
  * A host on another computer, directly or through the account's Cloud as
@@ -892,6 +896,15 @@ export function Workbench({
   };
   useShortcut("palette", () => togglePalette("all"));
   useShortcut("open-file", () => togglePalette("file"), !!workspace && !readOnly && pane === "workspace" && listing === "workspaces");
+  // One read as lines: an image, a table or a document has none.
+  const openFile = editing ? docs.find((d) => docKey(d) === currentKey && LINED.has(previewKind(basename(d.path)))) : undefined;
+  /** Goes to a line of the file the Editor shows, in its text or its changes, whichever is on screen. */
+  function goToLine(line: number) {
+    setDocs((all) => all.map((d) => (d === openFile ? { ...d, at: { view: "same", line, n: ++opens.current } } : d)));
+    focusArea("code");
+  }
+  useShortcut("go-to-line", () => setPalette({ scope: "file", query: ":", n: ++paletteOpens.current }), !!openFile);
+
   /** The ⌘/ sheet of every shortcut; it takes the palette's place. */
   const [sheet, setSheet] = useState(false);
   useShortcut("shortcut-sheet", () => {
@@ -1223,6 +1236,7 @@ export function Workbench({
             selectWorkspace(id);
           }}
           onOpenFile={(path) => workspace && openDoc({ workspaceId: workspace.workspace_id, path })}
+          onGoToLine={openFile && goToLine}
           onAddFile={
             workspace && chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined
           }
@@ -1601,6 +1615,7 @@ export function Workbench({
                         changesFrom={d.diff}
                         at={d.at}
                         active={current === d}
+                        code={inEditorView}
                         onDirty={onDirty}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));

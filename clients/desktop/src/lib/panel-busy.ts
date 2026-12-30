@@ -12,6 +12,9 @@ export const BUSY_MS = 4000;
 /** Marks a file editor's text, wherever it is: focus there is editing. */
 export const FILE_EDITOR = "data-file-editor";
 
+/** Marks a file's lines, page or changes that are read: they scroll with the keyboard once focused. */
+export const CODE_SCROLL = "data-code-scroll";
+
 /** Where focus is typing: a text field, an editable region, or a terminal. */
 const TYPING =
   'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, select, [contenteditable=""], [contenteditable="true"], .xterm';

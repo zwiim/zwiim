@@ -11,6 +11,7 @@ import {
 } from "@zwiim/preview";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { findMark } from "@/panels/files/looks";
 
 type Active = { r: number; c: number; row: DelimitedRow };
 /** A find match in one row: its cell, where it runs, and whether it is the current one. */
@@ -187,7 +188,7 @@ function marked(value: string, marks: Mark[]) {
   for (const m of marks) {
     parts.push(value.slice(from, m.start));
     parts.push(
-      <mark key={m.start} className={cn("text-foreground rounded-xs", m.current ? "bg-brand/40" : "bg-brand-halo")} data-current={m.current || undefined}>
+      <mark key={m.start} className={cn("text-foreground", findMark(!!m.current))} data-current={m.current || undefined}>
         {value.slice(m.start, m.end)}
       </mark>,
     );

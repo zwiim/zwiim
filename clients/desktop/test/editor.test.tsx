@@ -5,7 +5,9 @@ import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwii
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
-import { rememberPanel, rememberWelcomed } from "@/lib/prefs";
+import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
+import { undo } from "@codemirror/commands";
+import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -147,10 +149,15 @@ describe("switching a worktree between Chat and Editor", () => {
     const text = () => screen.getByLabelText("File text") as HTMLTextAreaElement;
     fireEvent.change(text(), { target: { value: "hello from me" } });
     await openEditor();
-    expect(text().value).toBe("hello from me");
+    expect(codeText("Code of a.txt")).toBe("hello from me");
+    typeCode("Code of a.txt", "!", 13);
     await backToChat();
-    expect(text().value).toBe("hello from me");
+    expect(text().value).toBe("hello from me!");
+    // The caret came along, and so does undo on the way back.
+    expect(text().selectionStart).toBe(14);
     await openEditor();
+    act(() => void undo(codeView("Code of a.txt")));
+    expect(codeText("Code of a.txt")).toBe("hello from me");
     await click(button("Close a.txt"));
     expect(screen.getByRole("dialog", { name: "Discard unsaved edits?" })).toBeTruthy();
     c.dispose();
@@ -404,7 +411,7 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith();
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.rs");
-    await click(screen.getByRole("radio", { name: "File" }));
+    await click(screen.getByRole("radio", { name: "Edit" }));
     // Chosen again, its changes show again.
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
@@ -463,8 +470,8 @@ describe("the Editor's rail and Explorer", () => {
     await act(() => new Promise((done) => setTimeout(done, 200)));
     expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
     await click(button("a.txt line 12: line 12"));
-    const lines = screen.getByTestId("file-content").querySelectorAll("[data-line]");
-    expect(lines[11]!.getAttribute("aria-current")).toBe("true");
+    expect(caretOf("Code of a.txt").line).toBe(12);
+    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')!.textContent).toBe("line 12");
     c.dispose();
   });
 
@@ -583,8 +590,7 @@ describe("the Editor's tabs", () => {
 
   it("marks a file with typing not saved", async () => {
     const { c } = await withFiles("a.txt");
-    await click(button("Edit"));
-    fireEvent.change(screen.getByLabelText("File text"), { target: { value: "mine" } });
+    typeCode("Code of a.txt", "mine", 0);
     expect(files().getByRole("button", { name: "a.txt, Unsaved" })).toBeTruthy();
     c.dispose();
   });
@@ -900,6 +906,402 @@ describe("the Editor's edges", () => {
     expect(JSON.parse(localStorage.getItem("zwiim.desktop.panel")!).collapsed).toBe(true);
     await press({ key: "1", code: "Digit1", altKey: true, ...MOD });
     expect(rail().getByRole("button", { name: "Browser, an agent opened a page" })).toBeTruthy();
+    c.dispose();
+  });
+});
+
+describe("a file in the Editor", () => {
+  const CODE = "Code of a.txt";
+  /** a.txt open in the Editor, on a Host that keeps what is written; `agent` writes as an agent would. */
+  async function withCode(content: string, over: { readonly?: boolean } = {}) {
+    const t = workbenchHost();
+    const file = { content, etag: 1 };
+    const read = () => ({ path: "a.txt", content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: !!over.readonly, line_ending: "lf" });
+    t.handlers["files.read"] = read;
+    t.handlers["files.write"] = (p) => {
+      if (p.etag !== `e${file.etag}`) throw new ZwiimClientError("file_changed", "File has changed on disk.", 409);
+      file.content = p.content;
+      file.etag++;
+      return read();
+    };
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openFile("a.txt");
+    await openEditor();
+    const agent = async (next: string) => {
+      file.content = next;
+      file.etag++;
+      await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
+      await tick();
+    };
+    return { c, file, agent };
+  }
+
+  it("is typed in without pressing Edit, and saved with ⌘S", async () => {
+    const { c, file } = await withCode("one\n");
+    for (const name of ["Edit", "Done", "Save", "Revert"]) expect(noButton(name)).toBeNull();
+    typeCode(CODE, "!", 3);
+    expect(screen.queryByTestId("editing-pill")).toBeNull();
+    expect(button("Save")).toBeTruthy();
+    expect(button("Revert")).toBeTruthy();
+    act(() => codeView(CODE).focus());
+    await press({ key: "s", ...MOD });
+    expect(file.content).toBe("one!\n");
+    expect(noButton("Save")).toBeNull();
+    expect(screen.getByTestId("file-saved").textContent).toBe("Saved");
+    await backToChat();
+    // Nothing unsaved: the Chat view reads it.
+    expect(screen.queryByLabelText("File text")).toBeNull();
+    c.dispose();
+  });
+
+  it("goes back to the file with Revert, with nothing left to undo", async () => {
+    const { c } = await withCode("one\n");
+    typeCode(CODE, "!", 3);
+    await click(button("Revert"));
+    expect(codeText(CODE)).toBe("one\n");
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("one\n");
+    c.dispose();
+  });
+
+  it("asks what to keep when the agent writes under unsaved typing", async () => {
+    const { c, agent } = await withCode("one\n");
+    typeCode(CODE, "!", 3);
+    await agent("agent\n");
+    expect(codeText(CODE)).toBe("one!\n");
+    await click(within(screen.getByTestId("agent-edit-banner")).getByRole("button", { name: "Use agent's version" }));
+    expect(codeText(CODE)).toBe("agent\n");
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("agent\n");
+    c.dispose();
+  });
+
+  it("shows what the agent writes, keeping the caret and what was typed before undoable", async () => {
+    const { c, agent, file } = await withCode("one\ntwo\n");
+    typeCode(CODE, "!", 7);
+    act(() => codeView(CODE).focus());
+    await press({ key: "s", ...MOD });
+    await agent(`zero\n${file.content}`);
+    expect(codeText(CODE)).toBe("zero\none\ntwo!\n");
+    expect(caretOf(CODE)).toEqual({ line: 3, column: 5 });
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe("zero\none\ntwo\n");
+    c.dispose();
+  });
+
+  it("opens on the line that was at the top in the Chat view", async () => {
+    const t = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join("\n");
+    const { c } = await withCode(t);
+    await backToChat();
+    const lines = () => screen.getByTestId("file-content");
+    lines().scrollTop = 1580;
+    fireEvent.scroll(lines());
+    await openEditor();
+    await backToChat();
+    expect(lines().scrollTop).toBe(1580);
+    c.dispose();
+  });
+
+  it("puts the caret in the text on Edit in the Chat view", async () => {
+    const { c } = await withCode("one\n");
+    await backToChat();
+    await openFile("a.txt");
+    await click(button("Edit"));
+    await act(() => new Promise((done) => requestAnimationFrame(done)));
+    expect(document.activeElement).toBe(screen.getByLabelText("File text"));
+    c.dispose();
+  });
+
+  it("is read with a caret when it cannot be written", async () => {
+    const { c } = await withCode("one\n", { readonly: true });
+    expect(codeView(CODE).contentDOM.getAttribute("aria-readonly")).toBe("true");
+    expect(screen.getByText("Read only")).toBeTruthy();
+    c.dispose();
+  });
+});
+
+describe("a file's changes in the Editor", () => {
+  const CHANGES = "Changes to a.txt";
+  const CODE = "Code of a.txt";
+  const now = [...Array.from({ length: 40 }, (_, i) => `line ${i + 1}`), "new", "end"].join("\n") + "\n";
+  const frame = () => act(() => new Promise((done) => requestAnimationFrame(done)));
+
+  /** a.txt, whose line 41 was "old", open in the Editor on its changes. */
+  async function withChanges(prepare: (t: FakeTransport) => void = () => {}) {
+    const t = workbenchHost();
+    const file = { content: now, etag: 1, patch: "@@ -41 +41 @@\n-old\n+new\n" };
+    t.handlers["git.status"] = () => [];
+    t.handlers["git.diff"] = (p) => ({
+      base_commit: "b".repeat(40),
+      truncated: false,
+      files: [{ path: "a.txt", change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false }],
+      ...(p.file ? { patch: file.patch, whole_file: true } : {}),
+    });
+    t.handlers["files.read"] = () => ({ path: "a.txt", content: file.content, etag: `e${file.etag}`, mtime_ms: null, readonly: false, line_ending: "lf" });
+    prepare(t);
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openEditor();
+    await click(within(screen.getByRole("complementary", { name: "Explorer" })).getByRole("button", { name: /^a.txt, / }));
+    const agent = async (content: string, patch = file.patch) => {
+      file.content = content;
+      file.patch = patch;
+      file.etag++;
+      await t.feedEvent("workspace.diff_changed", { workspace_id: "w1" });
+      await tick();
+    };
+    return { c, agent, t };
+  }
+  const rowNow = () => codeView(CHANGES).state.doc.line(caretOf(CHANGES).line).text;
+
+  it("goes to Edit and back with ⌘E, on the same line", async () => {
+    const { c } = await withChanges();
+    expect(rowNow()).toBe("old");
+    caretTo(CHANGES, caretOf(CHANGES).line + 1, 2);
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "e", ...MOD });
+    await frame();
+    expect(caretOf(CODE)).toEqual({ line: 41, column: 2 });
+    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    expect(screen.getByRole("radio", { name: "Edit" }).getAttribute("aria-checked")).toBe("true");
+    caretTo(CODE, 42);
+    await press({ key: "e", ...MOD });
+    await frame();
+    expect(rowNow()).toBe("end");
+    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    c.dispose();
+  });
+
+  it("finds in every line, and Replace goes to the file's text", async () => {
+    const { c } = await withChanges();
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "f", ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "old" } });
+    await tick();
+    expect(screen.getByTestId("find-count").textContent).toBe("1 of 1");
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "new" } });
+    await tick();
+    await click(button("Show replace"));
+    expect(screen.queryByRole("textbox", { name: CHANGES })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Replace with" }), { target: { value: "newer" } });
+    await click(button("Replace all"));
+    expect(codeText(CODE)).toBe(now.replace("new", "newer"));
+    // One undo takes the Replace back.
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now);
+    c.dispose();
+  });
+
+  it("says when unsaved typing is not in the changes shown", async () => {
+    const { c } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    expect(screen.getByText("Your edits are not saved, so they are not shown here")).toBeTruthy();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(codeText(CODE)).toBe(`mine ${now}`);
+    c.dispose();
+  });
+
+  it("compares unsaved typing with what the agent wrote, line by line", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await agent(now.replace("line 1\n", "agent 1\n"));
+    await click(button("Compare"));
+    const compare = screen.getByTestId("file-compare");
+    expect(compare.textContent).toContain("agent 1");
+    expect(compare.textContent).toContain("mine line 1");
+    expect(rowNow()).toBe("mine line 1");
+    c.dispose();
+  });
+
+  it("goes side by side where there is room, as the Diff tab remembers it", async () => {
+    let width = 500;
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ width, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }));
+    const first = await withChanges();
+    const split = () => button("Side by side");
+    expect(split().getAttribute("aria-disabled")).toBe("true");
+    await click(split());
+    expect(diffLayout()).toBe("unified");
+    await backToChat();
+    first.c.dispose();
+    cleanup();
+    width = 700;
+    const { c } = await withChanges();
+    await click(split());
+    expect(split().getAttribute("aria-pressed")).toBe("true");
+    expect(diffLayout()).toBe("split");
+    expect(screen.getByRole("textbox", { name: "a.txt before" })).toBeTruthy();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(noButton("Side by side")).toBeNull();
+    box.mockRestore();
+    c.dispose();
+  });
+
+  /** Type a line's number where ⌃G opens, and go. */
+  async function goToLine(n: string) {
+    await press({ key: "g", ctrlKey: true });
+    const palette = screen.getByRole("combobox") as HTMLInputElement;
+    expect(palette.value).toBe(":");
+    fireEvent.change(palette, { target: { value: `:${n}` } });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining(`Go to line ${n}`)]);
+    fireEvent.keyDown(palette, { key: "Enter" });
+    await tick();
+  }
+
+  it("goes to a line with ⌃G, in a fold of its changes or in its text, typing not saved or not", async () => {
+    const { c } = await withChanges();
+    await goToLine("12");
+    expect(rowNow()).toBe("line 12");
+    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(caretOf(CODE).line).toBe(12);
+    typeCode(CODE, "mine ");
+    await goToLine("30");
+    expect(caretOf(CODE)).toEqual({ line: 30, column: 1 });
+    expect(codeText(CODE)).toContain("mine line 12");
+    await goToLine("999");
+    expect(caretOf(CODE).line).toBe(codeView(CODE).state.doc.lines);
+    c.dispose();
+  });
+
+  it("has no line to go to without a file open, or in the Chat view", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await press({ key: "g", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    await backToChat();
+    await openFile("a.txt");
+    await press({ key: "g", ctrlKey: true });
+    expect(screen.queryByRole("combobox")).toBeNull();
+    c.dispose();
+  });
+
+  it("wraps long lines from the header, remembered, and with ⌥Z where nothing is typed", async () => {
+    const { c } = await withChanges();
+    const wrap = () => button("Wrap long lines").getAttribute("aria-pressed");
+    const wraps = (name: string) => codeView(name).contentDOM.classList.contains("cm-lineWrapping");
+    expect([wrap(), wraps(CHANGES)]).toEqual(["false", false]);
+    act(() => codeView(CHANGES).focus());
+    await press({ key: "Ω", code: "KeyZ", altKey: true });
+    expect([wrap(), wraps(CHANGES)]).toEqual(["true", true]);
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    expect(wraps(CODE)).toBe(true);
+    act(() => codeView(CODE).focus());
+    await press({ key: "Ω", code: "KeyZ", altKey: true });
+    act(() => composer().focus());
+    await press({ key: "ż", code: "KeyZ", altKey: true });
+    expect(wrap()).toBe("true");
+    await click(button("Wrap long lines"));
+    expect([wrap(), wraps(CODE)]).toEqual(["false", false]);
+    c.dispose();
+  });
+
+  const find = async (query: string) => {
+    await press({ key: "f", ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: query } });
+    await tick();
+  };
+  const replaceAll = async (query: string, by: string) => {
+    fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: query } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Replace with" }), { target: { value: by } });
+    await tick();
+    await click(button("Replace all"));
+  };
+
+  it("undoes a Replace that brought the saved text back", async () => {
+    const { c } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    act(() => codeView(CODE).focus());
+    await find("new");
+    await click(button("Show replace"));
+    await replaceAll("new", "bar");
+    await replaceAll("bar", "new");
+    expect(codeText(CODE)).toBe(now);
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now.replace("new", "bar"));
+    act(() => void undo(codeView(CODE)));
+    expect(codeText(CODE)).toBe(now);
+    c.dispose();
+  });
+
+  it("goes to Edit on Replace while comparing", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await agent(now.replace("line 1\n", "agent 1\n"));
+    await click(button("Compare"));
+    act(() => codeView(CHANGES).focus());
+    await find("mine");
+    await click(button("Show replace"));
+    await replaceAll("mine", "ours");
+    expect(codeText(CODE)).toBe(`ours ${now}`);
+    c.dispose();
+  });
+
+  it("shows what is on disk in Changes while the agent's write waits on unsaved typing", async () => {
+    const { c, agent } = await withChanges();
+    await click(screen.getByRole("radio", { name: "Edit" }));
+    typeCode(CODE, "mine ", 0);
+    await click(screen.getByRole("radio", { name: "Changes" }));
+    await agent(`top\n${now}`, "@@ -0,0 +1 @@\n+top\n@@ -41 +42 @@\n-old\n+new\n");
+    const text = codeView(CHANGES).state.doc.toJSON();
+    expect(text.slice(0, 2)).toEqual(["top", "line 1"]);
+    expect(text.slice(-4)).toEqual(["line 40", "old", "new", "end"]);
+    c.dispose();
+  });
+
+  it("opens on the first change however late the comparison comes", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    const { c } = await withChanges((t) => {
+      const diffOf = t.handlers["git.diff"]!;
+      t.handlers["git.diff"] = async (p) => {
+        if (p.file) await held;
+        return diffOf(p);
+      };
+    });
+    expect(screen.queryByRole("textbox", { name: CODE })).toBeNull();
+    await act(async () => answer());
+    await tick();
+    await tick();
+    expect(rowNow()).toBe("old");
+    c.dispose();
+  });
+
+  it("leaves what is selected and shown alone when another file changes", async () => {
+    const { c, agent } = await withChanges();
+    const view = codeView(CHANGES);
+    act(() => view.dispatch({ selection: { anchor: 0, head: 5 }, userEvent: "select" }));
+    const before = view.state;
+    await agent(now);
+    expect(codeView(CHANGES)).toBe(view);
+    expect(view.state.doc).toBe(before.doc);
+    expect(view.state.selection.main.toJSON()).toEqual({ anchor: 0, head: 5 });
+    c.dispose();
+  });
+
+  it("marks a search hit in the text of a file that shows its changes", async () => {
+    const { c } = await withChanges((t) => {
+      t.handlers["files.search"] = () => ({ matches: [{ path: "a.txt", line: 12, text: "line 12", start: 0, end: 4 }], truncated: false });
+    });
+    await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
+    fireEvent.change(screen.getByRole("textbox", { name: "Search in files" }), { target: { value: "line" } });
+    await act(() => new Promise((done) => setTimeout(done, 200)));
+    await click(button("a.txt line 12: line 12"));
+    expect(caretOf(CODE).line).toBe(12);
+    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')?.textContent).toBe("line 12");
+    c.dispose();
+  });
+
+  it("goes past the lines a large file opens with", async () => {
+    const many = Array.from({ length: 12_000 }, (_, i) => `line ${i + 1}`).join("\n");
+    const { c } = await withChanges((t) => {
+      t.handlers["files.read"] = () => ({ path: "a.txt", content: many, etag: "e1", mtime_ms: null, readonly: false, line_ending: "lf" });
+    });
+    await click(screen.getByRole("radio", { name: "File" }));
+    await goToLine("11500");
+    expect(caretOf(CODE).line).toBe(11_500);
     c.dispose();
   });
 });

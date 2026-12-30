@@ -1257,6 +1257,18 @@ worktree that is archived, or a read-only repository root, has no Editor.
    code. Skip to code and Skip to composer are the first two stops. Rail, Explorer, Code, Conversation and Terminal are
    named landmarks or regions, and the open file's name is the page's heading.
 9. Git's graph stays in the Chat view: ⌘⇧G goes there.
+10. **The code** is an editor (CodeMirror), in the app's mono 12px on 20px lines and the person's code theme. A file that
+    can be written is typed in at once: there is no Edit button, and Revert and Save show only while something is not saved.
+    Undo is the person's own: what an agent writes is never a step of it, and it lasts through a switch of view. Tab types
+    the file's own indent; Esc then Tab, or F6, leaves the code. ⌘D adds the next match to the selection. Every app
+    shortcut works with the caret in the code.
+11. **Changes and Edit** are a changed file's two views, and ⌘E goes between them on the same line. Changes is read with a
+    caret, line by line: kept, added (`add`, a + beside its number) and removed (`del`, a −) lines, and one line for each
+    fold, which Enter, Space or a click opens. A screen reader hears what each line is ("Added line 31", "Removed line")
+    before the line. Side by side shows the file before beside the file now, from 576 of code; it is the Diff tab's own
+    choice. Typing that is not saved is not in Changes, and a line over it says so.
+12. ⌃G, or `:12` in ⌘P, goes to a line, opening its fold. Wrap long lines is a button, remembered; ⌥Z does it where
+    nothing is typed, because it is a letter on some keyboards.
 
 ### Shortcuts
 
@@ -1275,7 +1287,8 @@ shortcut (⌘B, ⌘⇧E, ⌘⇧R, ⌘1…) reaches the app and never the page.
 4. ⌘J jump to what needs you
 5. ⌘B sidebar, ⌘⌥B right panel
 6. ⌘⇧E Files, ⌘⇧R review, ⌘⇧G Git, ⌘⇧B Browser, ⌃` terminal. ⌥⌘E the Editor or chat; in the Editor also ⌘⇧F
-   search in files, ⌘[ / ⌘] back and forward, F6 / ⇧F6 next and previous area
+   search in files, ⌘[ / ⌘] back and forward, F6 / ⇧F6 next and previous area, ⌃G go to line, ⌘E Changes or Edit, and in
+   Changes ⌥Z wrap
 7. ⌘⇧A agents, ⌘. model picker, ⇧Tab mode, ⌘⇧L task list
 8. Effort moves from ⌘⇧/ to ⌘⇧. (⌘? is the macOS Help search)
 9. Esc stops the agent when the composer has focus and no approval card is open
@@ -2036,3 +2049,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-24 | Desktop: the agent's own modes, by its names | Ask/Plan/Auto hid real modes (Claude's Accept edits and Auto read Ask; Codex's Read-only and Auto review were unreachable; Gemini had none, and its yolo read Ask). The picker lists exactly what the agent offers; kind only styles the full-access warning. New chats no longer default to full access. Supersedes 2026-10-17 |
 | 2026-12-24 | Phone: the agent's own modes in a list sheet | A three-segment switch can't hold Claude Code's five or Codex's four modes; a list shows each by the agent's name and description. Only the agent's full-access mode asks first and turns the border amber; untagged modes (Gemini's yolo) carry no warning because the agent gave no kind |
 | 2026-12-27 | Desktop: Editor, a second view of a worktree; the composer never hides in it | Some people will not ship code they have not read, and a chat with a panel lets them see changes but not work in them. A view per worktree, not an app mode, so the rest of Zwiim stays as it is. Its button sits with Files, Diff, Git and Browser, where people already look for the code. An early mockup hid the composer behind a Chat button in narrow windows, and the user turned it down: driving the agent from the code is the point, so the composer docks under the code instead. A simpler, review-only version was turned down too: review aids are added to the editor, never in place of it |
+| 2026-12-27 | Desktop: the Editor's code is CodeMirror, and a file's changes are a document of their own rows | A textarea over colored lines has no several carets, lasting undo or indent of its own. CodeMirror's own diff view was tried and turned down: it colors removed lines only through its own language support, the caret skips them, and it makes a diff that can differ from Git's. As plain rows they can be walked, heard, selected and copied. Its merge view is used only to keep two sides level |
