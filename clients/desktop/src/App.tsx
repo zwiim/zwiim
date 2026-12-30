@@ -2534,12 +2534,17 @@ function TabPane({
         onPress?.();
         onUse?.(e.target as Element);
       }}
-      onWheel={onUse && ((e) => onUse(e.target as Element))}
-      onKeyDown={
-        (onEscape || onUse) &&
+      // On the way down: the code keeps the scrolls and keys it uses to itself.
+      onWheelCapture={onUse && ((e) => onUse(e.target as Element))}
+      onKeyDownCapture={
+        onUse &&
         ((e) => {
-          if (!e.metaKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) onUse?.(e.target as Element);
-          if (!onEscape) return;
+          if (!e.metaKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) onUse(e.target as Element);
+        })
+      }
+      onKeyDown={
+        onEscape &&
+        ((e) => {
           if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && onEscape(e.target as Element))
             e.preventDefault();
         })
