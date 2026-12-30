@@ -112,6 +112,7 @@ export function GitPanel({
     setStatus(null);
     setLog(null);
     setExcluded(new Set());
+    leftOut.current = new Set();
     setMessage("");
     setNotice(null);
     setSheet(null);

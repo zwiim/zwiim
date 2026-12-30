@@ -23,7 +23,7 @@ import { ASK_WHY_MESSAGE, changeName, isTest, NOT_CONNECTED, SAVE_FIRST, YOURS }
 /** What is left to review of `path`, while its changes show (`shown`). */
 export function useFileReview(workspaceId: string, path: string, { code, active, shown }: { code: boolean; active: boolean; shown: boolean }) {
   const review = useReview(code ? workspaceId : null);
-  const { detail, fresh } = useReviewFile(workspaceId, path, review, active);
+  const { detail, fresh, current } = useReviewFile(workspaceId, path, review, active);
   const [showAll, setShowAll] = useState(false);
   const patch = detail?.patch ?? null;
   const read = useMemo(() => (patch === null ? null : fullFile(patch, null)), [patch]);
@@ -31,7 +31,7 @@ export function useFileReview(workspaceId: string, path: string, { code, active,
   const last = useRef<readonly FileLine[] | null>(null);
   const lines = read && last.current && sameLines(last.current, read) ? last.current : read;
   last.current = lines;
-  return { review, detail, fresh, showAll, setShowAll, lines: shown && !showAll ? lines : null };
+  return { review, detail, fresh, current, showAll, setShowAll, lines: shown && !showAll ? lines : null };
 }
 
 /** What names each change by its text, so it is known again wherever it has moved; alike ones by their order. */
@@ -56,7 +56,7 @@ interface Chosen {
 }
 
 export function useReviewUi({
-  data: { review, detail, fresh, showAll, setShowAll, lines },
+  data: { review, detail, fresh, current, showAll, setShowAll, lines },
   workspaceId,
   path,
   active,
@@ -159,13 +159,17 @@ export function useReviewUi({
   // Stepped to from another file: its first change, or its last, wherever it was left.
   const landed = useRef<number | null>(null);
   useEffect(() => {
-    if (!askedAt?.change || !n || landed.current === askedAt.n) return;
+    if (!askedAt?.change || landed.current === askedAt.n) return;
+    // Typing that is not saved keeps the file on its text: the step is over, not waiting for its changes to show.
+    if (!n && unsaved) landed.current = askedAt.n;
+    // Behind another tab it was not read again: which change is the last is known once it is.
+    if (!n || !current) return;
     landed.current = askedAt.n;
     const k = askedAt.change === "last" ? n - 1 : 0;
     openFor(k);
     handle.current?.go(k);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [askedAt, n]);
+  }, [askedAt, n, current]);
 
   /** Change `k` as lines to speak of. */
   const linesOf = (k: number): Lines => {

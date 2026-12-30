@@ -98,25 +98,25 @@ export function useReview(id: string | null): Review | null {
   return has ? place : null;
 }
 
-/** File `path` of `review`, read while `on`: null when it has nothing to review; `fresh` once read since the last decision. */
-export function useReviewFile(id: string, path: string, review: Review | null, on: boolean): { detail: ReviewDetail | null; fresh: boolean } {
+/** File `path` of `review`, read while `on`: null when it has nothing to review; `fresh` once read since the last decision, `current` once read since anything changed. */
+export function useReviewFile(id: string, path: string, review: Review | null, on: boolean): { detail: ReviewDetail | null; fresh: boolean; current: boolean } {
   const controller = useController();
   const revision = useHost((s) => s.diffRevision[id] ?? 0);
   const listed = !!review?.files?.some((f) => f.path === path);
-  const [read, setRead] = useState<{ detail: ReviewDetail | null; decisions: number }>({ detail: null, decisions: 0 });
+  const [read, setRead] = useState<{ detail: ReviewDetail | null; decisions: number; revision: number }>({ detail: null, decisions: 0, revision: -1 });
   const n = useRef(0);
   const decisions = review?.decisions ?? 0;
   useEffect(() => {
     const mine = ++n.current;
-    if (!listed) return setRead({ detail: null, decisions });
+    if (!listed) return setRead({ detail: null, decisions, revision });
     if (!on) return;
     void once(controller, `file ${id} ${path}`, async () => {
       if (mine !== n.current) return;
       const d = await controller.client.request("review.file", { workspace_id: id, file: path });
-      if (decisions === placeOf(controller, id).decisions) setRead({ detail: d.kept_id === null && d.now_id === null ? null : d, decisions });
+      if (decisions === placeOf(controller, id).decisions) setRead({ detail: d.kept_id === null && d.now_id === null ? null : d, decisions, revision });
     });
   }, [controller, id, path, listed, on, revision, decisions]);
-  return { detail: listed ? read.detail : null, fresh: read.decisions === decisions };
+  return { detail: listed ? read.detail : null, fresh: read.decisions === decisions, current: read.decisions === decisions && read.revision === revision };
 }
 
 export type Decision = "keep" | "undo";

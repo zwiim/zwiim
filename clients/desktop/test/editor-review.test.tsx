@@ -725,6 +725,34 @@ describe("the review bar", () => {
     c.dispose();
   });
 
+  it("steps back to the last change of a file as it is now, not as it was last read", async () => {
+    const { c, wrote } = await review();
+    await click(inBar("File 1 of 2, next file"));
+    // While its tab is behind another.
+    await wrote("a.txt", lines({ 2: "A", 15: "B", 28: "C", 30: "E" }));
+    await click(inBar("Previous change"));
+    expect(bar().textContent).toContain("Change 4 of 4");
+    expect(caretLine()).toBe("line 30");
+    c.dispose();
+  });
+
+  it("does not move the caret later for a step that found typing", async () => {
+    const { c } = await review();
+    const show = (name: string) => click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name }));
+    await show("Edit");
+    const v = codeView("Code of a.txt");
+    act(() => v.dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.type" }));
+    await tick();
+    await click(within(screen.getByTestId("review-list")).getByRole("button", { name: /b\.txt/ }));
+    await click(inBar("Previous change"));
+    expect(screen.queryByRole("textbox", { name: CHANGES })).toBeNull();
+    await click(button("Save"));
+    act(() => codeView("Code of a.txt").dispatch({ selection: { anchor: 0 } }));
+    await show("Changes");
+    expect(caretLine()).not.toBe("line 28");
+    c.dispose();
+  });
+
   it("decides on a file only once it has been read", async () => {
     const { t, c } = await review();
     const read = t.handlers["review.file"]!;

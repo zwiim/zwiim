@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
@@ -159,6 +160,33 @@ describe("git panel", () => {
     expect(t.calls.find((x) => x.op === "git.commit")!.params).toMatchObject({ files: ["b.txt", "c.txt"] });
     fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
     expect(ticked()).toEqual([false]);
+  });
+
+  it("leaves out what is to review in a worktree switched to with the form open", async () => {
+    const t = new FakeTransport();
+    const w2 = { ...W1, workspace_id: "w2" };
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    t.handlers["workspace.list"] = () => [W1, w2];
+    t.handlers["review.list"] = () => ({ list_id: "1", files: [{ path: "a.txt", changes: 2, ...change }], truncated: false });
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+    t.handlers["git.log"] = () => log();
+    let go = (_: WorkspaceInfo) => {};
+    function Panel() {
+      const [workspace, setWorkspace] = useState<WorkspaceInfo>(w2);
+      go = setWorkspace;
+      return <GitPanel workspace={workspace} editor />;
+    }
+    await mount(t, <Panel />);
+    const to = async (w: WorkspaceInfo) => {
+      act(() => go(w));
+      await tick();
+    };
+    await to(W1);
+    const open = () => fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
+    open();
+    await to(w2);
+    open();
+    expect((within(screen.getByTestId("git-status")).getAllByRole("checkbox").at(-1) as HTMLInputElement).checked).toBe(false);
   });
 
   it("commits with ⌘↵ and keeps a draft when the sheet closes", async () => {
