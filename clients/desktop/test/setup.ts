@@ -40,7 +40,19 @@ if (typeof window !== "undefined") {
     configurable: true,
     get(this: HTMLElement) {
       if (this.dataset.testid === "transcript") return 1000;
+      // The Editor's code draws the lines it has room for.
+      if (this.dataset.code !== undefined) return 1000;
       return base?.get?.call(this) ?? 0;
+    },
+  });
+}
+
+if (typeof window !== "undefined") {
+  const base = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.dataset.code !== undefined ? 1000 : (base?.get?.call(this) ?? 0);
     },
   });
 }
@@ -84,9 +96,9 @@ if (typeof window !== "undefined") {
   globalThis.IntersectionObserver ??= Quiet as unknown as typeof IntersectionObserver;
 }
 
-// jsdom measures no text; the Editor's code surface (CodeMirror) asks a Range for its boxes.
+// jsdom measures no text; the Editor's code asks a Range for its boxes.
 if (typeof window !== "undefined") {
-  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getClientRects ??= () => [new DOMRect()] as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect ??= () => new DOMRect();
 }
 
@@ -122,3 +134,6 @@ if (typeof window !== "undefined") {
     },
   });
 }
+
+// Under Node Monaco asks the process which system this is; the app asks the browser. Told there is no process, so does Monaco.
+if (typeof window !== "undefined") Object.assign(globalThis, { vscode: { process: 0 } });

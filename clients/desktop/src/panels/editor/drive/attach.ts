@@ -25,6 +25,8 @@ export interface Drive {
 }
 
 let picks = 0;
+/** The number of what is selected now; `anew` when the person has just selected it. */
+export const pickedAs = (anew: boolean): number => (anew ? ++picks : picks);
 /** The number of what is selected after `u`. */
 export function pickNumber(u?: ViewUpdate): number {
   if (u?.transactions.some((t) => t.selection && t.isUserEvent("select"))) picks++;

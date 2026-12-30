@@ -106,6 +106,8 @@ export function FileView({
   const [imageSize, setImageSize] = useState<{ w: number; h: number } | null>(null);
   // Where the person is in the file, kept from the Chat view to the Editor and from its text to its changes.
   const place = useRef<Place | null>(null);
+  // Its text in the Editor, and what undo can take back, last as long as it is open.
+  useEffect(() => () => place.current?.kept?.model.dispose(), []);
   const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   // A page renders only in the app, where it gets its own origin.
   const page = previewKind(path.slice(path.lastIndexOf("/") + 1)) === "html" && isTauri();
@@ -117,7 +119,6 @@ export function FileView({
     code,
     startEditing,
     openLine: openAt?.line,
-    place,
     onStop: (table) => {
       // Replace on a CSV/TSV edits it; left open, it would start editing again.
       if (table) find.setReplacing(false);

@@ -7,7 +7,7 @@ import { FOLLOW_SETTLE_MS, FOLLOW_TABS } from "@/constants";
 import { platform } from "@/lib/platform";
 import { moveRequests } from "@/panels/editor/drive/requests";
 import { rememberDiffLayout, rememberWelcomed } from "@/lib/prefs";
-import { caretTo, codeText, codeView, typeCode } from "./code";
+import { caretOf, caretTo, codeInput, codeLines, codeText, drawNow, focusCode, selectCode, selectLines, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 
@@ -38,13 +38,6 @@ async function click(el: Element) {
 const askKey = () => press({ key: "l", ...MOD });
 const noteKey = () => press({ key: "m", shiftKey: true, ...MOD });
 
-/** Select from line `from` to the end of line `to`. */
-function selectLines(name: string, from: number, to: number) {
-  act(() => {
-    const view = codeView(name);
-    view.dispatch({ selection: { anchor: view.state.doc.line(from).from, head: view.state.doc.line(to).to }, userEvent: "select" });
-  });
-}
 const bar = () => screen.queryByRole("toolbar", { name: /^Lines? / });
 const box = () => screen.queryByRole("group", { name: /^(Edit|Ask|Note) about / });
 const asked = () => within(box()!).getByRole("textbox") as HTMLTextAreaElement;
@@ -161,7 +154,7 @@ describe("asking about lines", () => {
 
   it("does not count a line the selection only reaches the start of", async () => {
     const { c } = await drive();
-    act(() => codeView(CODE).dispatch({ selection: { anchor: 4, head: 8 }, userEvent: "select" }));
+    selectCode(CODE, [2, 1], [3, 1]);
     expect(bar()!.getAttribute("aria-label")).toBe("Line 2");
     c.dispose();
   });
@@ -175,7 +168,7 @@ describe("asking about lines", () => {
     expect(sent(t)).toEqual([[{ type: "text", text: "Why?\n\n`a.txt`, lines 2–3:\n\n```txt\ntwo\nthree\n```" }]]);
     expect(box()).toBeNull();
     await act(() => new Promise((done) => requestAnimationFrame(done)));
-    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CODE));
     c.dispose();
   });
 
@@ -228,7 +221,7 @@ describe("asking about lines", () => {
     const many = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`);
     const { t, c } = await drive({ content: ["one", "two", ...many].join("\n") + "\n", patch: OLD });
     await click(screen.getByRole("radio", { name: "Changes" }));
-    selectLines(CHANGES, 1, codeView(CHANGES).state.doc.lines);
+    selectLines(CHANGES, 1, codeLines(CHANGES).length);
     await askKey();
     await say("Why?");
     expect(sent(t)[0][0].text).toContain("lines 1–62");
@@ -250,6 +243,7 @@ describe("asking about lines", () => {
     fireEvent.keyDown(asked(), { key: "Escape" });
     await tick();
     expect(box()).toBeNull();
+    drawNow(CODE);
     expect(bar()!.getAttribute("aria-label")).toBe("Line 3");
     await askKey();
     expect(asked().value).toBe("Why");
@@ -314,7 +308,7 @@ describe("the lines selected, in the composer", () => {
 
   it("waits for the mouse to be done selecting", async () => {
     const { c } = await drive();
-    fireEvent.mouseDown(codeView(CODE).contentDOM, { button: 0 });
+    fireEvent.mouseDown(codeInput(CODE), { button: 0 });
     selectLines(CODE, 2, 3);
     await tick();
     expect(chip()).toBeNull();
@@ -410,7 +404,7 @@ describe("editing lines", () => {
     await write("one\n2\nthree\nfour\n");
     await turn.ends();
     expect(strip()!.textContent).toContain("Changed since you asked: “Make it 2”");
-    expect(codeView(RESULT).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    expect(codeText(RESULT)).toBe("one\ntwo\n2\nthree\nfour");
     await click(button("Keep"));
     expect(strip()).toBeNull();
     expect(codeText(CODE)).toBe("one\n2\nthree\nfour\n");
@@ -423,7 +417,7 @@ describe("editing lines", () => {
     await ask();
     await turn.starts();
     typeCode(CODE, "!", codeText(CODE).length - 1);
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "s", ...MOD });
     expect(file.content).toBe("one\ntwo\nthree\nfour!\n");
     await write("one\n2\nthree\nfour!\n");
@@ -454,7 +448,7 @@ describe("editing lines", () => {
     await write("one\n2\nthree\nfour\n");
     await turn.ends();
     await write("one\n2\nthree\nFOUR\n");
-    expect(codeView(RESULT).state.doc.toString()).toBe("one\ntwo\n2\nthree\nFOUR");
+    expect(codeText(RESULT)).toBe("one\ntwo\n2\nthree\nFOUR");
     await click(button("Undo"));
     expect(writes(t)).toEqual([["one\ntwo\nthree\nFOUR\n", "e3"]]);
     c.dispose();
@@ -607,7 +601,7 @@ describe("approving an edit on the code", () => {
     await event("agent.request", request());
     expect(region()!.textContent).toContain("Claude Code wants to change this file. Nothing is written yet.");
     expect(within(region()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow", "Always allow", "Reject"]);
-    expect(codeView(PROPOSED).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    expect(codeText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
     // The card keeps its answers, and leaves the change to the code.
     const card = screen.getByTestId("request-card");
     expect(card.textContent).toContain("The change is on the code.");
@@ -666,7 +660,7 @@ describe("approving an edit on the code", () => {
     const { c, turn, event } = await drive(respond);
     await turn.starts();
     await event("agent.request", request([{ path: "a.txt", old_text: "t", new_text: "T" }]));
-    expect(codeView(PROPOSED).state.doc.toString()).toBe("t\nT");
+    expect(codeText(PROPOSED)).toBe("t\nT");
     expect(screen.getByText("Shown apart: these lines were not found once in the file")).toBeTruthy();
     c.dispose();
   });
@@ -680,7 +674,7 @@ describe("approving an edit on the code", () => {
     };
     await turn.starts();
     await event("agent.request", request([{ path: "new.txt", old_text: null, new_text: "hi\n" }]));
-    expect(codeView("Changes to new.txt").state.doc.toString()).toBe("hi");
+    expect(codeText("Changes to new.txt")).toBe("hi");
     c.dispose();
   });
 
@@ -691,7 +685,7 @@ describe("approving an edit on the code", () => {
     expect(region()!.textContent).toContain("File 1 of 2");
     await click(inRegion("Next file"));
     expect(region()!.textContent).toContain("File 2 of 2");
-    expect(codeView("Changes to b.txt").state.doc.toString()).toBe("one\n1\ntwo\nthree\nfour");
+    expect(codeText("Changes to b.txt")).toBe("one\n1\ntwo\nthree\nfour");
     c.dispose();
   });
 
@@ -702,7 +696,7 @@ describe("approving an edit on the code", () => {
     await event("agent.request", request());
     expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
     await click(inRegion("Show the change"));
-    expect(codeView(PROPOSED).state.doc.toString()).toBe("one\ntwo\n2\nthree\nfour");
+    expect(codeText(PROPOSED)).toBe("one\ntwo\n2\nthree\nfour");
     await click(inRegion("Back to your typing"));
     expect(codeText(CODE)).toBe("one!\ntwo\nthree\nfour\n");
     c.dispose();
@@ -716,7 +710,7 @@ describe("approving an edit on the code", () => {
     expect(region()).toBeNull();
     expect(codeText(CODE)).toContain("one!");
     await click(within(screen.getByTestId("request-card")).getByRole("button", { name: "Show the change" }));
-    expect(codeView("Changes to b.txt").state.doc.toString()).toContain("2");
+    expect(codeText("Changes to b.txt")).toContain("2");
     c.dispose();
   });
 
@@ -757,7 +751,7 @@ describe("approving an edit on the code", () => {
     const { t, c, turn, event } = await drive(respond);
     await turn.starts();
     await event("agent.request", request());
-    act(() => codeView(PROPOSED).focus());
+    focusCode(PROPOSED);
     await press({ key: "1" });
     await press({ key: "Enter" });
     expect(answers(t)).toEqual([]);
@@ -809,14 +803,14 @@ describe("following the agent", () => {
     await edits(event, "a.txt");
     many[59] = "sixty";
     await write(many.join("\n") + "\n");
-    expect(codeView(CODE).state.doc.lineAt(codeView(CODE).state.selection.main.head).text).toBe("sixty");
+    expect(codeLines(CODE)[caretOf(CODE).line - 1]).toBe("sixty");
     c.dispose();
   });
 
   it.each<[string, () => void]>([
-    ["a press", () => fireEvent.pointerDown(codeView(CODE).contentDOM)],
-    ["a scroll", () => fireEvent.wheel(codeView(CODE).contentDOM)],
-    ["a key", () => fireEvent.keyDown(codeView(CODE).contentDOM, { key: "ArrowDown" })],
+    ["a press", () => fireEvent.pointerDown(codeInput(CODE))],
+    ["a scroll", () => fireEvent.wheel(codeInput(CODE))],
+    ["a key", () => fireEvent.keyDown(codeInput(CODE), { key: "ArrowDown" })],
   ])("stops with %s in the code", async (_, act_) => {
     const { c, event } = await working();
     act_();
@@ -844,7 +838,7 @@ describe("following the agent", () => {
   it("does not come back with an Edit from the code", async () => {
     const { c, turn } = await drive();
     selectLines(CODE, 2, 2);
-    fireEvent.pointerDown(codeView(CODE).contentDOM);
+    fireEvent.pointerDown(codeInput(CODE));
     await press({ key: "i", ...MOD });
     await say("Make it 2");
     await turn.starts();
@@ -968,7 +962,7 @@ describe("following the agent", () => {
   it("does not go to a terminal's change once the person is in the code", async () => {
     const { prepare, run } = disk();
     const { t, c } = await working({ prepare });
-    fireEvent.wheel(codeView(CODE).contentDOM);
+    fireEvent.wheel(codeInput(CODE));
     await tick();
     await run(t, { "b.txt": lines(40, 30, "x") });
     expect(shown()).toBe("a.txt");
@@ -1015,9 +1009,9 @@ describe("what a review of Drive found", () => {
   it.each(["1", "Enter", "Escape"])("takes no %s meant for the code as an answer when a proposal comes", async (key) => {
     const { t, c, turn, event } = await drive({ prepare: respond });
     await turn.starts();
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await event("agent.request", request());
-    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CHANGES));
     await press({ key });
     act(() => (document.activeElement as HTMLElement).blur());
     fireEvent.keyDown(document.body, { key });
@@ -1169,7 +1163,7 @@ describe("what a review of Drive found", () => {
     caretTo(CODE, 4);
     await event("agent.request", request());
     await event("agent.request_resolved", { request_id: "r1" });
-    expect(codeView(CODE).state.doc.lineAt(codeView(CODE).state.selection.main.head).number).toBe(4);
+    expect(caretOf(CODE).line).toBe(4);
     c.dispose();
   });
 
@@ -1213,7 +1207,7 @@ describe("what a review of Drive found", () => {
     const card = within(screen.getByTestId("request-card"));
     expect(card.getByTestId("permission-tool")).toBeTruthy();
     await click(card.getByRole("button", { name: "Show the change" }));
-    expect(codeView(CHANGES)).toBeTruthy();
+    expect(codeInput(CHANGES)).toBeTruthy();
     expect(screen.getByTestId("request-card").textContent).toContain("The change is on the code.");
     c.dispose();
   });

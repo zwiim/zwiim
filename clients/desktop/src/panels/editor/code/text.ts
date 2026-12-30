@@ -1,6 +1,5 @@
 // A file's text as the code surface holds it: lines end in "\n" only. The viewer puts Windows line endings back when it saves.
 
-import type { ChangeSpec, Text } from "@codemirror/state";
 import type { FindMatch } from "@zwiim/preview";
 import { textChange } from "@/panels/files/FileText";
 import { diffRuns } from "@/panels/files/line-diff";
@@ -57,19 +56,27 @@ export function indentOf(doc: string, lang: string | null): string {
 /** How many columns a tab takes in a file indented by `unit`. */
 export const tabOf = (unit: string): number => (unit === "\t" ? 4 : unit.length);
 
+/** What stands from `from` to `to` in a text is `insert` in the next: offsets in the text before. */
+export interface TextEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+
 /**
- * What turns `doc` into `next`, one change for each stretch of lines that differs. As one change from the first
+ * What turns `doc` into `next`, one edit for each stretch of lines that differs. As one edit from the first
  * difference to the last, everything between would count as replaced: the caret and undo would lose their place in it.
  */
-export function changesBetween(doc: Text, next: string): ChangeSpec[] {
-  if (doc.toString() === next) return [];
-  const a = doc.toJSON();
+export function changesBetween(doc: string, next: string): TextEdit[] {
+  if (doc === next) return [];
+  const a = doc.split("\n");
   const b = next.split("\n");
-  const startOf = (line: number) => (line < a.length ? doc.line(line + 1).from : doc.length + 1);
+  const starts = [0];
+  for (const line of a) starts.push(starts.at(-1)! + line.length + 1);
   return diffRuns(a, b).flatMap((run) => {
     const put = b.slice(run.b[0], run.b[1]);
-    let from = startOf(run.a[0]);
-    let to = startOf(run.a[1]);
+    let from = starts[run.a[0]]!;
+    let to = starts[run.a[1]]!;
     let insert = put.map((l) => `${l}\n`).join("");
     if (run.a[1] === a.length) {
       // The last line has no newline after it: the one before it goes, or stays, with the run.
@@ -80,7 +87,18 @@ export function changesBetween(doc: Text, next: string): ChangeSpec[] {
         if (put.length) insert = `\n${insert}`;
       }
     }
-    const change = textChange(doc.sliceString(from, to), insert);
+    const change = textChange(doc.slice(from, to), insert);
     return change ? [{ from: from + change.start, to: from + change.end, insert: change.text }] : [];
   });
+}
+
+/** Where `at` in the text before is after `edits`: what is put in right at it goes before it. */
+export function movedBy(edits: readonly TextEdit[], at: number): number {
+  let shift = 0;
+  for (const { from, to, insert } of edits) {
+    if (from > at) break;
+    if (to > at) return from + shift + insert.length;
+    shift += insert.length - (to - from);
+  }
+  return at + shift;
 }

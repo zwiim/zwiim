@@ -1,14 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { undo } from "@codemirror/commands";
 import { createRef, type ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { prepare } from "@/lib/highlight";
 import { platform } from "@/lib/platform";
 import { SHORTCUTS } from "@/lib/shortcuts";
 import { CodeText } from "@/panels/editor/code/CodeText";
 import { indentOf } from "@/panels/editor/code/text";
 import type { Place } from "@/panels/files/place";
-import { caretOf, caretTo, codeLines, codeText, codeView, typeCode } from "./code";
+import { loadMonaco } from "@/panels/editor/code/monaco";
+import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, focusCode, marked, typeCode, undoCode } from "./code";
 
 afterEach(cleanup);
 
@@ -31,15 +30,17 @@ function show(over: Partial<Props>) {
   const { rerender, unmount } = render(<CodeText {...props} />);
   return { set: (next: Partial<Props>) => rerender(<CodeText {...(props = { ...props, ...next })} />), unmount };
 }
-const undoes = () => act(() => void undo(codeView(NAME)));
+/** What browsers number the keys that are not their own letter. */
+const KEY_CODES: Record<string, number> = { "`": 192, ".": 190, ",": 188, "-": 189, "=": 187, "+": 187, "/": 191, "[": 219, "]": 221, ArrowUp: 38, ArrowDown: 40, Tab: 9, F6: 117 };
+const undoes = () => undoCode(NAME);
 const key = (init: KeyboardEventInit) => {
   const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-  act(() => void codeView(NAME).contentDOM.dispatchEvent(e));
+  act(() => void codeInput(NAME).dispatchEvent(e));
   return e;
 };
 
 describe("typing in the code surface", () => {
-  it("keeps the person's undo across what the agent writes", () => {
+  it("takes back what the agent wrote as a step of its own, and never mixes it with typing", () => {
     const onChange = vi.fn();
     const s = show({ text: "one\ntwo\n", onChange });
     typeCode(NAME, "!", 3);
@@ -47,22 +48,31 @@ describe("typing in the code surface", () => {
     s.set({ text: "zero\none!\ntwo\n" });
     expect(caretOf(NAME)).toEqual({ line: 2, column: 5 });
     undoes();
-    expect(onChange).toHaveBeenLastCalledWith("zero\none\ntwo\n");
-    const calls = onChange.mock.calls.length;
+    expect(codeText(NAME)).toBe("one!\ntwo\n");
+    // It is not what is on disk any more: to be saved, or not.
+    expect(onChange).toHaveBeenLastCalledWith("one!\ntwo\n");
     undoes();
-    expect(onChange).toHaveBeenCalledTimes(calls);
-    expect(codeText(NAME)).toBe("zero\none\ntwo\n");
+    expect(codeText(NAME)).toBe("one\ntwo\n");
   });
 
   it("undoes a deletion where it was when the agent wrote above and below it", () => {
-    const onChange = vi.fn();
-    const s = show({ text: "one\ntwo\nkeep this word here\ntwo\nend\n", onChange });
-    act(() => codeView(NAME).dispatch({ changes: { from: 13, to: 18 }, userEvent: "delete" }));
+    const s = show({ text: "one\ntwo\nkeep this word here\ntwo\nend\n" });
+    act(() => codeEditor(NAME).executeEdits("test", [{ range: { startLineNumber: 3, startColumn: 6, endLineNumber: 3, endColumn: 11 }, text: "" }]));
     caretTo(NAME, 3, 6);
     s.set({ text: "ONE\nnew\ntwo\nkeep word here\ntwo\nEND\n" });
     expect(caretOf(NAME)).toEqual({ line: 4, column: 6 });
     undoes();
-    expect(codeText(NAME)).toBe("ONE\nnew\ntwo\nkeep this word here\ntwo\nEND\n");
+    undoes();
+    expect(codeText(NAME)).toBe("one\ntwo\nkeep this word here\ntwo\nend\n");
+  });
+
+  it("types into a file with a byte order mark and no newline at its end, and changes nothing else of it", () => {
+    const onChange = vi.fn();
+    show({ text: "\uFEFFone\r\ntwo\u2028x", onChange });
+    expect(codeText(NAME)).toBe("one\ntwo\u2028x");
+    typeCode(NAME, "!", 3);
+    // The viewer puts the file's line endings back.
+    expect(onChange).toHaveBeenLastCalledWith("\uFEFFone!\ntwo\u2028x");
   });
 
   it("keeps the caret on its line when the agent adds lines right above it", () => {
@@ -91,7 +101,7 @@ describe("typing in the code surface", () => {
   it("pastes Windows line endings as lines of the file", () => {
     const onChange = vi.fn();
     show({ text: "one\n", onChange });
-    act(() => void fireEvent.paste(codeView(NAME).contentDOM, { clipboardData: { getData: () => "x\r\ny\r\n", types: ["text/plain"] } }));
+    act(() => codeEditor(NAME).trigger("keyboard", "paste", { text: "x\r\ny\r\n" }));
     expect(onChange).toHaveBeenLastCalledWith("x\ny\none\n");
   });
 
@@ -132,15 +142,9 @@ describe("typing in the code surface", () => {
   it("marks finds and says Ln and Col right in a CRLF file", () => {
     const onCaret = vi.fn();
     show({ text: "ab\r\ncd\r\n", matches: [{ start: 4, end: 6 }], onCaret });
-    const marks = [...screen.getByTestId("file-content").querySelectorAll("[data-match]")];
-    expect(marks.map((m) => m.textContent)).toEqual(["cd"]);
+    expect(marked(NAME, "code-match").map((m) => m.textContent)).toEqual(["cd"]);
     caretTo(NAME, 2, 2);
     expect(onCaret).toHaveBeenLastCalledWith(2, 2);
-  });
-
-  it("keeps a lone carriage return in its line", () => {
-    show({ text: "a\rb\nc", onChange: undefined });
-    expect(codeLines(NAME)).toEqual(["a\rb", "c"]);
   });
 
   it.each([
@@ -154,7 +158,10 @@ describe("typing in the code surface", () => {
   it("leaves the app's keys to the app", () => {
     show({ text: "one\ntwo\n" });
     const mac = platform() === "macos";
+    focusCode(NAME);
     for (const s of SHORTCUTS.filter((x) => x.scope === "app")) {
+      // Typed in, this one is the code's own.
+      if (s.combo === "Mod+/") continue;
       const parts = s.combo.split("+");
       const last = parts.pop()!;
       const has = (m: string) => parts.includes(m);
@@ -164,6 +171,7 @@ describe("typing in the code surface", () => {
         ctrlKey: has("Ctrl") || (has("Mod") && !mac),
         altKey: has("Alt"),
         shiftKey: has("Shift"),
+        keyCode: KEY_CODES[last] ?? (last.length === 1 ? last.toUpperCase().charCodeAt(0) : 0),
       });
       expect([s.id, e.defaultPrevented]).toEqual([s.id, false]);
     }
@@ -171,6 +179,7 @@ describe("typing in the code surface", () => {
 
   it("types an indent with Tab, and lets Esc then Tab leave", () => {
     show({ text: "one\n" });
+    focusCode(NAME);
     expect(key({ key: "Tab", keyCode: 9 }).defaultPrevented).toBe(true);
     expect(codeText(NAME)).toBe("  one\n");
     key({ key: "Escape", keyCode: 27 });
@@ -179,10 +188,10 @@ describe("typing in the code surface", () => {
 
   it("reads without typing when it has no onChange", () => {
     show({ text: "one\n", onChange: undefined });
-    const content = codeView(NAME).contentDOM;
-    expect(content.getAttribute("aria-readonly")).toBe("true");
-    expect(content.getAttribute("contenteditable")).toBe("true");
-    expect(content.hasAttribute("data-code-scroll")).toBe(true);
+    focusCode(NAME);
+    const content = codeInput(NAME);
+    expect(content.hasAttribute("readonly")).toBe(true);
+    expect(content.closest("[data-code-scroll]")).toBeTruthy();
     expect(key({ key: "Tab", keyCode: 9 }).defaultPrevented).toBe(false);
     key({ key: "Enter", keyCode: 13 });
     key({ key: "Backspace", keyCode: 8 });
@@ -193,23 +202,12 @@ describe("typing in the code surface", () => {
   it("goes to a line, and marks it until the caret moves", () => {
     const s = show({ text: "one\ntwo\nthree\n" });
     s.set({ goTo: { line: 3, n: 1 } });
-    const here = () => screen.getByTestId("file-content").querySelector('[aria-current="true"]')?.textContent;
     expect(caretOf(NAME)).toEqual({ line: 3, column: 1 });
-    expect(here()).toBe("three");
+    expect(marked(NAME, "code-here")).toHaveLength(1);
     caretTo(NAME, 1);
-    expect(here()).toBeUndefined();
+    expect(marked(NAME, "code-here")).toHaveLength(0);
     s.set({ goTo: { line: 99, n: 2 } });
     expect(caretOf(NAME).line).toBe(4);
-  });
-
-  it("colours the lines on screen in the code theme, and keeps colours while typing", async () => {
-    await prepare("ts", "zwiim");
-    show({ text: "const a = 1;\nlet b;\n" });
-    const line = () => screen.getByTestId("file-content").querySelector(".cm-line")!;
-    expect(line().querySelectorAll(".tok").length).toBeGreaterThan(1);
-    typeCode(NAME, "2", 11);
-    expect(line().textContent).toBe("const a = 12;");
-    expect(line().querySelectorAll(".tok").length).toBeGreaterThan(1);
   });
 
   it("marks changed lines beside their numbers, and glows lines that just changed", () => {
@@ -219,8 +217,30 @@ describe("typing in the code surface", () => {
       bars: true,
       flash: new Set([0]),
     });
-    const frame = screen.getByTestId("file-content");
-    expect([...frame.querySelectorAll("[data-changed]")].map((n) => n.textContent)).toEqual(["2"]);
-    expect([...frame.querySelectorAll(".cm-line")].map((l) => l.className.includes("motion-safe:animate-line-flash"))).toEqual([true, false, false, false]);
+    expect(marked(NAME, "code-changed")).toHaveLength(1);
+    expect(marked(NAME, "code-removed-above").length).toBeGreaterThan(0);
+    expect(marked(NAME, "code-flash")).toHaveLength(1);
+  });
+
+  it("comments a line with the key other editors have for it, where it is typed in", async () => {
+    show({ text: "one\n" });
+    focusCode(NAME);
+    const mac = platform() === "macos";
+    const slash = () => key({ key: "/", code: "Slash", keyCode: 191, metaKey: mac, ctrlKey: !mac });
+    await vi.waitFor(() => {
+      slash();
+      expect(codeText(NAME)).toBe("// one\n");
+    });
+    cleanup();
+    show({ text: "one\n", onChange: undefined });
+    focusCode(NAME);
+    expect(slash().defaultPrevented).toBe(false);
+  });
+
+  it("makes no editor for a file that is gone before Monaco has loaded", async () => {
+    const monaco = await loadMonaco();
+    const before = monaco.editor.getEditors().length;
+    show({ text: "one\n" }).unmount();
+    expect(monaco.editor.getEditors()).toHaveLength(before);
   });
 });

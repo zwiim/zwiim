@@ -7,7 +7,7 @@ import { platform } from "@/lib/platform";
 import { rememberDiffLayout, rememberOpenReasons, rememberWelcomed } from "@/lib/prefs";
 import { ChangeActions } from "@/panels/editor/review/ChangeActions";
 import { overHeight, rowIsPast } from "@/panels/editor/review/marks";
-import { caretTo, codeLines, codeView, typeCode } from "./code";
+import { caretOf, caretTo, codeInput, codeLines, focusCode, selectLines, typeCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 
@@ -86,10 +86,8 @@ async function press(init: KeyboardEventInit) {
   await tick();
   await tick();
 }
-const caretLine = (name = CHANGES) => {
-  const { doc, selection } = codeView(name).state;
-  return doc.lineAt(selection.main.head).text;
-};
+const caretLine = (name = CHANGES) => codeLines(name)[caretOf(name).line - 1];
+const toEnd = (name: string) => caretTo(name, codeLines(name).length, codeLines(name).at(-1)!.length + 1);
 const left = () => within(screen.getByTestId("review-list")).getAllByRole("button").map((b) => b.textContent);
 const params = (t: FakeTransport, op: string) => t.calls.filter((c) => c.op === op).map((c) => c.params);
 
@@ -149,7 +147,7 @@ describe("each change to review", () => {
 
   it("keeps one change and goes to the next", async () => {
     const { t, c, host } = await review();
-    codeView(CHANGES).focus();
+    focusCode(CHANGES);
     await press({ key: "j" });
     expect(bar().textContent).toContain("Change 2 of 3");
     await click(button("Keep, change 2 of 3"));
@@ -302,11 +300,8 @@ describe("each change to review", () => {
 describe("beside the rest of the Editor", () => {
   it("has one Keep and Undo after an Edit, the review's", async () => {
     const { t, c, event, wrote } = await live();
-    act(() => {
-      const v = codeView(CHANGES);
-      const at = v.state.doc.line(v.state.doc.toJSON().indexOf("B") + 1);
-      v.dispatch({ selection: { anchor: at.from, head: at.to }, userEvent: "select" });
-    });
+    const at = codeLines(CHANGES).indexOf("B") + 1;
+    selectLines(CHANGES, at, at);
     await press({ key: "i", ...MOD });
     const area = within(screen.getByRole("group", { name: /^Edit about / })).getByRole("textbox");
     fireEvent.change(area, { target: { value: "Better" } });
@@ -331,7 +326,7 @@ describe("beside the rest of the Editor", () => {
     const options = [{ option_id: "a", name: "Allow", kind: "allow_once" }];
     await event("agent.request", { kind: "permission", request_id: "r1", title: "Edit", plan_markdown: null, options, tool: { tool_call_id: null, kind: "edit", text: null, command: null, diffs } });
     expect(screen.queryByRole("group", { name: "Change 1 of 3" })).toBeNull();
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "y" });
     await press({ key: "n" });
     expect([...params(t, "review.keep"), ...params(t, "review.undo"), ...params(t, "session.respond")]).toEqual([]);
@@ -401,7 +396,7 @@ describe("the list of changes", () => {
 
   it("stands a row over each change, before its lines, saying which it is and how many lines", async () => {
     const { c } = await review();
-    const drawn = [...codeView(CHANGES).contentDOM.children];
+    const drawn = [...codeInput(CHANGES).children];
     for (const [k, was] of [[1, "line 2"], [2, "line 15"], [3, "line 28"]] as const) {
       const row = screen.getByRole("group", { name: `Change ${k} of 3` });
       expect(row.textContent).toMatch(new RegExp(`^Change ${k} of 3\\+1−1`));
@@ -479,7 +474,7 @@ describe("why a change was made", () => {
     expect(screen.getByRole("heading", { name: "Claude Code says" })).toBeTruthy();
     expect(screen.getByText("No test file is to review with it.")).toBeTruthy();
     // One with no more than its line has nothing to open.
-    codeView(CHANGES).focus();
+    focusCode(CHANGES);
     await press({ key: "j" });
     expect(why(2)).toBeNull();
     expect(texts()).toEqual([]);
@@ -490,7 +485,7 @@ describe("why a change was made", () => {
 
   it("stays closed once closed, and opens again once opened", async () => {
     const { c } = await review({ said: SAID });
-    codeView(CHANGES).focus();
+    focusCode(CHANGES);
     await press({ key: "w" });
     expect(texts()).toEqual([]);
     await press({ key: "j" });
@@ -501,10 +496,7 @@ describe("why a change was made", () => {
     // Only one is open, and walking the lines moves none.
     await click(why(1)!);
     expect(texts()).toEqual(["The caller asks for it", "Not the old callers"]);
-    act(() => {
-      const view = codeView(CHANGES);
-      view.dispatch({ selection: { anchor: view.state.doc.length }, userEvent: "select" });
-    });
+    toEnd(CHANGES);
     expect(texts()).toEqual(["The caller asks for it", "Not the old callers"]);
     c.dispose();
   });
@@ -707,8 +699,7 @@ describe("the review bar", () => {
     expect(caretLine()).toBe("line 28");
     await click(inBar("Next change"));
     // Left at its end, by hand.
-    const b = codeView("Changes to b.txt");
-    act(() => b.dispatch({ selection: { anchor: b.state.doc.length } }));
+    toEnd("Changes to b.txt");
     await click(inBar("Previous change"));
     await click(inBar("Next change"));
     expect(caretLine("Changes to b.txt")).toBe("line 5");
@@ -718,7 +709,7 @@ describe("the review bar", () => {
   it("steps back into a file not opened yet at its last change", async () => {
     const { c } = await review({ open: false });
     await click(within(screen.getByTestId("review-list")).getByRole("button", { name: /b\.txt/ }));
-    act(() => codeView("Changes to b.txt").focus());
+    focusCode("Changes to b.txt");
     await press({ key: "k" });
     expect(bar().textContent).toContain("Change 3 of 3");
     expect(caretLine()).toBe("line 28");
@@ -740,14 +731,13 @@ describe("the review bar", () => {
     const { c } = await review();
     const show = (name: string) => click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name }));
     await show("Edit");
-    const v = codeView("Code of a.txt");
-    act(() => v.dispatch({ changes: { from: 0, insert: "x" }, userEvent: "input.type" }));
+    typeCode("Code of a.txt", "x", 0);
     await tick();
     await click(within(screen.getByTestId("review-list")).getByRole("button", { name: /b\.txt/ }));
     await click(inBar("Previous change"));
     expect(screen.queryByRole("textbox", { name: CHANGES })).toBeNull();
     await click(button("Save"));
-    act(() => codeView("Code of a.txt").dispatch({ selection: { anchor: 0 } }));
+    caretTo("Code of a.txt", 1);
     await show("Changes");
     expect(caretLine()).not.toBe("line 28");
     c.dispose();
@@ -818,7 +808,7 @@ describe("the review bar", () => {
 describe("the review's keys", () => {
   it("keeps with Y and undoes with N, in the changes", async () => {
     const { t, c } = await review();
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "y" });
     await press({ key: "n" });
     expect(params(t, "review.keep").map((p: any) => p.change.new[0])).toEqual([2]);
@@ -836,7 +826,7 @@ describe("the review's keys", () => {
 
   it("takes none of them held down, with a modifier, in a box or while typing the file", async () => {
     const { t, c } = await review();
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "y", repeat: true });
     await press({ key: "y", shiftKey: true });
     await press({ key: "a" });
@@ -845,7 +835,7 @@ describe("the review's keys", () => {
     await press({ key: "Escape" });
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Show" })).getByRole("radio", { name: "Edit" }));
     await tick();
-    act(() => codeView("Code of a.txt").focus());
+    focusCode("Code of a.txt");
     await press({ key: "y" });
     await press({ key: "n" });
     expect([...params(t, "review.keep"), ...params(t, "review.undo")]).toEqual([]);

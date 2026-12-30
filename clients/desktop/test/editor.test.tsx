@@ -7,8 +7,7 @@ import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { DockLead } from "@/panels/editor/DockStrip";
 import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
-import { undo } from "@codemirror/commands";
-import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
+import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, drawnBy, focusCode, marked, selectCode, selectedIn, typeCode, undoCode, wraps } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -170,7 +169,7 @@ describe("switching a worktree between Chat and Editor", () => {
     // The caret came along, and so does undo on the way back.
     expect(text().selectionStart).toBe(14);
     await openEditor();
-    act(() => void undo(codeView("Code of a.txt")));
+    undoCode("Code of a.txt");
     expect(codeText("Code of a.txt")).toBe("hello from me");
     await click(button("Close a.txt"));
     expect(screen.getByRole("dialog", { name: "Discard unsaved edits?" })).toBeTruthy();
@@ -569,7 +568,7 @@ describe("the Editor's rail and Explorer", () => {
     expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
     await click(button("a.txt line 12: line 12"));
     expect(caretOf("Code of a.txt").line).toBe(12);
-    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')!.textContent).toBe("line 12");
+    expect(marked("Code of a.txt", "code-here")).toHaveLength(1);
     c.dispose();
   });
 
@@ -882,13 +881,16 @@ describe("the overview beside the code", () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
     await openFile("a.txt");
-    const small = () => screen.getByTestId("file-content").querySelector("canvas");
+    const text = codeEditor("Code of a.txt");
+    const small = () => text.getContainerDomNode().querySelector(".minimap");
+    act(() => text.render(true));
     expect(small()!.getAttribute("aria-hidden")).toBe("true");
-    const text = codeView("Code of a.txt");
+    const width = () => (text as unknown as { getLayoutInfo(): { minimap: { minimapWidth: number } } }).getLayoutInfo().minimap.minimapWidth;
+    expect(width()).toBeGreaterThan(0);
     await resize(1199);
-    expect(small()).toBeNull();
-    // The same view, with its caret and undo.
-    expect(codeView("Code of a.txt")).toBe(text);
+    expect(width()).toBe(0);
+    // The same editor, with its caret and undo.
+    expect(codeEditor("Code of a.txt")).toBe(text);
     c.dispose();
   });
 });
@@ -1229,7 +1231,7 @@ describe("a file in the Editor", () => {
     expect(screen.queryByTestId("editing-pill")).toBeNull();
     expect(button("Save")).toBeTruthy();
     expect(button("Revert")).toBeTruthy();
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "s", ...MOD });
     expect(file.content).toBe("one!\n");
     expect(noButton("Save")).toBeNull();
@@ -1245,7 +1247,7 @@ describe("a file in the Editor", () => {
     typeCode(CODE, "!", 3);
     await click(button("Revert"));
     expect(codeText(CODE)).toBe("one\n");
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe("one\n");
     c.dispose();
   });
@@ -1257,7 +1259,7 @@ describe("a file in the Editor", () => {
     expect(codeText(CODE)).toBe("one!\n");
     await click(within(screen.getByTestId("agent-edit-banner")).getByRole("button", { name: "Use agent's version" }));
     expect(codeText(CODE)).toBe("agent\n");
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe("agent\n");
     c.dispose();
   });
@@ -1265,13 +1267,15 @@ describe("a file in the Editor", () => {
   it("shows what the agent writes, keeping the caret and what was typed before undoable", async () => {
     const { c, agent, file } = await withCode("one\ntwo\n");
     typeCode(CODE, "!", 7);
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "s", ...MOD });
     await agent(`zero\n${file.content}`);
     expect(codeText(CODE)).toBe("zero\none\ntwo!\n");
     expect(caretOf(CODE)).toEqual({ line: 3, column: 5 });
-    act(() => void undo(codeView(CODE)));
-    expect(codeText(CODE)).toBe("zero\none\ntwo\n");
+    undoCode(CODE);
+    expect(codeText(CODE)).toBe("one\ntwo!\n");
+    undoCode(CODE);
+    expect(codeText(CODE)).toBe("one\ntwo\n");
     c.dispose();
   });
 
@@ -1300,7 +1304,7 @@ describe("a file in the Editor", () => {
 
   it("is read with a caret when it cannot be written", async () => {
     const { c } = await withCode("one\n", { readonly: true });
-    expect(codeView(CODE).contentDOM.getAttribute("aria-readonly")).toBe("true");
+    expect(codeInput(CODE).hasAttribute("readonly")).toBe(true);
     expect(screen.getByText("Read only")).toBeTruthy();
     c.dispose();
   });
@@ -1337,29 +1341,29 @@ describe("a file's changes in the Editor", () => {
     };
     return { c, agent, t };
   }
-  const rowNow = () => codeView(CHANGES).state.doc.line(caretOf(CHANGES).line).text;
+  const rowNow = () => codeLines(CHANGES)[caretOf(CHANGES).line - 1];
 
   it("goes to Edit and back with ⌘E, on the same line", async () => {
     const { c } = await withChanges();
     expect(rowNow()).toBe("old");
     caretTo(CHANGES, caretOf(CHANGES).line + 1, 2);
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "e", ...MOD });
     await frame();
     expect(caretOf(CODE)).toEqual({ line: 41, column: 2 });
-    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CODE));
     expect(screen.getByRole("radio", { name: "Edit" }).getAttribute("aria-checked")).toBe("true");
     caretTo(CODE, 42);
     await press({ key: "e", ...MOD });
     await frame();
     expect(rowNow()).toBe("end");
-    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CHANGES));
     c.dispose();
   });
 
   it("finds in every line, and Replace goes to the file's text", async () => {
     const { c } = await withChanges();
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "f", ...MOD });
     fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "old" } });
     await tick();
@@ -1372,7 +1376,7 @@ describe("a file's changes in the Editor", () => {
     await click(button("Replace all"));
     expect(codeText(CODE)).toBe(now.replace("new", "newer"));
     // One undo takes the Replace back.
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now);
     c.dispose();
   });
@@ -1439,7 +1443,7 @@ describe("a file's changes in the Editor", () => {
     const { c } = await withChanges();
     await goToLine("12");
     expect(rowNow()).toBe("line 12");
-    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CHANGES));
     await click(screen.getByRole("radio", { name: "Edit" }));
     expect(caretOf(CODE).line).toBe(12);
     typeCode(CODE, "mine ");
@@ -1447,7 +1451,7 @@ describe("a file's changes in the Editor", () => {
     expect(caretOf(CODE)).toEqual({ line: 30, column: 1 });
     expect(codeText(CODE)).toContain("mine line 12");
     await goToLine("999");
-    expect(caretOf(CODE).line).toBe(codeView(CODE).state.doc.lines);
+    expect(caretOf(CODE).line).toBe(codeLines(CODE).length);
     c.dispose();
   });
 
@@ -1466,14 +1470,13 @@ describe("a file's changes in the Editor", () => {
   it("wraps long lines from the header, remembered, and with ⌥Z where nothing is typed", async () => {
     const { c } = await withChanges();
     const wrap = () => button("Wrap long lines").getAttribute("aria-pressed");
-    const wraps = (name: string) => codeView(name).contentDOM.classList.contains("cm-lineWrapping");
     expect([wrap(), wraps(CHANGES)]).toEqual(["false", false]);
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "Ω", code: "KeyZ", altKey: true });
     expect([wrap(), wraps(CHANGES)]).toEqual(["true", true]);
     await click(screen.getByRole("radio", { name: "Edit" }));
     expect(wraps(CODE)).toBe(true);
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "Ω", code: "KeyZ", altKey: true });
     act(() => composer().focus());
     await press({ key: "ż", code: "KeyZ", altKey: true });
@@ -1498,15 +1501,15 @@ describe("a file's changes in the Editor", () => {
   it("undoes a Replace that brought the saved text back", async () => {
     const { c } = await withChanges();
     await click(screen.getByRole("radio", { name: "Edit" }));
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await find("new");
     await click(button("Show replace"));
     await replaceAll("new", "bar");
     await replaceAll("bar", "new");
     expect(codeText(CODE)).toBe(now);
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now.replace("new", "bar"));
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now);
     c.dispose();
   });
@@ -1517,7 +1520,7 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await agent(now.replace("line 1\n", "agent 1\n"));
     await click(button("Compare"));
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await find("mine");
     await click(button("Show replace"));
     await replaceAll("mine", "ours");
@@ -1531,7 +1534,7 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await click(screen.getByRole("radio", { name: "Changes" }));
     await agent(`top\n${now}`, "@@ -0,0 +1 @@\n+top\n@@ -41 +42 @@\n-old\n+new\n");
-    const text = codeView(CHANGES).state.doc.toJSON();
+    const text = codeLines(CHANGES);
     expect(text.slice(0, 2)).toEqual(["top", "line 1"]);
     expect(text.slice(-4)).toEqual(["line 40", "old", "new", "end"]);
     c.dispose();
@@ -1557,13 +1560,13 @@ describe("a file's changes in the Editor", () => {
 
   it("leaves what is selected and shown alone when another file changes", async () => {
     const { c, agent } = await withChanges();
-    const view = codeView(CHANGES);
-    act(() => view.dispatch({ selection: { anchor: 0, head: 5 }, userEvent: "select" }));
-    const before = view.state;
+    const drawn = drawnBy(CHANGES);
+    selectCode(CHANGES, [1, 1], [1, 6]);
+    const before = codeText(CHANGES);
     await agent(now);
-    expect(codeView(CHANGES)).toBe(view);
-    expect(view.state.doc).toBe(before.doc);
-    expect(view.state.selection.main.toJSON()).toEqual({ anchor: 0, head: 5 });
+    expect(drawnBy(CHANGES)).toBe(drawn);
+    expect(codeText(CHANGES)).toBe(before);
+    expect(selectedIn(CHANGES)).toEqual([[1, 1], [1, 6]]);
     c.dispose();
   });
 
@@ -1576,7 +1579,7 @@ describe("a file's changes in the Editor", () => {
     await act(() => new Promise((done) => setTimeout(done, 200)));
     await click(button("a.txt line 12: line 12"));
     expect(caretOf(CODE).line).toBe(12);
-    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')?.textContent).toBe("line 12");
+    expect(marked("Code of a.txt", "code-here")).toHaveLength(1);
     c.dispose();
   });
 

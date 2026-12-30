@@ -1,14 +1,13 @@
 // The file on screen as something to type into: what was read, what was typed over it and is not saved, and writing it
 // with the etag it was read at. Text is typed into as lines, a CSV/TSV as a table.
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { delimitedEditable, delimiterFor, parseDelimited, serializeDelimited, type DelimitedTable } from "@zwiim/preview";
 import { hasCapability, ZwiimClientError } from "@zwiim/sdk";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { savedMeanwhile } from "../editor/drive/requests";
 import { useConflict } from "./conflict";
 import { lineEnding } from "./FileText";
-import type { Place } from "./place";
 import { countLines, head, LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES, useFileLoad, type Typed } from "./use-file-load";
 
 export function useFileEdit({
@@ -19,7 +18,6 @@ export function useFileEdit({
   code,
   startEditing,
   openLine,
-  place,
   onStop,
 }: {
   workspaceId: string;
@@ -32,8 +30,6 @@ export function useFileEdit({
   startEditing: boolean;
   /** The line it opens at. */
   openLine: number | undefined;
-  /** Where the person is in it, which has what they can undo. */
-  place: RefObject<Place | null>;
   /** Editing was left; `table`: a CSV/TSV's. */
   onStop(table: boolean): void;
 }) {
@@ -92,12 +88,6 @@ export function useFileEdit({
   const largeBytes = useMemo(() => (large && read ? new Blob([read.content]).size : 0), [large, read]);
   const shownLines = large && readText !== null ? countLines(readText) : 0;
 
-  /** What was typed is gone, so there is nothing to undo. */
-  function dropUndo() {
-    if (place.current) place.current = { ...place.current, undo: undefined };
-    setEpoch((n) => n + 1);
-  }
-
   /** Starts editing the CSV/TSV; false, with the reason shown, when it cannot be. */
   async function startSheet(): Promise<boolean> {
     if (!delimiter) return false;
@@ -124,7 +114,8 @@ export function useFileEdit({
     setError(null);
     // During a conflict the file is what the agent left, not what was read.
     revert();
-    dropUndo();
+    // What was typed is gone, so there is nothing to undo.
+    setEpoch((n) => n + 1);
     setEditing(false);
     onStop(!!sheet);
   }
@@ -227,7 +218,8 @@ export function useFileEdit({
       keepMine,
       takeTheirs() {
         takeTheirs();
-        dropUndo();
+        // What was typed is gone, so there is nothing to undo.
+    setEpoch((n) => n + 1);
         if (code) setEditing(false);
       },
     },

@@ -461,7 +461,7 @@ export function CodeChanges({
     if (!split && v && v.state.facet(viewRows) !== rows) {
       now.current = { ...now.current, rows, lines };
       v.dispatch({
-        changes: changesBetween(v.state.doc, textOf(rows)),
+        changes: changesBetween(v.state.doc.toString(), textOf(rows)),
         effects: [parts.current.rows.reconfigure(viewRows.of(rows)), parts.current.marks.reconfigure(marked(0))],
       });
       const { i, column } = spotNow();

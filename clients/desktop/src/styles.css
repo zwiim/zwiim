@@ -1124,3 +1124,37 @@
 .markdown-book > :first-child {
   margin-top: 0;
 }
+
+/* Marks on the Editor's code (Monaco takes plain class names only), over its own styles, so in
+   no layer. They look as they do in the viewer: files/looks.ts. */
+/* Between the numbers and the lines, in Monaco's column for it. */
+.monaco-editor .margin-view-overlays .code-changed {
+  width: 3px !important;
+  margin-left: 4px;
+  background-color: var(--done);
+}
+.code-removed-above {
+  box-shadow: inset 0 2px 0 var(--destructive);
+}
+.code-added,
+.code-added-number {
+  background-color: var(--add-bg);
+}
+.monaco-editor .line-numbers.code-added-number {
+  color: var(--done);
+}
+.code-here {
+  background-color: var(--accent);
+}
+.code-match {
+  border-radius: 2px;
+  background-color: var(--brand-halo);
+}
+.code-match-here {
+  background-color: color-mix(in srgb, var(--brand) 40%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .code-flash {
+    animation: var(--animate-line-flash);
+  }
+}

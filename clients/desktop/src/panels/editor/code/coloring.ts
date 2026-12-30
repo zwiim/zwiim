@@ -70,6 +70,8 @@ const PARTS: Record<string, string> = {
   "diffEditor.border": "--border",
   "diffEditor.diagonalFill": "--border",
   "minimap.background": "--background",
+  "minimapGutter.addedBackground": "--done",
+  "minimapGutter.deletedBackground": "--destructive",
   "scrollbarSlider.background": "--input",
   "scrollbarSlider.hoverBackground": "--input",
   "scrollbarSlider.activeBackground": "--input",
