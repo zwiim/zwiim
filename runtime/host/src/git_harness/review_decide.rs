@@ -20,8 +20,8 @@ use super::checkpoint::{
 };
 use super::error::GitError;
 use super::review::{
-    cat, delta, hash, load, named_trees, put_entries, ref_name, review_root, save, settle, tree_of,
-    with_entries, Delta, Deltas, Entry, Now, Record,
+    cat, delta, hash, joined, load, named_paths, named_trees, put_entries, ref_name, review_root,
+    save, settle, tree_of, with_entries, Delta, Deltas, Entry, Now, Record,
 };
 use super::review_reasons::{self, Reason};
 use super::run::{git, run_with_input};
@@ -318,12 +318,8 @@ pub async fn put_back(root: &Path, id: &str, base: Option<&str>, put_back: &str)
     }
     let parts = named_trees(root, put_back).await?;
     let part = |name: &str| parts.get(name).cloned().ok_or(ReviewError::Moved);
-    let paths = cat(root, &part("paths")?).await?;
-    let paths: BTreeSet<String> = String::from_utf8_lossy(&paths)
-        .split('\0')
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect();
+    let paths = named_paths(&cat(root, &part("paths")?).await?);
+    let yours = named_paths(&cat(root, &part("yours")?).await?);
     let (kept_was, kept_after) = (part("kept")?, part("kept_after")?);
     let (disk_was, disk_after) = (part("disk")?, part("disk_after")?);
 
@@ -344,6 +340,8 @@ pub async fn put_back(root: &Path, id: &str, base: Option<&str>, put_back: &str)
     let kept = back(delta(root, &kept_after, &kept_was).await?);
     let disk = back(delta(root, &disk_after, &disk_was).await?);
     record.kept = with_entries(root, &record.kept, &kept).await?;
+    // Decided on, a file was not to review, and so not marked any more.
+    record.yours.extend(yours.intersection(&paths).cloned());
     if !disk.is_empty() {
         let meant = with_entries(root, &current.tree, &disk).await?;
         let written = write_out(root, &current.tree, &current.pending, &disk).await;
@@ -373,8 +371,8 @@ async fn remember(
     disk_after: &str,
     paths: impl Iterator<Item = &String>,
 ) -> Result<String, SkipReason> {
-    let paths: String = paths.map(|p| format!("{p}\0")).collect();
-    let paths = hash(root, paths.as_bytes()).await?;
+    let paths = hash(root, joined(paths).as_bytes()).await?;
+    let yours = hash(root, joined(was.record.yours.iter()).as_bytes()).await?;
     let tree = tree_of(
         root,
         &[
@@ -383,6 +381,7 @@ async fn remember(
             ("kept", "tree", &was.record.kept),
             ("kept_after", "tree", kept_after),
             ("paths", "blob", &paths),
+            ("yours", "blob", &yours),
         ],
     )
     .await?;

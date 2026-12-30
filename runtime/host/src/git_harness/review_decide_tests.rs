@@ -191,6 +191,26 @@ async fn line_endings_and_a_missing_last_newline_come_back_as_they_were() {
     assert_eq!(read(&root, "crlf.txt"), before);
 }
 
+/// A file with the person's line in the agent's, which cannot be told apart.
+async fn both_wrote_one_line(root: &Path) {
+    write(root, "a.txt", &lines(&[]));
+    turn(root, || write(root, "a.txt", &lines(&[(2, "A")]))).await;
+    write(root, "a.txt", &lines(&[(2, "A and mine")]));
+}
+
+#[tokio::test]
+async fn what_is_put_back_still_says_the_persons_lines_are_in_it() {
+    for decision in [Decision::Keep, Decision::Undo] {
+        let (_t, root) = repo();
+        both_wrote_one_line(&root).await;
+        let done = decide(&root, W, None, &file("a.txt"), decision).await.unwrap();
+        put_back(&root, W, None, &done.put_back).await.unwrap();
+        assert!(list(&root, W, None).await.unwrap().files[0].yours, "{decision:?}");
+        assert!(detail(&root, W, None, "a.txt").await.unwrap().yours, "{decision:?}");
+        assert_eq!(read(&root, "a.txt"), lines(&[(2, "A and mine")]));
+    }
+}
+
 #[tokio::test]
 async fn bytes_that_are_not_utf8_survive_a_change_being_undone() {
     let (_t, root) = repo();

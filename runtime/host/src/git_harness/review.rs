@@ -299,11 +299,7 @@ pub(super) async fn load(root: &str, id: &str) -> Result<Option<Record>, SkipRea
     Ok(Some(Record {
         kept: part("kept")?,
         seen: part("seen")?,
-        yours: String::from_utf8_lossy(&yours)
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
+        yours: named_paths(&yours),
         open: message.lines().any(|l| l == OPEN),
         head: message
             .lines()
@@ -316,8 +312,7 @@ pub(super) async fn load(root: &str, id: &str) -> Result<Option<Record>, SkipRea
 /// Store `record` over the one it was read from; a record that moved
 /// meanwhile is not overwritten.
 pub(super) async fn save(root: &str, id: &str, record: &Record) -> Result<(), SkipReason> {
-    let yours: String = record.yours.iter().map(|p| format!("{p}\0")).collect();
-    let yours = hash(root, yours.as_bytes()).await?;
+    let yours = hash(root, joined(record.yours.iter()).as_bytes()).await?;
     let tree = tree_of(
         root,
         &[
@@ -338,6 +333,19 @@ pub(super) async fn save(root: &str, id: &str, record: &Record) -> Result<(), Sk
     let old = record.oid.as_deref().unwrap_or("");
     git_ok(root, &["update-ref", &ref_name(id, "state"), &new, old], "store review").await?;
     Ok(())
+}
+
+/// `paths` as one text, which [`named_paths`] reads.
+pub(super) fn joined<'a>(paths: impl Iterator<Item = &'a String>) -> String {
+    paths.map(|p| format!("{p}\0")).collect()
+}
+
+pub(super) fn named_paths(joined: &[u8]) -> BTreeSet<String> {
+    String::from_utf8_lossy(joined)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// The objects a record's commit names, by name.
