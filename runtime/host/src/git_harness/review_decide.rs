@@ -3,7 +3,7 @@
 //! Keeping moves the kept files to what is on disk; undoing moves the disk
 //! back to the kept files. Files are written through Git's own checkout, so
 //! filters, modes and links come out as Git would write them; line endings
-//! that Git does not store stay as they are on disk.
+//! that Git does not store stay as the file on disk has them.
 //! The last decision can be taken back: what it replaced is held at
 //! `refs/zwiim/reviews/<workspace>/last`.
 //!
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::checkpoint::{
-    checked, commit, delete_refs, git_ok, restore_error, snapshot, with_index, SkipReason,
+    checked, commit, delete_refs, git_ok, restore_error, snapshot, with_index, SkipReason, BUDGET,
     RESTORE_BUDGET,
 };
 use super::error::GitError;
@@ -450,8 +450,10 @@ async fn write_out(
             }
         }
     }
-    for path in writes.keys() {
-        let _ = keep_endings(root, expected, path, &made.join(path), &dir.join(path)).await;
+    for (path, entry) in &writes {
+        if let Some(entry) = entry {
+            let _ = keep_endings(root, expected, path, entry, &made.join(path), &dir.join(path)).await;
+        }
     }
     // Everything is ready: from this look to the last move is a moment.
     let meanwhile = delta(root, expected, &snapshot(root).await?.worktree_tree).await?;
@@ -466,14 +468,18 @@ async fn write_out(
     Ok(())
 }
 
-/// Git may store "\n" for a file with "\r\n" on disk (`text=auto`), and
-/// then writes "\n": give `made` the line endings of `disk`, the file at
-/// `path` it takes the place of. Only where those endings are all that Git
-/// changed in that file, in tree `expected`.
+/// What Git writes to disk may have other line endings than the file it takes
+/// the place of (`text=auto`, `core.autocrlf`): Git does not store which it
+/// had. Give `made`, which is to be `entry` at `path`, those of `disk`, the
+/// file there now, on every line the two share.
+///
+/// Only where line endings are all that Git changed in that file, in tree
+/// `expected`, and only when Git then stores the very same `entry`.
 async fn keep_endings(
     root: &str,
     expected: &str,
     path: &str,
+    entry: &Entry,
     made: &Path,
     disk: &Path,
 ) -> Result<(), SkipReason> {
@@ -483,45 +489,89 @@ async fn keep_endings(
         return Ok(());
     }
     let (new, old) = (std::fs::read(made).map_err(failed)?, std::fs::read(disk).map_err(failed)?);
-    if !old.windows(2).any(|w| w == b"\r\n") || new.contains(&b'\r') {
+    let windows = |bytes: &[u8]| bytes.windows(2).any(|w| w == b"\r\n");
+    if !windows(&new) && !windows(&old) {
         return Ok(());
     }
-    let unix: Vec<u8> = old.split_inclusive(|b| *b == b'\n').flat_map(unix_line).copied().collect();
-    if cat(root, &format!("{expected}:{path}")).await? != unix {
+    let was = cat(root, &format!("{expected}:{path}")).await?;
+    let stored = cat(root, &entry.oid).await?;
+    let out = if was == old {
+        // Git keeps this file as it is on disk.
+        stored
+    } else if was == unix(&old) {
+        let changes = git_ok(
+            root,
+            &[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--inter-hunk-context=0",
+                "-U0",
+                &format!("{expected}:{path}"),
+                &entry.oid,
+            ],
+            "compare files",
+        )
+        .await?;
+        let changes: Vec<ReviewChange> = changes.stdout.lines().filter_map(hunk).collect();
+        with_endings_of(&old, &stored, &changes)
+    } else {
         return Ok(());
-    }
-    std::fs::write(made, with_endings_of(&new, &old)).map_err(failed)
-}
-
-/// `line` ending in "\n" where it ended in "\r\n".
-fn unix_line(line: &[u8]) -> impl Iterator<Item = &u8> {
-    let (text, end) = match line.strip_suffix(b"\r\n") {
-        Some(text) => (text, &b"\n"[..]),
-        None => (line, &b""[..]),
     };
-    text.iter().chain(end)
+    if out == new {
+        return Ok(());
+    }
+    let mut cmd = git(root);
+    cmd.args(["hash-object", "--stdin", &format!("--path={path}")]);
+    let oid = checked(run_with_input(cmd, &out, BUDGET, "check file").await, "check file")?;
+    if oid.stdout.trim() == entry.oid {
+        std::fs::write(made, out).map_err(failed)?;
+    }
+    Ok(())
 }
 
-/// `new`, whose lines end in "\n", with the endings of `old`: the lines they
-/// share at the start and the end keep theirs, and those between take the one
-/// most of `old` has.
-fn with_endings_of(new: &[u8], old: &[u8]) -> Vec<u8> {
-    let new: Vec<&[u8]> = new.split_inclusive(|b| *b == b'\n').collect();
-    let old: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
-    let same = |(a, b): &(&&[u8], &&[u8])| a.iter().eq(unix_line(b));
-    let first = new.iter().zip(&old).take_while(same).count();
-    let room = new.len().min(old.len()) - first;
-    let last = new.iter().rev().zip(old.iter().rev()).take(room).take_while(same).count();
-    let windows = old.iter().filter(|l| l.ends_with(b"\r\n")).count() * 2 >= old.len();
-    let mut out = old[..first].concat();
-    for line in &new[first..new.len() - last] {
-        match line.strip_suffix(b"\n").filter(|_| windows) {
-            Some(text) => out.extend([text, b"\r\n"].concat()),
-            None => out.extend(*line),
+/// `text` with "\n" for each "\r\n".
+fn unix(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        match line.strip_suffix(b"\r\n") {
+            Some(line) => out.extend([line, b"\n"].concat()),
+            None => out.extend(line),
         }
     }
-    out.extend(old[old.len() - last..].concat());
     out
+}
+
+/// `new`, which differs from `old` in `changes` and in line endings: the
+/// lines outside them as `old` has them, and those in them ending as most of
+/// `old` does.
+fn with_endings_of(old: &[u8], new: &[u8], changes: &[ReviewChange]) -> Vec<u8> {
+    let old: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
+    let new: Vec<&[u8]> = new.split_inclusive(|b| *b == b'\n').collect();
+    let windows = old.iter().filter(|l| l.ends_with(b"\r\n")).count() * 2 >= old.len();
+    let mut out = Vec::new();
+    let mut at = 0;
+    for change in changes {
+        let (gone, come) = (range(change.old, old.len()), range(change.new, new.len()));
+        out.extend(old[at.min(gone.start)..gone.start].concat());
+        for line in &new[come] {
+            match line.strip_suffix(b"\n").filter(|l| windows && !l.ends_with(b"\r")) {
+                Some(text) => out.extend([text, b"\r\n"].concat()),
+                None => out.extend(*line),
+            }
+        }
+        at = gone.end;
+    }
+    out.extend(old[at..].concat());
+    out
+}
+
+/// One side of a change as indices into its `len` lines.
+fn range([start, count]: [usize; 2], len: usize) -> std::ops::Range<usize> {
+    let start = if count == 0 { start } else { start.saturating_sub(1) };
+    let start = start.min(len);
+    start..(start + count).min(len)
 }
 
 /// Move `made` to `to`, in one step wherever they are.
@@ -619,11 +669,6 @@ async fn splice(
     let (onto_bytes, from_bytes) = (read(onto).await?, read(from).await?);
     let mut lines: Vec<&[u8]> = onto_bytes.split_inclusive(|b| *b == b'\n').collect();
     let source: Vec<&[u8]> = from_bytes.split_inclusive(|b| *b == b'\n').collect();
-    let range = |[start, count]: [usize; 2], len: usize| {
-        let start = if count == 0 { start } else { start.saturating_sub(1) };
-        let start = start.min(len);
-        start..(start + count).min(len)
-    };
     let taken = source[range(take, source.len())].to_vec();
     let place = range(at, lines.len());
     lines.splice(place, taken);

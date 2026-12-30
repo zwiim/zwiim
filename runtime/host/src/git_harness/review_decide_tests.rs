@@ -220,6 +220,52 @@ async fn a_file_of_both_line_endings_keeps_those_of_the_lines_left_alone() {
 }
 
 #[tokio::test]
+async fn lines_left_alone_between_two_changes_keep_their_endings_too() {
+    let (_t, root) = repo();
+    write(&root, ".gitattributes", "* text=auto\n");
+    let before = "one\r\ntwo\r\nthree\nfour\r\nfive\r\n";
+    write(&root, "both.txt", before);
+    turn(&root, || write(&root, "both.txt", &before.replace("one", "ONE").replace("five", "FIVE"))).await;
+    undo(&root, file("both.txt")).await.unwrap();
+    assert_eq!(read(&root, "both.txt"), before);
+}
+
+#[tokio::test]
+async fn unix_line_endings_stay_where_git_would_write_windows_ones() {
+    for (key, value) in [("core.autocrlf", "true"), ("core.eol", "crlf")] {
+        let (_t, root) = repo();
+        git(&root, &["config", key, value]);
+        write(&root, ".gitattributes", if key == "core.eol" { "* text=auto\n" } else { "" });
+        write(&root, "unix.txt", &lines(&[]));
+        write(&root, "both.txt", "one\ntwo\r\nthree\n");
+        turn(&root, || {
+            write(&root, "unix.txt", &lines(&[(2, "A"), (28, "C")]));
+            write(&root, "both.txt", "one\ntwo\r\nTHREE\n");
+        })
+        .await;
+        undo(&root, nth(&root, "unix.txt", 0).await).await.unwrap();
+        assert_eq!(read(&root, "unix.txt"), lines(&[(28, "C")]), "{key}");
+        undo(&root, file("both.txt")).await.unwrap();
+        assert!(read(&root, "both.txt").starts_with("one\ntwo\r\nthree"), "{key}");
+        assert_eq!(left(&root).await, [("unix.txt".into(), 1)], "{key}");
+    }
+}
+
+#[tokio::test]
+async fn a_binary_file_written_over_with_windows_text_comes_back_byte_for_byte() {
+    let (_t, root) = repo();
+    write(&root, ".gitattributes", "* text=auto\n");
+    let before = b"A\0B\nC\n";
+    std::fs::write(root.join("data"), before).unwrap();
+    turn(&root, || write(&root, "data", "one\r\ntwo\r\n")).await;
+    let done = undo(&root, file("data")).await.unwrap();
+    assert!(done.left.is_empty());
+    assert_eq!(std::fs::read(root.join("data")).unwrap(), before);
+    put_back(&root, W, None, &done.put_back).await.unwrap();
+    assert_eq!(left(&root).await.len(), 1);
+}
+
+#[tokio::test]
 async fn line_endings_an_agent_changed_are_undone_where_git_tells_them_apart() {
     let (_t, root) = repo();
     write(&root, "a.txt", "one\ntwo\n");
