@@ -16,6 +16,9 @@ import type { useFileFind } from "./use-file-find";
 import type { useOpenElsewhere } from "./use-open-elsewhere";
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 
+/** Lines that are not the file as it is: nothing to find, and no caret to speak of. */
+const APART = { bars: false, matches: [], current: 0, onCaret: () => {} };
+
 export function FileBody({
   workspaceId,
   path,
@@ -79,8 +82,6 @@ export function FileBody({
   const { shown, failure, partial, flash, reloads, setFailure } = file.load;
   const { matches, current } = search;
   const found = { bars: false, matches, current, onCaret };
-  /** What has no lines of the file as it is: nothing to find, and no caret to speak of. */
-  const apart = { bars: false, matches: [], current: 0, onCaret: () => {} };
   if (over)
     return (
       <TextBody
@@ -99,7 +100,7 @@ export function FileBody({
         path={path}
         layout="unified"
         result={{ lines: written.lines, testId: "file-writing" }}
-        lines={{ ...apart, goTo: follow ? toWriting(written.lines) : undefined }}
+        lines={{ ...APART, goTo: follow ? toWriting(written.lines) : undefined }}
         place={written.place}
         code={code}
       />
@@ -117,7 +118,7 @@ export function FileBody({
       />
     );
   if (changes.gone && changes.lines?.length)
-    return <TextBody path={path} layout={layout} changes={changes.lines} lines={{ ...apart, goTo }} place={place} code={code} drive={drive} />;
+    return <TextBody path={path} layout={layout} changes={changes.lines} lines={{ ...APART, goTo }} place={place} code={code} drive={drive} />;
   if (changes.gone) return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
   if (waiting) return <PreviewLoading />;
   const preview = PreviewBody({

@@ -242,8 +242,9 @@ export function FileView({
     if (preview) setMd("source");
     if (canType && !typing) file.startTyping();
     if (code) showText();
+    // Another way to show Markdown (`md`) is for the text as well.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [find.replacing, file.replaceable, preview, canType, typing, code]);
+  }, [find.replacing, file.replaceable, markdown, md, canType, typing, code]);
   const starting = useRef(false);
   useEffect(() => {
     if (!find.replacing || !sheetEditable || sheet || starting.current) return;
@@ -444,7 +445,7 @@ export function FileView({
       {(large || partial) && (
         <LargeFileBanner
           size={partial?.size ?? large!.bytes}
-          lines={large?.lines ?? null}
+          lines={file.totalLines}
           shown={partial ? countLines(partial.text) : large!.shown}
           tooLong={!!large && !large.canLoadAll}
           onLoadAll={large?.canLoadAll ? file.loadAll : null}

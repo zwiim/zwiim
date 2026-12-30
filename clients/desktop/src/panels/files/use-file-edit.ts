@@ -208,8 +208,10 @@ export function useFileEdit({
     sheetEditable,
     startSheet,
     onTable: (table: DelimitedTable) => setSheet((e) => e && { ...e, table }),
+    /** How many lines it has; null when it was not read whole. */
+    totalLines: read ? totalLines : null,
     /** Only its start shows. */
-    large: large ? { bytes: largeBytes, lines: totalLines, shown: shownLines, canLoadAll } : null,
+    large: large ? { bytes: largeBytes, shown: shownLines, canLoadAll } : null,
     loadAll: () => setWholeLarge(true),
     saving,
     savedOnce,
