@@ -1,19 +1,14 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   delimitedEditable,
   delimiterFor,
-  findInTable,
-  findMatches,
-  replaceInTable,
-  replaceMatches,
   parseDelimited,
   previewErrorMessage,
   previewKind,
   serializeDelimited,
   type DelimitedTable,
 } from "@zwiim/preview";
-import type { PdfHandle } from "@zwiim/preview/pdf";
 import { hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffRequest, type FileLine } from "@zwiim/sdk";
 import { SPLIT_ROOM } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
@@ -32,8 +27,7 @@ import { focusOn } from "../editor/code/focus";
 import { hasSides } from "../editor/code/rows";
 import { movedLine } from "../editor/drive/merge";
 import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
-import { at, FindBar, useFind } from "../preview/FindBar";
-import { useDomFind } from "../preview/dom-find";
+import { FindBar } from "../preview/FindBar";
 import { PreviewLoading } from "../preview/PreviewState";
 import { DriveStrip, ProposalStrip, RequestStrip } from "../editor/drive/DriveStrip";
 import { dropRequest, savedMeanwhile } from "../editor/drive/requests";
@@ -50,6 +44,7 @@ import {
   useFileLoad,
   type Typed,
 } from "./use-file-load";
+import { useFileFind } from "./use-file-find";
 import { useFileChanges, type GivenChanges } from "./use-file-changes";
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 import { useAgentView } from "../editor/drive/use-agent-view";
@@ -406,51 +401,24 @@ export function FileView({
   const shownLayout = code && narrow ? "unified" : layout;
   const twoSided = !!comparison && hasSides(comparison);
 
-  // What find searches: the text as shown in lines, or the rendered page. A
-  // page framed at its own origin cannot be searched from here.
-  const findText = useMemo(
-    () => (comparison ? comparison.map((l) => l.text).join("\n") : text !== null && !preview ? text : null),
-    [comparison, text, preview],
-  );
-  // A CSV/TSV being edited is searched cell by cell, the way replace changes it.
-  const findIn: "cells" | "text" | "dom" | "pdf" | "page" | null = sheetEdit
-    ? "cells"
-    : findText !== null
-      ? "text"
-      : shown && "pdf" in shown
-        ? "pdf"
-        : shown && ("sheets" in shown || "word" in shown || (read && preview))
-          ? "dom"
-          : shown && "html" in shown
-            ? "page"
-            : null;
-  const find = useFind(active && !!findIn, root);
-  const query = useDeferredValue(find.query);
-  const matches = useMemo(
-    () => (find.open && findText !== null ? findMatches(findText, query, find.options) : []),
-    [find.open, findText, query, find.options],
-  );
-  const cellMatches = useMemo(
-    () => (find.open && sheetEdit ? findInTable(sheetEdit.table, query, find.options) : []),
-    [find.open, sheetEdit, query, find.options],
-  );
-  const domCount = useDomFind(content, find.open && findIn === "dom", query, find.options, find.current);
-  // pdf.js finds, counts and keeps its own current match.
-  const [pdf, setPdf] = useState<PdfHandle | null>(null);
-  const [pdfFound, setPdfFound] = useState<{ current: number; total: number } | null>(null);
-  useEffect(() => {
-    if (!pdf) return;
-    pdf.onFindCount((current, total) => setPdfFound({ current, total }));
-    return () => pdf.onFindCount(null);
-  }, [pdf]);
-  useEffect(() => {
-    if (!pdf) return;
-    setPdfFound(null);
-    if (find.open && query) pdf.find(query, find.options);
-    else pdf.closeFind();
-  }, [pdf, find.open, query, find.options]);
-  const count =
-    findIn === "dom" ? domCount : findIn === "pdf" ? pdfFound?.total : findIn === "cells" ? cellMatches.length : matches.length;
+  const search = useFileFind({
+    active,
+    root,
+    content,
+    shown,
+    text,
+    page: preview,
+    comparison,
+    table: sheetEdit?.table ?? null,
+    onShowText: showText,
+    onText: (next) => {
+      if (!read) return;
+      setReplaced(next);
+      edit(next);
+    },
+    onTable: (table) => setSheetEdit((e) => e && { ...e, table }),
+  });
+  const { find } = search;
   // Replace works on the source, typed into: opening it leaves the rendered
   // Markdown and starts editing (a CSV/TSV says why it cannot, closing the row again).
   useEffect(() => {
@@ -475,24 +443,6 @@ export function FileView({
     conflictActions.setComparing(false);
   }
 
-  /** Replaces the current match, moving to the next, or every match. Nothing is written until Save. */
-  function replace(which: "current" | "all") {
-    if (sheetEdit) return replaceCells(which);
-    // What it found is in the comparison, not in the file.
-    if (comparison) return showText();
-    if (!read || findText === null) return;
-    const i = at(find, matches.length);
-    const chosen = which === "all" ? matches : matches.slice(i, i + 1);
-    if (!chosen.length) return;
-    const next = replaceMatches(findText, chosen, find.replacement);
-    setReplaced(next);
-    edit(next);
-    // The next match starts after the replacement, even one the replacement itself contains.
-    const after = chosen[0]!.start + find.replacement.length;
-    const left = findMatches(next, query, find.options).findIndex((m) => m.start >= after);
-    find.setCurrent(Math.max(0, left));
-  }
-
   /** Makes `next` the text; back to what was read, nothing is edited. */
   function edit(next: string) {
     if (!read) return;
@@ -502,21 +452,6 @@ export function FileView({
       const source = e?.source ?? read.content;
       return next === source ? null : { source, etag: e?.etag ?? read.etag, text: next };
     });
-  }
-
-  function replaceCells(which: "current" | "all") {
-    if (!sheetEdit) return;
-    const i = at(find, cellMatches.length);
-    const chosen = which === "all" ? cellMatches : cellMatches.slice(i, i + 1);
-    if (!chosen.length) return;
-    const table = replaceInTable(sheetEdit.table, chosen, find.replacement);
-    setSheetEdit({ ...sheetEdit, table });
-    const { r, c, start } = chosen[0]!;
-    const after = start + find.replacement.length;
-    const left = findInTable(table, query, find.options).findIndex(
-      (m) => m.r > r || (m.r === r && (m.c > c || (m.c === c && m.start >= after))),
-    );
-    find.setCurrent(Math.max(0, left));
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -662,7 +597,7 @@ export function FileView({
           changes={null}
           markdown={null}
           book={false}
-          lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
+          lines={{ bars: false, matches: search.matches, current: search.current, onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
           editable={null}
           place={shownResult.place}
           code={codeBody}
@@ -699,7 +634,7 @@ export function FileView({
           changes={null}
           markdown={null}
           book={false}
-          lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo }}
+          lines={{ bars: false, matches: search.matches, current: search.current, onCaret: (line, col) => setCaret({ line, col }), goTo }}
           editable={null}
           place={place}
           code={codeBody}
@@ -723,12 +658,11 @@ export function FileView({
       opening,
       onOpenElsewhere: () => void openElsewhere(),
       onError: onViewError,
-      onPdf: setPdf,
+      onPdf: search.onPdf,
       sheet: sheetEdit && {
         table: sheetEdit.table,
         onChange: (table) => setSheetEdit((e) => e && { ...e, table }),
-        matches: cellMatches,
-        current: at(find, cellMatches.length),
+        ...search.cells,
       },
       actual,
       onImageSize: setImageSize,
@@ -750,8 +684,8 @@ export function FileView({
           changes: changes.bars,
           bars: !given,
           flash: flash?.lines,
-          matches,
-          current: at(find, matches.length),
+          matches: search.matches,
+          current: search.current,
           onChange: typing
             ? (v) => {
                 setReplaced(null);
@@ -798,7 +732,7 @@ export function FileView({
         zoom={shown && "image" in shown ? { value: actual ? "actual" : "fit", onChange: (v) => setActual(v === "actual") } : null}
         wrap={code && (comparison || (text !== null && !preview)) ? wrap : null}
         sideBySide={twoSided ? { on: layout === "split", narrow } : null}
-        onFind={findIn ? () => find.show() : null}
+        onFind={search.where ? () => find.show() : null}
         save={canSave ? { dirty, saving, onSave: () => void save(), onRevert: stopEdit } : null}
         onEdit={!canSave && editable && !typing ? startEdit : null}
         loading={loading}
@@ -856,16 +790,13 @@ export function FileView({
           onOpenElsewhere={() => void openElsewhere()}
         />
       )}
-      {find.open && findIn && (
+      {find.open && search.where && (
         <FindBar
           find={find}
-          count={count}
-          note={findIn === "page" ? "Switch to Source to search this page." : undefined}
-          onReplace={(replaceable && (findIn === "text" || markdown)) || sheetEdit || sheetEditable ? replace : undefined}
-          {...(findIn === "pdf" && {
-            current: Math.max(0, (pdfFound?.current ?? 1) - 1),
-            onStep: (by: 1 | -1) => pdf?.find(query, find.options, by > 0 ? "next" : "previous"),
-          })}
+          count={search.count}
+          note={search.where === "page" ? "Switch to Source to search this page." : undefined}
+          onReplace={(replaceable && (search.where === "text" || markdown)) || sheetEdit || sheetEditable ? search.replace : undefined}
+          {...search.pdf}
         />
       )}
       {editError && (
