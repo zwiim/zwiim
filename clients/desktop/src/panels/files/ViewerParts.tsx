@@ -96,6 +96,53 @@ export function Banner({
   );
 }
 
+/** Says that only the start of a large file shows, and offers the rest of it. */
+export function LargeFileBanner({
+  size,
+  lines,
+  shown,
+  tooLong,
+  onLoadAll,
+  opening,
+  onOpenElsewhere,
+}: {
+  size: number;
+  /** How many lines it has; null when it was not read whole. */
+  lines: number | null;
+  /** How many of them show. */
+  shown: number;
+  /** Too long to be drawn whole here at all. */
+  tooLong: boolean;
+  onLoadAll: (() => void) | null;
+  opening: boolean;
+  onOpenElsewhere(): void;
+}) {
+  return (
+    <Banner
+      tone="info"
+      actions={
+        <>
+          {onLoadAll && (
+            <Button size="xs" variant="outline" onClick={onLoadAll}>
+              Load all
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" disabled={opening} onClick={onOpenElsewhere}>
+            Open in default app
+          </Button>
+        </>
+      }
+    >
+      <span className="font-medium">
+        Large file, {sizeLabel(size)}
+        {lines !== null && `, ${lines.toLocaleString("en-US")} lines`}.
+      </span>{" "}
+      Showing the first {shown.toLocaleString("en-US")} lines, read only.
+      {tooLong && " Too long to show whole here: open it in its own app."}
+    </Banner>
+  );
+}
+
 /** What the viewer's ⋯ holds; an action left out is not offered. */
 export interface ViewerActions {
   onOpenElsewhere(): void;

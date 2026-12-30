@@ -1,6 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Columns2, Loader2, Pencil, Search, WrapText } from "lucide-react";
 import {
   delimitedEditable,
   delimiterFor,
@@ -16,18 +15,14 @@ import {
 } from "@zwiim/preview";
 import type { PdfHandle } from "@zwiim/preview/pdf";
 import { fullFile, hasCapability, isMarkdown, isSessionWorking, readChunks, ZwiimClientError, type DiffFile, type DiffRequest, type FileLine } from "@zwiim/sdk";
-import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
-import { SegmentedControl } from "@/components/ui/segmented";
-import { Tooltip } from "@/components/ui/tooltip";
-import { CHANGES_LABEL, SIDE_BY_SIDE, SPLIT_ROOM, WRAP_LINES } from "@/constants";
+import { SPLIT_ROOM } from "@/constants";
 import { isTauri, openFileBytes } from "@/lib/bridge";
 import { languageFor } from "@/lib/highlight";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { plural } from "@/lib/utils";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { isModKey } from "@/lib/platform";
-import { codeWrap, diffLayout, markdownStyle, rememberCodeWrap, rememberDiffLayout } from "@/lib/prefs";
+import { codeWrap, diffLayout, markdownStyle, rememberCodeWrap } from "@/lib/prefs";
 import { matches as matchesKey, shortcut } from "@/lib/shortcuts";
 import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
@@ -60,14 +55,13 @@ import {
 import { NOT_SAVED_NOTE, PreviewBody, TextBody } from "./ViewerBody";
 import { useWriting, writingAt } from "../editor/review/writing";
 import { useFileReview, useReviewUi } from "../editor/review/use-file-review";
-import { Banner, Breadcrumbs, ChangeChip, EditingPill, sizeLabel, StatusBar, StatusFacts, ViewerMenu } from "./ViewerParts";
+import { ViewerHeader } from "./ViewerHeader";
+import { LargeFileBanner, sizeLabel, StatusBar, StatusFacts } from "./ViewerParts";
 
 export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 
 /** What a file with no lines of its own hands the text body. */
 const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
-
-const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
 /** Numbers for what takes a file's place, a line to go to each: below any `OpenAt`'s. */
 let flashes = 0;
@@ -498,7 +492,6 @@ export function FileView({
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
-  const sideBySide = layout === "split";
   const shownLayout = code && narrow ? "unified" : layout;
   const twoSided = !!comparison && hasSides(comparison);
 
@@ -736,6 +729,7 @@ export function FileView({
             ? "Editing · no changes yet"
             : null;
   const changed = !given && diff?.file && (read || gone) ? diff.file : null;
+  const differs = !inEdit && !over ? changed : null;
   const codeBody = code ? { wrap, epoch, mine: text !== null && text === replaced } : null;
   // A line past what a large file opens with waits for the rest of it, and a line of the text for the text.
   const beyond = code && large && canLoadAll && (openAt?.line ?? 0) > shownLines;
@@ -881,137 +875,44 @@ export function FileView({
 
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col" data-testid="file-view" onKeyDown={onKeyDown}>
-      <div className="@container/file flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs">
-        <Breadcrumbs path={path} onReveal={onReveal} />
-        {inEdit && <EditingPill />}
-        <span className="flex-1" />
-        {actions}
-        {/* What the agent did or proposes takes the place of both views. */}
-        {changed && !inEdit && !over && (
-          <>
-            <ChangeChip letter={LETTER[changed.change]} additions={changed.additions} deletions={changed.deletions} />
-            {!gone && (!markdown || view === "changes") && (
-              <SegmentedControl
-                label="Show"
-                value={view}
-                onChange={(v) => {
+      <ViewerHeader
+        path={path}
+        onReveal={onReveal}
+        actions={actions}
+        editing={inEdit}
+        // What the agent did or proposes takes the place of both views.
+        changed={differs}
+        view={
+          differs && !gone && (!markdown || view === "changes")
+            ? {
+                value: view,
+                onChange: (v) => {
                   // Replace is for the file's text, and opens on it.
                   if (v === "changes") find.setReplacing(false);
                   setView(v);
-                }}
-                options={
-                  code
-                    ? [
-                        { value: "changes" as const, label: CHANGES_LABEL },
-                        { value: "file" as const, label: canType ? "Edit" : "File" },
-                      ]
-                    : [
-                        { value: "file" as const, label: "File" },
-                        { value: "changes" as const, label: CHANGES_LABEL },
-                      ]
-                }
-              />
-            )}
-          </>
-        )}
-        {page && (
-          <SegmentedControl
-            label="Show"
-            value={mode}
-            onChange={(v) => setMode(v)}
-            options={[
-              { value: "rendered" as const, label: "Rendered" },
-              { value: "source" as const, label: "Source" },
-            ]}
-          />
-        )}
-        {markdown && (
-          <SegmentedControl
-            label="Markdown"
-            value={md}
-            onChange={(v) => setMd(v)}
-            options={[
-              { value: "preview" as const, label: "Preview" },
-              { value: "source" as const, label: "Source" },
-              { value: "split" as const, label: "Split" },
-            ]}
-          />
-        )}
-        {shown && "image" in shown && (
-          <SegmentedControl
-            label="Zoom"
-            value={actual ? "actual" : "fit"}
-            onChange={(v) => setActual(v === "actual")}
-            options={[
-              { value: "fit" as const, label: "Fit" },
-              { value: "actual" as const, label: "100%" },
-            ]}
-          />
-        )}
-        {code && (comparison || (text !== null && !preview)) && (
-          <Tooltip content={WRAP_LINES}>
-            <Button
-              size="icon-sm"
-              variant={wrap ? "secondary" : "ghost"}
-              aria-label={WRAP_LINES}
-              aria-pressed={wrap}
-              onClick={() => rememberCodeWrap(!wrap)}
-            >
-              <WrapText />
-            </Button>
-          </Tooltip>
-        )}
-        {twoSided && (
-          <Tooltip content={narrow ? "Needs a wider code area" : SIDE_BY_SIDE}>
-            <Button
-              size="icon-sm"
-              variant={sideBySide && !narrow ? "secondary" : "ghost"}
-              aria-label={SIDE_BY_SIDE}
-              aria-pressed={sideBySide && !narrow}
-              aria-disabled={narrow || undefined}
-              className="aria-disabled:opacity-50"
-              onClick={() => !narrow && rememberDiffLayout(sideBySide ? "unified" : "split")}
-            >
-              <Columns2 />
-            </Button>
-          </Tooltip>
-        )}
-        {findIn && (
-          <Tooltip content="Find and replace">
-            <Button size="icon-sm" variant="ghost" aria-label="Find" onClick={() => find.show()}>
-              <Search />
-            </Button>
-          </Tooltip>
-        )}
-        {canSave ? (
-          <>
-            <Button size="xs" variant="ghost" onClick={stopEdit} disabled={saving}>
-              {dirty ? "Revert" : "Done"}
-            </Button>
-            <Button size="xs" variant="brand" aria-label="Save" onClick={() => void save()} disabled={!dirty || saving}>
-              {saving && <Loader2 className="animate-spin" />} Save <Kbd keys="Mod+S" />
-            </Button>
-          </>
-        ) : (
-          editable &&
-          !typing && (
-            <Tooltip content="Edit (double-click the text, or ⌘E)">
-              <Button size="xs" variant="ghost" onClick={startEdit} disabled={loading}>
-                <Pencil /> Edit
-              </Button>
-            </Tooltip>
-          )
-        )}
-        <ViewerMenu
-          opening={opening}
-          actions={{
-            onOpenElsewhere: () => void openElsewhere(),
-            onReload: () => void refresh(),
-            onCopyPath: () => void navigator.clipboard?.writeText(path).catch(() => {}),
-            onAddToChat: onAddToChat && (() => onAddToChat(path)),
-          }}
-        />
-      </div>
+                },
+              }
+            : null
+        }
+        code={code}
+        canType={canType}
+        page={page ? { value: mode, onChange: setMode } : null}
+        markdown={markdown ? { value: md, onChange: setMd } : null}
+        zoom={shown && "image" in shown ? { value: actual ? "actual" : "fit", onChange: (v) => setActual(v === "actual") } : null}
+        wrap={code && (comparison || (text !== null && !preview)) ? wrap : null}
+        sideBySide={twoSided ? { on: layout === "split", narrow } : null}
+        onFind={findIn ? () => find.show() : null}
+        save={canSave ? { dirty, saving, onSave: () => void save(), onRevert: stopEdit } : null}
+        onEdit={!canSave && editable && !typing ? startEdit : null}
+        loading={loading}
+        opening={opening}
+        menu={{
+          onOpenElsewhere: () => void openElsewhere(),
+          onReload: () => void refresh(),
+          onCopyPath: () => void navigator.clipboard?.writeText(path).catch(() => {}),
+          onAddToChat: onAddToChat && (() => onAddToChat(path)),
+        }}
+      />
       {proposing && (
         <ProposalStrip
           sessionId={driveTo!.sessionId!}
@@ -1038,28 +939,15 @@ export function FileView({
         />
       )}
       {(large || partial) && (
-        <Banner
-          tone="info"
-          actions={
-            <>
-              {large && canLoadAll && (
-                <Button size="xs" variant="outline" onClick={() => setWholeLarge(true)}>
-                  Load all
-                </Button>
-              )}
-              <Button size="xs" variant="ghost" disabled={opening} onClick={() => void openElsewhere()}>
-                Open in default app
-              </Button>
-            </>
-          }
-        >
-          <span className="font-medium">
-            Large file, {sizeLabel(partial ? partial.size : largeBytes)}
-            {read && `, ${totalLines.toLocaleString("en-US")} lines`}.
-          </span>{" "}
-          Showing the first {(partial ? countLines(partial.text) : shownLines).toLocaleString("en-US")} lines, read only.
-          {large && !canLoadAll && " Too long to show whole here: open it in its own app."}
-        </Banner>
+        <LargeFileBanner
+          size={partial ? partial.size : largeBytes}
+          lines={read ? totalLines : null}
+          shown={partial ? countLines(partial.text) : shownLines}
+          tooLong={large && !canLoadAll}
+          onLoadAll={large && canLoadAll ? () => setWholeLarge(true) : null}
+          opening={opening}
+          onOpenElsewhere={() => void openElsewhere()}
+        />
       )}
       {find.open && findIn && (
         <FindBar
