@@ -2,7 +2,8 @@
 //!
 //! Keeping moves the kept files to what is on disk; undoing moves the disk
 //! back to the kept files. Files are written through Git's own checkout, so
-//! line endings, filters, modes and links come out as Git would write them.
+//! filters, modes and links come out as Git would write them; line endings
+//! that Git does not store stay as they are on disk.
 //! The last decision can be taken back: what it replaced is held at
 //! `refs/zwiim/reviews/<workspace>/last`.
 //!
@@ -449,6 +450,9 @@ async fn write_out(
             }
         }
     }
+    for path in writes.keys() {
+        let _ = keep_endings(root, expected, path, &made.join(path), &dir.join(path)).await;
+    }
     // Everything is ready: from this look to the last move is a moment.
     let meanwhile = delta(root, expected, &snapshot(root).await?.worktree_tree).await?;
     let twin = twins(pending, entries);
@@ -460,6 +464,64 @@ async fn write_out(
         let _ = place(&made.join(path), &dir.join(path));
     }
     Ok(())
+}
+
+/// Git may store "\n" for a file with "\r\n" on disk (`text=auto`), and
+/// then writes "\n": give `made` the line endings of `disk`, the file at
+/// `path` it takes the place of. Only where those endings are all that Git
+/// changed in that file, in tree `expected`.
+async fn keep_endings(
+    root: &str,
+    expected: &str,
+    path: &str,
+    made: &Path,
+    disk: &Path,
+) -> Result<(), SkipReason> {
+    let failed = |e: std::io::Error| SkipReason::Failed(format!("write files: {e}"));
+    let is_file = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    if !is_file(made) || !is_file(disk) {
+        return Ok(());
+    }
+    let (new, old) = (std::fs::read(made).map_err(failed)?, std::fs::read(disk).map_err(failed)?);
+    if !old.windows(2).any(|w| w == b"\r\n") || new.contains(&b'\r') {
+        return Ok(());
+    }
+    let unix: Vec<u8> = old.split_inclusive(|b| *b == b'\n').flat_map(unix_line).copied().collect();
+    if cat(root, &format!("{expected}:{path}")).await? != unix {
+        return Ok(());
+    }
+    std::fs::write(made, with_endings_of(&new, &old)).map_err(failed)
+}
+
+/// `line` ending in "\n" where it ended in "\r\n".
+fn unix_line(line: &[u8]) -> impl Iterator<Item = &u8> {
+    let (text, end) = match line.strip_suffix(b"\r\n") {
+        Some(text) => (text, &b"\n"[..]),
+        None => (line, &b""[..]),
+    };
+    text.iter().chain(end)
+}
+
+/// `new`, whose lines end in "\n", with the endings of `old`: the lines they
+/// share at the start and the end keep theirs, and those between take the one
+/// most of `old` has.
+fn with_endings_of(new: &[u8], old: &[u8]) -> Vec<u8> {
+    let new: Vec<&[u8]> = new.split_inclusive(|b| *b == b'\n').collect();
+    let old: Vec<&[u8]> = old.split_inclusive(|b| *b == b'\n').collect();
+    let same = |(a, b): &(&&[u8], &&[u8])| a.iter().eq(unix_line(b));
+    let first = new.iter().zip(&old).take_while(same).count();
+    let room = new.len().min(old.len()) - first;
+    let last = new.iter().rev().zip(old.iter().rev()).take(room).take_while(same).count();
+    let windows = old.iter().filter(|l| l.ends_with(b"\r\n")).count() * 2 >= old.len();
+    let mut out = old[..first].concat();
+    for line in &new[first..new.len() - last] {
+        match line.strip_suffix(b"\n").filter(|_| windows) {
+            Some(text) => out.extend([text, b"\r\n"].concat()),
+            None => out.extend(*line),
+        }
+    }
+    out.extend(old[old.len() - last..].concat());
+    out
 }
 
 /// Move `made` to `to`, in one step wherever they are.

@@ -191,6 +191,43 @@ async fn line_endings_and_a_missing_last_newline_come_back_as_they_were() {
     assert_eq!(read(&root, "crlf.txt"), before);
 }
 
+#[tokio::test]
+async fn windows_line_endings_that_git_stores_as_unix_ones_stay_on_disk() {
+    let (_t, root) = repo();
+    write(&root, ".gitattributes", "* text=auto\n");
+    let before = "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix";
+    write(&root, "crlf.txt", before);
+    let after = "ONE\r\ntwo\r\nthree\r\nfour\r\nSIX\r\n7\r\n";
+    turn(&root, || write(&root, "crlf.txt", after)).await;
+    let done = undo(&root, nth(&root, "crlf.txt", 0).await).await.unwrap();
+    assert!(done.left.is_empty());
+    assert_eq!(read(&root, "crlf.txt"), after.replace("ONE", "one"));
+    put_back(&root, W, None, &done.put_back).await.unwrap();
+    assert_eq!(read(&root, "crlf.txt"), after);
+    undo(&root, file("crlf.txt")).await.unwrap();
+    assert_eq!(read(&root, "crlf.txt"), before);
+    assert!(left(&root).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_of_both_line_endings_keeps_those_of_the_lines_left_alone() {
+    let (_t, root) = repo();
+    write(&root, ".gitattributes", "* text=auto\n");
+    write(&root, "both.txt", "one\ntwo\r\nthree\r\nfour\r\nfive\n");
+    turn(&root, || write(&root, "both.txt", "one\ntwo\r\nTHREE\r\nfour\r\nfive\n")).await;
+    undo(&root, nth(&root, "both.txt", 0).await).await.unwrap();
+    assert_eq!(read(&root, "both.txt"), "one\ntwo\r\nthree\r\nfour\r\nfive\n");
+}
+
+#[tokio::test]
+async fn line_endings_an_agent_changed_are_undone_where_git_tells_them_apart() {
+    let (_t, root) = repo();
+    write(&root, "a.txt", "one\ntwo\n");
+    turn(&root, || write(&root, "a.txt", "one\r\ntwo\r\n")).await;
+    undo(&root, file("a.txt")).await.unwrap();
+    assert_eq!(read(&root, "a.txt"), "one\ntwo\n");
+}
+
 /// A file with the person's line in the agent's, which cannot be told apart.
 async fn both_wrote_one_line(root: &Path) {
     write(root, "a.txt", &lines(&[]));
