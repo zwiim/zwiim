@@ -1273,17 +1273,19 @@ worktree that is archived, or a read-only repository root, has no Editor.
    named landmarks or regions, and the open file's name is the page's heading.
 9. **Git** is a tab over the code (⌘⇧G, the rail, or the branch in the status bar), with the graph and the commit form. A commit's
    files are reviewed in that tab, and back goes to the commit. Nothing in the Editor leads to the Chat view but the switch.
-10. **The code** is an editor (CodeMirror), in the app's mono 13px on 21px lines (`text-code`) and the person's code theme, with a hairline guide for each step of the file's indent. A file that
+10. **The code** is Monaco, the editor VS Code is made of, in the app's mono 13px on 21px lines (`text-code`), the person's code theme and the
+    app's own colors: `background`, `selection`, `popover` for what it opens. What people know from VS Code works as it does there: folding, the
+    enclosing lines kept at the top, closing brackets, suggestions from words, colored bracket pairs, a hairline guide for each step of indent. A file that
     can be written is typed in at once: there is no Edit button, and Revert and Save show only while something is not saved.
-    Undo is the person's own: what an agent writes is never a step of it, and it lasts through a switch of view. Tab types
-    the file's own indent; Esc then Tab, or F6, leaves the code. ⌘D adds the next match to the selection. Every app
-    shortcut works with the caret in the code. From 1200 up, and to 10,000 lines, the file is drawn small at the right edge (66px): its
-    shape, what changed (a colour and a mark at the edge) and what is on screen; a press goes there. A screen reader is not told of it.
-11. **Changes and Edit** are a changed file's two views, and ⌘E goes between them on the same line. Changes is read with a
-    caret, line by line: kept, added (`add`, a + beside its number) and removed (`del`, a −) lines, and one line for each
-    fold (an inset `muted` pill, ↕ beside it), which Enter, Space or a click opens. A screen reader hears what each line is ("Added line 31", "Removed line")
-    before the line. Side by side shows the file before beside the file now, from 576 of code; it is the Diff tab's own
-    choice. Typing that is not saved is not in Changes, and a line over it says so.
+    Undo lasts through a switch of view; what an agent writes is one step of it, never mixed with typing. Tab types
+    the file's own indent; Esc then Tab, or F6, leaves the code. Every app shortcut works with the caret in the code and wins over Monaco's own,
+    but for ⌘/, which comments the line where it is typed in. Find is the app's (⌘F). From 1200 up, and to 10,000 lines, the file is drawn small at the right
+    edge, in blocks: its shape, what changed and what is on screen; a press goes there. A screen reader is not told of it.
+11. **Changes and Edit** are a changed file's two views, and ⌘E goes between them on the same line. Changes is Monaco's diff of exactly what the review
+    decides on. In one column it is the file now, read with a caret, with the lines a change removed (`del`, a −) over those it added (`add`, a +): they are read,
+    not walked. Lines more than three from a change are hidden behind one row that says how many; a press shows more. A screen reader hears what each line is
+    ("Added line 31, after 1 removed line") before the line. Side by side shows the file before beside the file now, both walked, from 576 of code; it is the Diff tab's own
+    choice. A new or deleted file is one tinted text. Typing that is not saved is not in Changes, and a line over it says so.
 12. ⌃G, or `:12` in ⌘P, goes to a line, opening its fold. Wrap long lines is a button, remembered; ⌥Z does it where
     nothing is typed, because it is a letter on some keyboards.
 13. **Selected lines.** A bar (`popover`, 28px buttons) stands by where the selecting ended, once the mouse is up: Edit
@@ -2119,3 +2121,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-28 | Desktop: Git is a tab of the Editor | The branch in the status bar and ⌘⇧G went to the Chat view, and people who pressed them lost the code they were reading. A tab, like the browser's, has the width the graph needs; the Explorer's column does not |
 | 2026-12-28 | Desktop: every change can say why it was made, in the Editor only | Asked for by the user: Keep or Undo is a guess without knowing what a change is for and what else was considered. The agent is asked on every turn that changes files, wherever the message came from, so the reasons are there when the Editor opens; Chat stays as it was. It is a claim, so it is labelled as the agent's and kept apart from what Zwiim checked |
 | 2026-12-29 | Desktop: explaining each change is a setting, off at first | User call: a few hundred tokens on every turn that changes files is too much to spend unasked. Off, the agent has neither the tool nor the instruction, so it costs nothing |
+| 2026-12-30 | Desktop: the Editor's code and changes are Monaco, not CodeMirror; this reverses 2026-12-27 | User call: most people who open an editor know VS Code, and Monaco brings its habits at once. Its diff takes our own comparison, so what is drawn is still what Keep and Undo act on. Given up: walking removed lines in one column (side by side they can be), and an undo free of the agent's writes, which Monaco cannot do without damaging the text. It costs about 70 MB of memory and loads only when the Editor shows code. Its TypeScript help stays off: it cannot see the project, and called 303 things wrong in one correct file |
