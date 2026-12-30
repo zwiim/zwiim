@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefOb
 import { previewKind, type FindMatch } from "@zwiim/preview";
 import { isTauri } from "@/lib/bridge";
 import { basename } from "@/lib/diff";
-import { languageFor, TokenLine, useHighlighted, type ThemedToken } from "@/lib/highlight";
+import { languageFor, TokenLine, useHighlighted, type ColoredLines, type ThemedToken } from "@/lib/highlight";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import { cn } from "@/lib/utils";
 import { CHANGE_BAR, findMark, LINE_FLASH, REMOVAL_RULE } from "./looks";
@@ -313,16 +313,16 @@ export function useSettled<T>(value: T, ms: number): T {
  * else (it moved since) a colored line with the same text; null for one
  * typed since.
  */
-export function lineColorer(tokens: ThemedToken[][] | null): (i: number, line: string) => ThemedToken[] | null {
-  const textOf = (t: ThemedToken[]) => t.map((x) => x.content).join("");
-  let byText: Map<string, ThemedToken[]> | null = null;
+export function lineColorer(tokens: ColoredLines | null): (i: number, line: string) => readonly ThemedToken[] | null {
+  const textOf = (t: readonly ThemedToken[]) => t.map((x) => x.content).join("");
+  let byText: Map<string, readonly ThemedToken[]> | null = null;
   return (i, line) => {
     const at = tokens?.[i];
     if (!tokens) return null;
     if (at && textOf(at) === line) return at;
     if (!byText) {
       byText = new Map();
-      for (const t of tokens) if (!byText.has(textOf(t))) byText.set(textOf(t), t);
+      for (const t of tokens) if (t && !byText.has(textOf(t))) byText.set(textOf(t), t);
     }
     return byText.get(line) ?? null;
   };
@@ -337,7 +337,7 @@ const FileLine = memo(function FileLine({
   children,
 }: {
   text: string;
-  colors: ThemedToken[] | null;
+  colors: readonly ThemedToken[] | null;
   /** The line that was gone to. */
   here: boolean;
   className: string;

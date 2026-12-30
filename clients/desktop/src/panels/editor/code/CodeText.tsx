@@ -5,7 +5,7 @@ import { Compartment, EditorState, Transaction, type Extension } from "@codemirr
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { languageFor, useHighlighted } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
-import { COLOR_SETTLE_MS, lineColorer, useSettled, type FileTextProps } from "@/panels/files/FileText";
+import { lineColorer, type FileTextProps } from "@/panels/files/FileText";
 import { CHANGE_BAR, LINE_FLASH, REMOVAL_RULE } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
 import { driving, isDragging, pickedLines, pickNumber, setBox, type Drive } from "../drive/attach";
@@ -179,10 +179,8 @@ export function CodeText({
     v.dispatch({ effects: [setBox.of(open), ...(open ? [EditorView.scrollIntoView(to)] : [])] });
   }, [open, epoch]);
 
-  // Colored once typing settles, the whole file at once.
-  const settled = useSettled(doc, COLOR_SETTLE_MS);
   const [tokens] = useHighlighted(
-    useMemo(() => [settled], [settled]),
+    useMemo(() => [doc], [doc]),
     lang,
   );
   useLayoutEffect(() => view.current!.dispatch({ effects: setColors.of(lineColorer(tokens)) }), [tokens, epoch]);

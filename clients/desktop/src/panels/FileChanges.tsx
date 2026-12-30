@@ -28,7 +28,7 @@ const WORD: Record<FileLine["kind"], string> = { add: WORD_ADDED, del: WORD_REMO
 
 /** What a line shows beyond its text: its colors and changed words. */
 interface LineExtras {
-  colors: Map<FileLine, ThemedToken[]>;
+  colors: Map<FileLine, readonly ThemedToken[]>;
   words: Map<FileLine, Range[]> | null;
 }
 
@@ -131,7 +131,7 @@ function Gutter({ n, kind }: { n: number | null; kind: FileLine["kind"] }) {
  * (all but removed) are colored apart, so a construct opened on one side
  * never runs on into the other.
  */
-export function useLineColors(lines: readonly FileLine[], lang: string | null): Map<FileLine, ThemedToken[]> {
+export function useLineColors(lines: readonly FileLine[], lang: string | null): Map<FileLine, readonly ThemedToken[]> {
   const [oldLines, newLines] = useMemo(
     () => [lines.filter((l) => l.kind !== "add"), lines.filter((l) => l.kind !== "del")],
     [lines],
@@ -142,7 +142,7 @@ export function useLineColors(lines: readonly FileLine[], lang: string | null): 
   );
   const [oldTokens, newTokens] = useHighlighted(texts, lang);
   return useMemo(() => {
-    const colors = new Map<FileLine, ThemedToken[]>();
+    const colors = new Map<FileLine, readonly ThemedToken[]>();
     newLines.forEach((l, i) => newTokens?.[i] && colors.set(l, newTokens[i]!));
     oldLines.forEach((l, i) => l.kind === "del" && oldTokens?.[i] && colors.set(l, oldTokens[i]!));
     return colors;
@@ -155,7 +155,7 @@ function LineText({ line, extras }: { line: FileLine; extras: LineExtras }) {
   const ranges = extras.words?.get(line);
   if (!line.text) return " ";
   if (!ranges) return tokens ? <TokenLine tokens={tokens} /> : line.text;
-  const pieces: { content: string; style?: unknown }[] = tokens ?? [{ content: line.text }];
+  const pieces: readonly { content: string; style?: unknown }[] = tokens ?? [{ content: line.text }];
   const out: ReactNode[] = [];
   let at = 0;
   for (const p of pieces) {

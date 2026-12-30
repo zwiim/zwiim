@@ -108,8 +108,9 @@ describe("colored code", () => {
     ];
     render(<FileChanges path="src/a.ts" lines={lines} layout="unified" opened={{}} onReveal={() => {}} />);
     const table = screen.getByTestId("file-changes");
-    await waitFor(() => expect(table.querySelector(".tok")).not.toBeNull());
     const rows = table.querySelectorAll("tr");
+    // The colors come a stretch at a time.
+    await waitFor(() => expect(rows[3]!.querySelector(".tok")).not.toBeNull());
     expect(rows[1]!.getAttribute("data-kind")).toBe("del");
     expect(rows[1]!.className).toContain("bg-del");
     expect(rows[2]!.className).toContain("bg-add");
