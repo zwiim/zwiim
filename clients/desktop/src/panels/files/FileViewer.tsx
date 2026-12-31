@@ -24,6 +24,7 @@ import { ConflictBanner } from "./conflict";
 import type { Place } from "./place";
 import { lineDiff } from "./line-diff";
 import { useFileEdit } from "./use-file-edit";
+import { useFormat } from "./use-format";
 import { countLines, LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES } from "./use-file-load";
 import { useFileStatus } from "./use-file-status";
 import { useOpenElsewhere } from "./use-open-elsewhere";
@@ -262,8 +263,25 @@ export function FileView({
     conflict.setComparing(false);
   }
 
+  const format = useFormat({
+    workspaceId,
+    path,
+    on: code && active,
+    canType,
+    text,
+    onFormatted: (next) => {
+      showText();
+      file.onReplaced(next);
+    },
+  });
+
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.target instanceof Element && e.target.closest(`[${LINE_BOX}]`)) return;
+    if (code && matchesKey(e, shortcut("format-file").combo)) {
+      e.preventDefault();
+      format.run();
+      return;
+    }
     if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       if (dirty && !saving) void save();
@@ -505,7 +523,7 @@ export function FileView({
       {reviewUi.bar}
       {(text !== null || (shown && "image" in shown)) &&
         (code
-          ? active && statusSlot && createPortal(<StatusFacts {...status} readOnly={readOnly && !preview} />, statusSlot)
+          ? active && statusSlot && createPortal(<StatusFacts {...status} said={format.said} readOnly={readOnly && !preview} />, statusSlot)
           : <StatusBar {...status} readOnly={readOnly && !preview} />)}
     </div>
   );

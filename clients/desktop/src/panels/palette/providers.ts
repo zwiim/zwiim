@@ -177,7 +177,7 @@ export function actionRows(
     });
   }
   for (const s of SHORTCUTS) {
-    if ((s.scope !== "app" && s.scope !== "composer") || UNLISTED(s.id) || !enabled(s.id)) continue;
+    if ((s.scope !== "app" && s.scope !== "composer" && !s.inPalette) || UNLISTED(s.id) || !enabled(s.id)) continue;
     const drill = s.id === "model-picker" && steps.model !== null;
     rows.push({
       key: `action:${s.id}`,
