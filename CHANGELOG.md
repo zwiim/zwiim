@@ -24,6 +24,7 @@ the version; its store build numbers are listed under Compatibility.
 
 ### Fixed
 - Desktop: a GPL-licensed code theme (Aurora X) that came along with the highlighter, and could not be chosen, is no longer in the app.
+- Desktop: seven GPL-licensed grammars that came along with the highlighter are no longer in the app. Ada, AutoHotkey 2, gnuplot, nginx, Org, Racket and V code now shows without colors.
 - Desktop: comments that come after code on a line are colored as comments, in the Editor, the transcript and the file viewer. In the Mac app their words were colored as code, in half the languages tried.
 - Desktop: the window no longer freezes while code is colored. An edit colors the lines it changes instead of the whole file, a long file is colored a little at a time, and a file already colored keeps its colors in another view. In a file of 2,800 lines each pause in typing used to stop the window for half a second or more. Opening a long file in the Chat view draws only the lines near the screen.
 - Desktop: the keys drawn on filled buttons can be read, and no white square shows where two scrollbars meet.

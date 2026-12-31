@@ -10,6 +10,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistration, ThemeRegistrationResolved } from "shiki/core";
 import { bundledLanguages } from "shiki/langs";
 import { Coloring } from "@/lib/coloring";
+import { COPYLEFT_GRAMMARS } from "@/lib/copyleft-grammars";
 import { editorThemeOf } from "@/lib/editor-themes";
 import { forWebKit } from "@/lib/line-start";
 import { AS_CODE_THEME, codeTheme, editorTheme, type CodeTheme } from "@/lib/prefs";
@@ -57,7 +58,7 @@ const LANGUAGE_BY_NAME: Record<string, string> = {
 export function languageId(name: string | undefined): string | null {
   const lang = name?.trim().toLowerCase();
   if (!lang || lang === "text" || lang === "plaintext" || lang === "txt") return null;
-  return Object.hasOwn(bundledLanguages, lang) ? lang : null;
+  return Object.hasOwn(bundledLanguages, lang) && !COPYLEFT_GRAMMARS.includes(lang) ? lang : null;
 }
 
 /** The grammar for a file, by its name or extension; null for none. */
