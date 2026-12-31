@@ -1,0 +1,40 @@
+{
+  "entries": [
+    {
+      "id": "javascript-snippets",
+      "store_id": "xabikos.JavaScriptSnippets",
+      "name": "JavaScript snippets",
+      "description": "Imports, classes, loops and promises for JavaScript and TypeScript.",
+      "kind": "snippets",
+      "version": "1.8.0",
+      "url": "https://open-vsx.org/api/xabikos/JavaScriptSnippets/1.8.0/file/xabikos.JavaScriptSnippets-1.8.0.vsix",
+      "sha256": "5c13c2a95cbeb3f2498a3e5d731be52df141628b155e34a5bdb69a437b3883fd",
+      "size": 10862,
+      "license": "MIT"
+    },
+    {
+      "id": "react-snippets",
+      "store_id": "r5n.es-js-snippets",
+      "name": "React snippets",
+      "description": "Components, hooks, Redux and tests for React and React Native.",
+      "kind": "snippets",
+      "version": "5.2.2",
+      "url": "https://open-vsx.org/api/r5n/es-js-snippets/5.2.2/file/r5n.es-js-snippets-5.2.2.vsix",
+      "sha256": "aca6dce0c502d05c3ba32fe7f6cc5437fb216ecf1d11f56730c07c0d44aa326d",
+      "size": 98494,
+      "license": "MIT"
+    },
+    {
+      "id": "python-snippets",
+      "store_id": "EricSia.pythonsnippets3",
+      "name": "Python snippets",
+      "description": "Built-in functions, lists, classes and Django for Python.",
+      "kind": "snippets",
+      "version": "3.3.18",
+      "url": "https://open-vsx.org/api/EricSia/pythonsnippets3/3.3.18/file/EricSia.pythonsnippets3-3.3.18.vsix",
+      "sha256": "2e7f358648639620ee7f8cc58b9d0dd9c10ff6c250d0460940b9af2650169ece",
+      "size": 85689,
+      "license": "MIT"
+    }
+  ]
+}

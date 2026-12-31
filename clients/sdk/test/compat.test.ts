@@ -107,8 +107,13 @@ describe("evaluateCompatibility", () => {
     expect(CLIENT_REVISION).toBeGreaterThanOrEqual(50);
   });
 
+  it("speaks revision 77 and adds extensions to the Editor", () => {
+    expect(CLIENT_REVISION).toBe(77);
+    expect(CLIENT_CAPABILITIES).toContain("extensions");
+  });
+
   it("speaks revision 76 and removes a repository deleting its folders", () => {
-    expect(CLIENT_REVISION).toBe(76);
+    expect(CLIENT_REVISION).toBeGreaterThanOrEqual(76);
   });
 
   it("speaks revision 73 and restores a hidden worktree", () => {

@@ -1189,7 +1189,16 @@ use serde::{Deserialize, Serialize};
 /// after. They are the agent's words and decide nothing. New ones send
 /// `workspace.diff_changed`. The call that brings them is in no session event,
 /// snapshot or history. Capability `workspace.review_reasons`.
-pub const PROTOCOL_REVISION: u32 = 76;
+///
+/// 77 (extensions for the Editor): `extensions.list` names the extensions a
+/// person can add, from a list inside the Host, and how each stands:
+/// `available`, `on` or `off`, and `busy` while it is downloaded. `extensions.add {extension_id}`,
+/// `extensions.remove {extension_id}` and `extensions.set {extension_id, on}`
+/// answer with the list after them; `extensions.snippets` gives the snippets of those that
+/// are on. `extension_offline`, `extension_changed` (the store serves
+/// another file than the pinned one) and `extension_failed` say why one was
+/// not added. Any move sends `extensions.changed`. Capability `extensions`.
+pub const PROTOCOL_REVISION: u32 = 77;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1282,6 +1291,7 @@ pub const CAPABILITIES: &[&str] = &[
     "workspace.restore_worktree",
     "workspace.review",
     "workspace.review_reasons",
+    "extensions",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1870,6 +1880,12 @@ mod tests {
         assert!(CAPABILITIES.contains(&"workspace.review"));
         assert!(CAPABILITIES.contains(&"workspace.review_reasons"));
         const _: () = assert!(PROTOCOL_REVISION >= 76);
+    }
+
+    #[test]
+    fn compat_advertises_extensions() {
+        assert!(CAPABILITIES.contains(&"extensions"));
+        const _: () = assert!(PROTOCOL_REVISION >= 77);
     }
 
     #[test]

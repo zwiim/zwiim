@@ -22,7 +22,7 @@ import { isClientError } from "./errors";
 export const PROTOCOL_MAJOR = 1;
 
 /** Protocol revision this client speaks. Bump with the Host's revision. */
-export const CLIENT_REVISION = 76;
+export const CLIENT_REVISION = 77;
 
 /** Oldest Host revision this client can work with. */
 export const MIN_HOST_REVISION = 1;
@@ -110,6 +110,7 @@ export const CLIENT_CAPABILITIES: readonly string[] = [
   "workspace.restore_worktree",
   "workspace.review",
   "workspace.review_reasons",
+  "extensions",
 ];
 
 /** What an app says about itself in `host.hello`. */

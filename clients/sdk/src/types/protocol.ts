@@ -1216,6 +1216,44 @@ export interface ReviewTarget {
   list_id?: string;
 }
 
+/** An extension for the Editor that a person can add, and how it stands on the Host (`extensions`). */
+export interface EditorExtension {
+  extension_id: string;
+  name: string;
+  description: string;
+  /** What it does in Zwiim; a client leaves out a kind it does not know. */
+  kind: "snippets";
+  state: "available" | "on" | "off";
+  /** Being downloaded, to be added or for a newer version; `state` is as it was until then. */
+  busy: boolean;
+  /** The version on the Host; before it is added, the one it would get. */
+  version: string;
+  /** The version adding it again brings; null when that is the one there. */
+  update: string | null;
+  /** The download, in bytes. */
+  size: number;
+  license: string;
+  /** Its page at the store it comes from. */
+  page: string;
+}
+
+/** A ready-made piece of code, in VS Code's snippet syntax. */
+export interface Snippet {
+  /** What is typed to get it. */
+  prefixes: string[];
+  body: string;
+  description: string;
+  /** VS Code's language ids; null for every language. */
+  languages: string[] | null;
+}
+
+/** The snippets of one extension. */
+export interface SnippetPack {
+  extension_id: string;
+  name: string;
+  snippets: Snippet[];
+}
+
 /**
  * What `git.diff` compares: `base`, everything since the workspace's base
  * (the default); `uncommitted`, the working tree against HEAD;
@@ -2491,6 +2529,8 @@ export type HostFeedEvent = { seq: number } & (
   | { type: "host.keep_awake_changed"; payload: KeepAwakeStatus }
   /** Revision 52: an adapter's setup or health changed. Re-read `agent.list`. */
   | { type: "agent.list_changed"; payload: Record<string, never> }
+  /** `extensions.list` and `extensions.snippets` may be others now. */
+  | { type: "extensions.changed"; payload: Record<string, never> }
   /** Capability `downloads`: one started or moved (at most every 250 ms each). */
   | { type: "download.changed"; payload: { download: HostDownload } }
   | { type: "download.removed"; payload: { download_id: string } }
@@ -3632,6 +3672,14 @@ export interface Operations {
   /** `left`: files not written, still to review. Undoing everything is `workspace_busy` while an agent works. */
   "review.undo": [{ workspace_id: string } & ReviewTarget, { put_back: string; left: string[] }];
   "review.put_back": [{ workspace_id: string; put_back: string }, Record<string, never>];
+  /** The extensions of the Editor a person can add (Hosts with `extensions`). `extensions.changed` says to read them again. */
+  "extensions.list": [Record<string, never>, { extensions: EditorExtension[] }];
+  /** Downloads one of the list, or brings it to the list's version. `extension_offline`, `extension_changed` or `extension_failed` when it could not. */
+  "extensions.add": [{ extension_id: string }, { extensions: EditorExtension[] }];
+  "extensions.remove": [{ extension_id: string }, { extensions: EditorExtension[] }];
+  "extensions.set": [{ extension_id: string; on: boolean }, { extensions: EditorExtension[] }];
+  /** The snippets of those that are on. */
+  "extensions.snippets": [Record<string, never>, { packs: SnippetPack[] }];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
   /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
   "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];

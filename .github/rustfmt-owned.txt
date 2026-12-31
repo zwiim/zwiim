@@ -264,3 +264,10 @@ runtime/host/src/db/entities/connector_ui_resource.rs
 runtime/host/src/protocol/tests/agent_ui.rs
 runtime/host/src/protocol/tests/connector_ui.rs
 clients/desktop/src-tauri/src/app_view.rs
+runtime/host/src/extensions.rs
+runtime/host/src/extensions/catalog.rs
+runtime/host/src/extensions/install.rs
+runtime/host/src/extensions/snippets.rs
+runtime/host/src/extensions/tests.rs
+runtime/host/src/protocol/extensions.rs
+runtime/host/src/protocol/tests/extensions.rs
