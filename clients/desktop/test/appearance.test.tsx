@@ -18,6 +18,7 @@ import { platform } from "@/lib/platform";
 import {
   codeLigatures,
   colorVision,
+  editorTheme,
   fonts,
   markdownStyle,
   palette,
@@ -83,6 +84,24 @@ async function mount(native: NativeBridge) {
 }
 
 const mod = platform() === "macos" ? { metaKey: true } : { ctrlKey: true };
+
+describe("the Editor's theme", () => {
+  it("is chosen in Settings, for a light and a dark window apart", async () => {
+    const c = await mount(bridge());
+    await openSettings("Appearance");
+    const select = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
+    const names = (el: HTMLSelectElement) => [...el.options].map((o) => o.text);
+    const [light, dark] = [select("Editor theme, light"), select("Editor theme, dark")];
+    expect([light.selectedOptions[0]!.text, dark.selectedOptions[0]!.text]).toEqual(["Same as Code theme", "Same as Code theme"]);
+    expect(names(light)).toContain("Solarized Light");
+    expect(names(light)).not.toContain("Dracula");
+    fireEvent.change(dark, { target: { value: "dracula" } });
+    await tick();
+    expect(dark.selectedOptions[0]!.text).toBe("Dracula");
+    expect([editorTheme(false), editorTheme(true)]).toEqual(["code", "dracula"]);
+    c.dispose();
+  });
+});
 
 describe("appearance preferences", () => {
   it("keeps only offered zoom levels and steps between them, stopping at either end", () => {

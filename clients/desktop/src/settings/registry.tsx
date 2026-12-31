@@ -20,7 +20,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { LONG_PASTE_CHARS } from "@/attachments/long-paste";
-import { ARCHIVE_DELETES_FOLDER } from "@/constants";
+import { ARCHIVE_DELETES_FOLDER, EDITOR_THEME } from "@/constants";
+import { hint } from "@/lib/shortcuts";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
 import { deviceNoun, formatShortcut } from "@/lib/platform";
@@ -34,6 +35,7 @@ import {
   CodeFontSetting,
   CodeLigaturesToggle,
   CodeThemeSetting,
+  EditorThemeSetting,
   ColorVisionSetting,
   MarkdownStyleSetting,
   PaletteSetting,
@@ -500,6 +502,15 @@ export const SETTINGS: readonly SettingDef[] = [
     description: "The colors code draws in, in the transcript, the file viewer and diffs. Each follows light or dark.",
     keywords: ["syntax", "highlight", "color", "colour", "github", "catppuccin", "solarized", "vitesse", "rose pine", "one dark"],
     render: (_, s) => <CodeThemeSetting setting={s} />,
+  },
+  {
+    id: "editor-theme",
+    tab: "appearance",
+    group: "Code",
+    title: EDITOR_THEME,
+    description: `For the Editor’s code only, with the theme’s own background. ${hint("palette")}, then ${EDITOR_THEME}, tries them on the open file.`,
+    keywords: ["syntax", "color", "colour", "vscode", "dracula", "tokyo night", "nord", "monokai", "gruvbox", "night owl", "dark+", "background"],
+    render: (_, s) => <EditorThemeSetting setting={s} />,
   },
   {
     id: "terminal-font",

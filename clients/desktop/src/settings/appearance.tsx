@@ -13,11 +13,13 @@ import {
   stepZoom,
 } from "@/lib/appearance";
 import type { FontFamily, NativeBridge } from "@/lib/bridge";
+import { editorThemeChoices } from "@/lib/editor-themes";
 import { CODE_THEMES, HighlightedCode } from "@/lib/highlight";
 import {
   cleanFontName,
   codeLigatures,
   codeTheme,
+  editorTheme,
   colorVision,
   fonts,
   markdownStyle,
@@ -25,6 +27,7 @@ import {
   reduceMotion,
   rememberCodeLigatures,
   rememberCodeTheme,
+  rememberEditorTheme,
   rememberColorVision,
   rememberFonts,
   rememberMarkdownStyle,
@@ -558,6 +561,43 @@ export function CodeThemeSetting({ setting }: { setting: SettingMeta }) {
         />
       </div>
     </SettingRow>
+  );
+}
+
+/** The Editor's theme in each kind of window. */
+const WINDOWS = [
+  { dark: false, label: "Light", choices: editorThemeChoices(false) },
+  { dark: true, label: "Dark", choices: editorThemeChoices(true) },
+];
+
+export function EditorThemeSetting({ setting }: { setting: SettingMeta }) {
+  return (
+    <SettingRow setting={setting}>
+      <div className="flex flex-col gap-2">
+        {WINDOWS.map((w) => (
+          <EditorThemeChoice key={w.label} title={setting.title} {...w} />
+        ))}
+      </div>
+    </SettingRow>
+  );
+}
+
+function EditorThemeChoice({ title, dark, label, choices }: { title: string } & (typeof WINDOWS)[number]) {
+  const chosen = usePref(() => editorTheme(dark));
+  return (
+    <div className="flex items-center justify-end gap-2.5">
+      <span className="text-muted-foreground text-xs" aria-hidden>
+        {label}
+      </span>
+      <div className="w-48">
+        <Select
+          label={`${title}, ${label.toLowerCase()}`}
+          value={choices.some((c) => c.value === chosen) ? chosen : choices[0]!.value}
+          onChange={(v) => rememberEditorTheme(dark, v)}
+          options={choices}
+        />
+      </div>
+    </div>
   );
 }
 
