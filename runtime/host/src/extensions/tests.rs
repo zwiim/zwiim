@@ -379,6 +379,50 @@ async fn snippets_name_their_own_languages_where_the_file_has_none() {
 }
 
 #[tokio::test]
+async fn snippet_files_are_read_as_vs_code_reads_them() {
+    let rig = Rig::of(vsix(&[
+        (
+            "extension/package.json",
+            r#"{"contributes":{"snippets":[
+                {"language":"php","path":"./commented.json"},
+                {"language":"go","path":"./grouped.json"}
+            ]}}"#,
+        ),
+        (
+            "extension/commented.json",
+            r#"{
+                // Routes
+                "get": {"prefix": "get", "body": ["// a comment of its own,", "}"],}, /* more
+                to come */
+            }"#,
+        ),
+        (
+            "extension/grouped.json",
+            r#"{"_comment":"by scope",".source.go":{"import":{"prefix":"im","body":"import"},"none":{"prefix":["","fn"],"body":"func"},"blank":{"prefix":"","body":"x"}}}"#,
+        ),
+    ]))
+    .await;
+    rig.extensions.add("pack").await.unwrap();
+    let snippets = rig.extensions.snippets().await.unwrap().remove(0).snippets;
+    let mut read: Vec<(String, &str, &str)> = snippets
+        .iter()
+        .map(|s| {
+            let languages = s.languages.as_deref().unwrap();
+            (s.prefixes.join(" "), s.body.as_str(), languages[0].as_str())
+        })
+        .collect();
+    read.sort();
+    assert_eq!(
+        read,
+        [
+            ("fn".into(), "func", "go"),
+            ("get".into(), "// a comment of its own,\n}", "php"),
+            ("im".into(), "import", "go"),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn what_cannot_be_read_is_left_out_and_the_rest_is_given() {
     let rig = Rig::of(vsix(&[
         (

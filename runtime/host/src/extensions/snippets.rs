@@ -101,23 +101,36 @@ fn file(dir: &Path, path: &str, languages: Option<Vec<String>>) -> Result<Vec<Sn
     if !Path::new(path).components().all(inside) {
         return Err("outside the extension".into());
     }
-    let entries: serde_json::Map<String, Value> = json(&dir.join(path))?;
-    Ok(entries
-        .into_iter()
-        .filter_map(|(name, value)| match serde_json::from_value::<Raw>(value) {
-            Ok(raw) => Some(Snippet {
+    let mut snippets = Vec::new();
+    collect(
+        json(&dir.join(path))?,
+        &mut |name, value| match serde_json::from_value::<Raw>(value) {
+            Ok(raw) => snippets.push(Snippet {
                 prefixes: raw.prefix.all(),
                 body: raw.body.all().join("\n"),
                 description: raw.description.map_or(name, |d| d.all().join("\n")),
                 languages: languages.clone().or_else(|| scope(raw.scope.as_deref())),
-            })
-            .filter(|s| !s.prefixes.is_empty()),
-            Err(e) => {
-                tracing::warn!("[extensions] {} {path}, {name}: {e}", dir.display());
-                None
-            }
-        })
-        .collect())
+            }),
+            Err(e) => tracing::warn!("[extensions] {} {path}, {name}: {e}", dir.display()),
+        },
+    );
+    for s in &mut snippets {
+        s.prefixes.retain(|p| !p.is_empty());
+    }
+    snippets.retain(|s| !s.prefixes.is_empty());
+    Ok(snippets)
+}
+
+/// Gives `each` every snippet of a file, by name. Some files keep them in groups, for Atom's scopes; what has a body is a
+/// snippet, as in VS Code.
+fn collect(entries: serde_json::Map<String, Value>, each: &mut impl FnMut(String, Value)) {
+    for (name, value) in entries {
+        match value {
+            Value::Object(group) if !group.contains_key("body") => collect(group, each),
+            Value::Object(_) => each(name, value),
+            _ => {}
+        }
+    }
 }
 
 /// `typescript,typescriptreact` as its languages; null when it names none.
@@ -131,7 +144,9 @@ fn scope(scope: Option<&str>) -> Option<Vec<String>> {
     (!all.is_empty()).then_some(all)
 }
 
+/// The file at `path`, which may have comments and trailing commas.
 fn json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+    jsonc_parser::parse_to_serde_value(text.trim_start_matches('\u{feff}'), &Default::default())
+        .map_err(|e| e.to_string())
 }
