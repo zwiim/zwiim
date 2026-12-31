@@ -5,6 +5,7 @@ import { Workbench } from "@/App";
 import type { NativeBridge } from "@/lib/bridge";
 import { HostProvider } from "@/lib/host-context";
 import { platform } from "@/lib/platform";
+import { editorTheme, rememberEditorTheme } from "@/lib/prefs";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("./xterm-fake")).FakeTerminal }));
@@ -129,6 +130,61 @@ describe("the ⌘K palette", () => {
     await tick();
     expect(palette()).toBeNull();
     expect(document.activeElement).toBe(before);
+    c.dispose();
+  });
+
+  it("shows each Editor theme as it is highlighted, and keeps only the one picked", async () => {
+    rememberEditorTheme(false, "github-light");
+    const c = await mount(paletteHost());
+    const open = async () => {
+      mod("k");
+      await tick();
+      await type("editor theme");
+      expect(options()[0]!.textContent).toContain("Editor themeGitHub Light");
+      press("Enter");
+      await tick();
+    };
+    const highlighted = () => options().find((o) => o.getAttribute("aria-selected") === "true")!.textContent;
+    await open();
+    // It starts at the one in use, among those for a light window.
+    expect(highlighted()).toBe("GitHub Light");
+    expect(options().map((o) => o.textContent)).not.toContain("Dracula");
+    await type("solarized");
+    await settle();
+    expect(editorTheme(false)).toBe("solarized-light");
+    expect(localStorage.getItem("zwiim.desktop.editor_theme_light")).toBe('"github-light"');
+    // Left without picking one, it is as it was.
+    press("Escape");
+    await settle();
+    expect(editorTheme(false)).toBe("github-light");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await settle();
+    expect(palette()).toBeNull();
+
+    await open();
+    await type("solarized");
+    press("Enter");
+    await settle();
+    expect(palette()).toBeNull();
+    expect(editorTheme(false)).toBe("solarized-light");
+    expect(localStorage.getItem("zwiim.desktop.editor_theme_light")).toBe('"solarized-light"');
+    c.dispose();
+  });
+
+  it("goes back to the theme in use when it is closed while another is shown", async () => {
+    const c = await mount(paletteHost());
+    mod("k");
+    await tick();
+    await type("editor theme");
+    press("Enter");
+    await type("vitesse");
+    await settle();
+    expect(editorTheme(false)).toBe("vitesse-light");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await settle();
+    expect(palette()).toBeNull();
+    expect(editorTheme(false)).toBe("code");
     c.dispose();
   });
 

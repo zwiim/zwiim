@@ -7,7 +7,7 @@
 import type { ReactNode } from "react";
 import fuzzysort from "fuzzysort";
 import type { FoundFiles, OptionsRequest } from "@zwiim/sdk";
-import { GO_TO_LINE, MOVE_CHAT_LABEL, TYPE_ITS_NUMBER, UNAVAILABLE } from "@/constants";
+import { EDITOR_THEME, GO_TO_LINE, MOVE_CHAT_LABEL, TYPE_ITS_NUMBER, UNAVAILABLE } from "@/constants";
 import { SHORTCUTS, shortcut, type ShortcutId } from "@/lib/shortcuts";
 import type { SessionState } from "@/lib/session-state";
 import type { SettingsTarget } from "@/settings/open";
@@ -25,7 +25,7 @@ export const SCOPES = [
 export type Scope = (typeof SCOPES)[number][0];
 
 /** The steps a row opens in place. */
-export type Drill = "model" | "worktree";
+export type Drill = "model" | "worktree" | "theme";
 
 /** What a picked row does. */
 export type RowRun =
@@ -39,6 +39,7 @@ export type RowRun =
   | { kind: "move"; sessionId: string }
   | { kind: "options"; request: OptionsRequest }
   | { kind: "drill"; drill: Drill }
+  | { kind: "theme"; theme: string }
   | { kind: "ask" }
   | { kind: "new" };
 
@@ -51,6 +52,7 @@ export type RowIcon =
   | "new"
   | "ask"
   | "need"
+  | "theme"
   | "diff"
   | "model"
   | "keys"
@@ -153,12 +155,13 @@ const ACTION_ICON: Partial<Record<ShortcutId, RowIcon>> = {
 /**
  * The commands on screen now, as the table lists them (its label and combo), and the
  * palette's own steps: "Agent, model and effort" opens in place when `modelStep` says
- * what is in use, and "Switch worktree" does while there is another to switch to.
+ * what is in use, "Switch worktree" does while there is another to switch to, and
+ * "Editor theme" does with the name of the one in use.
  */
 export function actionRows(
   query: string,
   enabled: (id: ShortcutId) => boolean,
-  steps: { model: string | null; worktrees: boolean },
+  steps: { model: string | null; worktrees: boolean; theme?: string },
   /** The chat shown with no workspace, and why it cannot move (null: it can): "Move chat to worktree…". */
   move: { sessionId: string; blocked: string | null } | null = null,
 ): Row[] {
@@ -193,6 +196,9 @@ export function actionRows(
       combo: shortcut("next-worktree").combo,
       run: { kind: "drill", drill: "worktree" },
     });
+  }
+  if (steps.theme !== undefined) {
+    rows.push({ key: "action:editor-theme", title: EDITOR_THEME, subtitle: steps.theme, icon: "theme", run: { kind: "drill", drill: "theme" } });
   }
   return ranked(query, rows);
 }
@@ -349,6 +355,13 @@ export function modelGroups(query: string, source: ModelSource): Group[] {
     { caption: null, rows: more },
   ].filter((g) => g.rows.length > 0);
 }
+
+/** The "Editor theme" step: the themes for the window as it is. */
+export const themeRows = (query: string, choices: readonly { value: string; label: string }[], current: string): Row[] =>
+  ranked(
+    query,
+    choices.map((c): Row => ({ key: `theme:${c.value}`, title: c.label, icon: "theme", current: c.value === current, run: { kind: "theme", theme: c.value } })),
+  );
 
 /** How many rows a kind shows under All, and alone. */
 export const ALL_LIMIT = 4;

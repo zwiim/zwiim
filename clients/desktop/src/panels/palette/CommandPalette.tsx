@@ -5,7 +5,7 @@
 // nothing matches, the text goes to the agent or to a new session. It opens at
 // once; only the close fades.
 
-import { NO_WORKSPACE, UNTITLED_CHAT, UNTITLED_SESSION } from "@/constants";
+import { EDITOR_THEME, NO_WORKSPACE, UNTITLED_CHAT, UNTITLED_SESSION } from "@/constants";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -17,6 +17,7 @@ import {
   GitBranch,
   Keyboard,
   MessageSquare,
+  Palette,
   PanelLeft,
   Plus,
   Search,
@@ -29,11 +30,13 @@ import { hasCapability, type FoundFiles, type OptionsRequest, type WorkspaceInfo
 import { Dialog } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
-import { filesHidden, filesIgnored, rememberAgentChoices } from "@/lib/prefs";
+import { editorThemeChoices } from "@/lib/editor-themes";
+import { editorTheme, filesHidden, filesIgnored, rememberAgentChoices, rememberEditorTheme, tryEditorTheme } from "@/lib/prefs";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { sessionState, STATE_DOT, summaryState } from "@/lib/session-state";
 import { useMoveBlocked } from "@/lib/move-chat";
 import { commandEnabled, matchesCommand, runCommand, shortcut, type ShortcutId } from "@/lib/shortcuts";
+import { isDark } from "@/lib/theme";
 import { usePref } from "@/lib/use-pref";
 import { cn } from "@/lib/utils";
 import { useChangedFiles, useFindFiles } from "@/panels/files/queries";
@@ -51,6 +54,7 @@ import {
   SCOPE_LIMIT,
   SCOPES,
   settingRows,
+  themeRows,
   worktreeRows,
   type ChatSource,
   type Drill,
@@ -76,9 +80,12 @@ const ICONS: Record<RowIcon, typeof ChevronRight> = {
   keys: Keyboard,
   panel: PanelLeft,
   terminal: SquareTerminal,
+  theme: Palette,
 };
 
-const DRILL_LABEL: Record<Drill, string> = { model: "Agent and model", worktree: "Switch worktree" };
+const DRILL_LABEL: Record<Drill, string> = { model: "Agent and model", worktree: "Switch worktree", theme: EDITOR_THEME };
+/** How long a theme is highlighted before the Editor shows it: arrows held down go past the rest. */
+const TRY_MS = 80;
 
 /** What the palette was opened at; a new `n` opens it there again (⌘P while it shows All). */
 export interface PaletteRequest {
@@ -263,6 +270,11 @@ export function CommandPalette({
         .join(" · ")
     : null;
 
+  // The themes for the window as it was opened in, and the one in use then: trying others does not move the check.
+  const [dark] = useState(isDark);
+  const [themeInUse] = useState(() => editorTheme(dark));
+  const themes = useMemo(() => editorThemeChoices(dark), [dark]);
+
   // While a chat with no workspace is shown, the chats that wait come before the worktrees'.
   // The chat shown with no workspace can move; the row stays, saying why, when it cannot.
   const shownFree = freeChats.find((c) => c.session_id === sessionId);
@@ -279,6 +291,7 @@ export function CommandPalette({
     if (line) return [{ caption: null, rows: [line] }];
     if (drill === "model") return modelStep ? modelGroups(query, modelStep) : [];
     if (drill === "worktree") return [{ caption: "Worktrees", rows: worktreeRows(query, worktrees) }];
+    if (drill === "theme") return [{ caption: dark ? "Dark themes" : "Light themes", rows: themeRows(query, themes, themeInUse) }].filter((g) => g.rows.length > 0);
     const suggested: Row[] = [];
     // The chat ⌘J would open from here, named and opened as itself.
     const first = nextNeedingYou(waiting, shownChat);
@@ -310,7 +323,7 @@ export function CommandPalette({
       scope,
       query,
       {
-        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1 }, moveRow),
+        actions: actionRows(query, commandEnabled, { model: modelLine, worktrees: worktrees.length > 1, theme: themes.find((t) => t.value === themeInUse)?.label ?? themes[0]!.label }, moveRow),
         chats: chatRows(query, chats),
         worktrees: worktreeRows(query, worktrees),
         files: fileRows(files, changed),
@@ -366,6 +379,14 @@ export function CommandPalette({
     document.getElementById(optionId(activeRow))?.scrollIntoView?.({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRow?.key]);
+
+  // The Editor shows the theme highlighted, and the one in use again once this step is left.
+  const highlighted = drill === "theme" && activeRow?.run.kind === "theme" ? activeRow.run.theme : null;
+  useEffect(() => {
+    const timer = setTimeout(() => tryEditorTheme(highlighted), highlighted ? TRY_MS : 0);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
+  useEffect(() => () => tryEditorTheme(null), []);
 
   /** Close, give focus back, then do `then` (a command runs where focus was). */
   function finish(then?: () => void) {
@@ -427,8 +448,11 @@ export function CommandPalette({
       case "drill":
         setDrill(r.drill);
         setQuery("");
-        setActive(0);
+        // The themes start at the one in use, so the Editor stays as it is until another is looked at.
+        setActive(r.drill === "theme" ? Math.max(0, themes.findIndex((t) => t.value === themeInUse)) : 0);
         return;
+      case "theme":
+        return finish(() => rememberEditorTheme(dark, r.theme));
     }
   }
 
@@ -483,9 +507,11 @@ export function CommandPalette({
       ? "Search models"
       : drill === "worktree"
         ? "Search worktrees"
-        : scope === "file"
-          ? "Open a file by name"
-          : "Search or run a command";
+        : drill === "theme"
+          ? "Search themes"
+          : scope === "file"
+            ? "Open a file by name"
+            : "Search or run a command";
   const empty =
     shown.length > 0
       ? null
@@ -567,7 +593,9 @@ export function CommandPalette({
     <Dialog
       instant
       aria-label="Search or run a command"
-      className="max-w-palette mt-16 self-start overflow-hidden"
+      // The themes are looked at in the code, so they do not stand over it.
+      aside={drill === "theme"}
+      className={cn("mt-16 self-start overflow-hidden", drill === "theme" ? "max-w-88" : "max-w-palette")}
       dismissible={!pending}
       onClose={onClose}
     >
@@ -688,15 +716,17 @@ export function CommandPalette({
           </span>
         )}
         <span className="flex-1" />
-        <button
-          type="button"
-          tabIndex={-1}
-          className="hover:bg-muted hover:text-foreground flex h-6 items-center gap-1.5 rounded-md px-1.5 transition-colors"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => finish(() => runCommand("shortcut-sheet"))}
-        >
-          All shortcuts <Kbd keys={shortcut("shortcut-sheet").combo} />
-        </button>
+        {drill !== "theme" && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="hover:bg-muted hover:text-foreground flex h-6 items-center gap-1.5 rounded-md px-1.5 transition-colors"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => finish(() => runCommand("shortcut-sheet"))}
+          >
+            All shortcuts <Kbd keys={shortcut("shortcut-sheet").combo} />
+          </button>
+        )}
       </div>
     </Dialog>
   );
