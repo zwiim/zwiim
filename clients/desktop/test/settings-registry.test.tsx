@@ -46,6 +46,7 @@ function ctx(over: Partial<SettingsContext> = {}): SettingsContext {
     repositorySettings: false,
     advancedSettings: false,
     browser: false,
+    extensions: false,
     steer: false,
     attachments: false,
     autoMerge: false,
@@ -73,7 +74,7 @@ describe("settings registry", () => {
     ]);
   });
 
-  it("lists 12 pages in two groups, This app first", () => {
+  it("lists 13 pages in two groups, This app first", () => {
     const all = ctx({
       bridge: bridge({ voice: {} as NativeBridge["voice"] }),
       githubOffered: true,
@@ -84,6 +85,7 @@ describe("settings registry", () => {
       repositorySettings: true,
       advancedSettings: true,
       browser: true,
+      extensions: true,
     });
     const tabs = visibleTabs(all);
     expect(tabs.map((t) => [t.group, t.label])).toEqual([
@@ -97,6 +99,7 @@ describe("settings registry", () => {
       ["This Mac", "Repository"],
       ["This Mac", "Devices"],
       ["This Mac", "Browser"],
+      ["This Mac", "Extensions"],
       ["This Mac", "Advanced"],
       ["This Mac", "About"],
     ]);

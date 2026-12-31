@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { AccountState } from "@/lib/account";
 import type { NativeBridge } from "@/lib/bridge";
+import { useHasExtensions } from "@/lib/extensions";
 import { useHost, useOnline } from "@/lib/host-context";
 import { prefersReducedMotion } from "@/lib/motion";
 import { formatShortcut, isModKey } from "@/lib/platform";
@@ -51,6 +52,7 @@ export function useSettingsContext(
   const repositorySettings = useHost((s) => hasCapability(s.connection.compat, "repository.settings"));
   const advancedSettings = useHost((s) => hasCapability(s.connection.compat, "settings.advanced"));
   const browser = useHost((s) => hasCapability(s.connection.compat, "browser"));
+  const extensions = useHasExtensions();
   const steer = useHost((s) => hasCapability(s.connection.compat, "session.steer"));
   const attachments = useHost((s) => hasCapability(s.connection.compat, "attachments"));
   const autoMerge = useHost((s) => hasCapability(s.connection.compat, "git.pr_auto_merge"));
@@ -67,6 +69,7 @@ export function useSettingsContext(
     repositorySettings,
     advancedSettings,
     browser,
+    extensions,
     steer,
     attachments,
     autoMerge,
