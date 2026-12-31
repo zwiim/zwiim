@@ -651,6 +651,8 @@ pub(crate) fn forget_claude_keychain_item() {
 
 pub struct HttpFetch {
     client: reqwest::Client,
+    /// The most bytes a file may have.
+    limit: u64,
 }
 
 impl HttpFetch {
@@ -661,7 +663,19 @@ impl HttpFetch {
             .user_agent(concat!("zwiim-host/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("an HTTP client");
-        HttpFetch { client }
+        HttpFetch {
+            client,
+            limit: u64::MAX,
+        }
+    }
+
+    /// One that gives up on a file of more than `limit` bytes, whatever the
+    /// server says of its size.
+    pub fn up_to(limit: u64) -> Self {
+        HttpFetch {
+            limit,
+            ..Self::new()
+        }
     }
 }
 
@@ -692,7 +706,12 @@ impl Fetch for HttpFetch {
         if !res.status().is_success() {
             return Err(FetchError::Failed(format!("{url}: HTTP {}", res.status())));
         }
+        let too_big = || FetchError::Failed(format!("{url}: more than {} bytes", self.limit));
+        if res.content_length().is_some_and(|size| size > self.limit) {
+            return Err(too_big());
+        }
         progress.file(res.content_length());
+        let mut received = 0;
         let mut file = tokio::fs::File::create(dest)
             .await
             .map_err(|e| FetchError::Failed(e.to_string()))?;
@@ -700,6 +719,10 @@ impl Fetch for HttpFetch {
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(offline)?;
             progress.received(chunk.len() as u64);
+            received += chunk.len() as u64;
+            if received > self.limit {
+                return Err(too_big());
+            }
             file.write_all(&chunk)
                 .await
                 .map_err(|e| FetchError::Failed(e.to_string()))?;
