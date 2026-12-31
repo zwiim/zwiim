@@ -11,6 +11,7 @@ import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistra
 import { bundledLanguages } from "shiki/langs";
 import { bundledThemes } from "shiki/themes";
 import { Coloring } from "@/lib/coloring";
+import { forWebKit } from "@/lib/line-start";
 import { codeTheme, type CodeTheme } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 
@@ -79,12 +80,15 @@ let highlighter: Promise<HighlighterCore> | null = null;
 
 function core(): Promise<HighlighterCore> {
   highlighter ??= (async () => {
-    const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] = await Promise.all([
+    const [{ createHighlighterCore }, { createJavaScriptRegexEngine, defaultJavaScriptRegexConstructor }] = await Promise.all([
       import("shiki/core"),
       import("shiki/engine/javascript"),
     ]);
     return createHighlighterCore({
-      engine: createJavaScriptRegexEngine({ forgiving: true }),
+      engine: createJavaScriptRegexEngine({
+        forgiving: true,
+        regexConstructor: (pattern) => defaultJavaScriptRegexConstructor(forWebKit(pattern), { target: "auto" }),
+      }),
       themes: [zwiimTheme()],
       langs: [],
     });

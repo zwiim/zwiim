@@ -22,6 +22,7 @@ the version; its store build numbers are listed under Compatibility.
 - Desktop: an approval has one filled answer, allowing it once; Always Allow is outlined. In a narrow composer the model's chip drops whole words instead of cutting them to a letter.
 
 ### Fixed
+- Desktop: comments that come after code on a line are colored as comments, in the Editor, the transcript and the file viewer. In the Mac app their words were colored as code, in half the languages tried.
 - Desktop: the window no longer freezes while code is colored. An edit colors the lines it changes instead of the whole file, a long file is colored a little at a time, and a file already colored keeps its colors in another view. In a file of 2,800 lines each pause in typing used to stop the window for half a second or more. Opening a long file in the Chat view draws only the lines near the screen.
 - Desktop: the keys drawn on filled buttons can be read, and no white square shows where two scrollbars meet.
 - Desktop: a file marked viewed in Diff stops being viewed whenever its lines change. A line rewritten for another kept the mark before, because only the counts were compared. Files whose changes cannot be compared (binary or too large) lose the mark on any change in the worktree.
