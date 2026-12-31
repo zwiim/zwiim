@@ -423,6 +423,29 @@ export function rememberCodeTheme(value: CodeTheme): void {
   write("code_theme", value);
 }
 
+/** The Editor's code is drawn as the code theme says, in the app's own background. */
+export const AS_CODE_THEME = "code";
+/** A theme being looked at before it is chosen: the Editor shows it in the place of the chosen one. */
+let tried: string | null = null;
+
+/** The theme of the Editor's code in a light or a dark window: `AS_CODE_THEME`, or an id from editor-themes.ts. */
+export function editorTheme(dark: boolean): string {
+  const v = tried ?? read<unknown>(dark ? "editor_theme_dark" : "editor_theme_light", AS_CODE_THEME);
+  return typeof v === "string" ? v : AS_CODE_THEME;
+}
+
+export function rememberEditorTheme(dark: boolean, value: string): void {
+  tried = null;
+  write(dark ? "editor_theme_dark" : "editor_theme_light", value);
+}
+
+/** Show `value` in the Editor without choosing it; null goes back to the chosen one. */
+export function tryEditorTheme(value: string | null): void {
+  if (tried === value) return;
+  tried = value;
+  for (const listener of listeners) listener();
+}
+
 /** How a markdown file's preview reads: like the transcript, or set as a book page. */
 export type MarkdownStyle = "default" | "book";
 

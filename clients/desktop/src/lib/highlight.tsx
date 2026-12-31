@@ -7,22 +7,25 @@
 // theme, so switching light and dark never re-colors anything.
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistration } from "shiki/core";
+import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistration, ThemeRegistrationResolved } from "shiki/core";
 import { bundledLanguages } from "shiki/langs";
-import { bundledThemes } from "shiki/themes";
 import { Coloring } from "@/lib/coloring";
+import { editorThemeOf } from "@/lib/editor-themes";
 import { forWebKit } from "@/lib/line-start";
-import { codeTheme, type CodeTheme } from "@/lib/prefs";
+import { AS_CODE_THEME, codeTheme, editorTheme, type CodeTheme } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 
 export type { ThemedToken };
 
-/** A code theme as the picker offers it, and the light and dark themes it draws with. */
-export interface CodeThemeDef {
-  id: CodeTheme;
-  label: string;
+/** The themes code draws in, in a light and in a dark window. */
+export interface Looks {
   light: string;
   dark: string;
+}
+/** A code theme as the picker offers it. */
+export interface CodeThemeDef extends Looks {
+  id: CodeTheme;
+  label: string;
 }
 
 export const CODE_THEMES: readonly CodeThemeDef[] = [
@@ -120,21 +123,44 @@ function themesOf(theme: CodeTheme): CodeThemeDef {
   return CODE_THEMES.find((t) => t.id === theme) ?? CODE_THEMES[0]!;
 }
 
+/** The themes that could not be loaded: the Editor does without them. */
+const broken = new Set<string>();
+
+/** The theme chosen for the Editor alone; null where it follows the code theme. */
+export function ownEditorTheme(dark: boolean): string | null {
+  const id = editorTheme(dark);
+  return id !== AS_CODE_THEME && !broken.has(id) && editorThemeOf(id)?.dark === dark ? id : null;
+}
+
+/** What the Editor's code draws in. */
+export function editorLooks(): Looks {
+  const code = themesOf(codeTheme());
+  return { light: ownEditorTheme(false) ?? code.light, dark: ownEditorTheme(true) ?? code.dark };
+}
+
+/** A theme as it was loaded; null until then. */
+export const loadedTheme = (id: string): ThemeRegistrationResolved | null => (ready?.getLoadedThemes().includes(id) ? ready.getTheme(id) : null);
+
+/** Loads a theme, for its colors alone. */
+export const loadTheme = (id: string) =>
+  load(`theme:${id}`, (h) => h.loadTheme(editorThemeOf(id)!.load)).catch((e: unknown) => {
+    broken.add(id);
+    throw e;
+  });
+
 /** Loads a language and a theme pair; resolves once code in them can be colored. */
-export async function prepare(lang: string, theme: CodeTheme): Promise<void> {
-  const def = themesOf(theme);
+export async function prepare(lang: string, theme: CodeTheme | Looks): Promise<void> {
+  const looks = typeof theme === "string" ? themesOf(theme) : theme;
   await Promise.all([
     load(`lang:${lang}`, async (h) => {
       await h.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages]);
       grammars++;
     }),
-    ...[def.light, def.dark]
-      .filter((t) => t !== "zwiim")
-      .map((t) => load(`theme:${t}`, (h) => h.loadTheme(bundledThemes[t as keyof typeof bundledThemes]))),
+    ...[looks.light, looks.dark].filter((t) => t !== "zwiim").map(loadTheme),
   ]);
 }
 
-function loaded(lang: string, def: CodeThemeDef): boolean {
+function loaded(lang: string, def: Looks): boolean {
   if (!ready) return false;
   const themes = ready.getLoadedThemes();
   return ready.getLoadedLanguages().includes(lang) && themes.includes(def.light) && themes.includes(def.dark);
@@ -151,11 +177,10 @@ export interface LineGrammar {
 }
 
 /** Null until `prepare` has loaded both. */
-export function lineGrammar(lang: string, theme: CodeTheme, dark: boolean): LineGrammar | null {
-  const def = themesOf(theme);
-  if (!loaded(lang, def)) return null;
+export function lineGrammar(lang: string, looks: Looks, dark: boolean): LineGrammar | null {
+  if (!loaded(lang, looks)) return null;
   const h = ready!;
-  const look = dark ? def.dark : def.light;
+  const look = dark ? looks.dark : looks.light;
   const { theme: resolved, colorMap } = h.setTheme(look);
   return {
     look,
@@ -290,7 +315,7 @@ export function useHighlighted(texts: readonly string[], lang: string | null): (
   useEffect(() => {
     if (!missing || !lang) return;
     let live = true;
-    prepare(lang, theme).then(
+    prepare(lang, themesOf(theme)).then(
       () => live && setVersion((v) => v + 1),
       () => {},
     );
