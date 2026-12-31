@@ -478,7 +478,7 @@ async fn one_that_is_not_added_cannot_be_turned_on() {
 #[test]
 fn the_list_holds_what_zwiim_may_offer() {
     let entries = catalog::entries();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 16);
     let mut seen = std::collections::HashSet::new();
     for e in entries {
         assert!(seen.insert(&e.id), "{} is listed twice", e.id);
@@ -490,8 +490,8 @@ fn the_list_holds_what_zwiim_may_offer() {
         assert!(e.url.starts_with("https://open-vsx.org/"), "{}", e.id);
         assert!(e.url.contains(&e.version), "{}", e.id);
         assert_eq!(e.sha256.len(), 64, "{}", e.id);
-        assert_eq!(
-            e.license, "MIT",
+        assert!(
+            ["MIT", "Apache-2.0"].contains(&e.license.as_str()),
             "{}: look at what its license asks for",
             e.id
         );
@@ -519,19 +519,29 @@ async fn every_listed_extension_is_there_and_gives_snippets() {
             .unwrap_or_else(|err| panic!("{}: {err}", e.id));
     }
     let packs = extensions.snippets().await.unwrap();
-    let count = |id: &str| {
-        packs
-            .iter()
-            .find(|p| p.extension_id == id)
-            .unwrap()
-            .snippets
-            .len()
-    };
-    assert_eq!(count("javascript-snippets"), 44);
-    assert_eq!(count("react-snippets"), 220);
-    assert!(
-        count("python-snippets") > 600,
-        "{}",
-        count("python-snippets")
+    let counts: Vec<(&str, usize)> = packs
+        .iter()
+        .map(|p| (p.extension_id.as_str(), p.snippets.len()))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("javascript-snippets", 44),
+            ("react-snippets", 220),
+            ("angular-snippets", 78),
+            ("vue-snippets", 490),
+            ("nextjs-snippets", 100),
+            ("nestjs-snippets", 136),
+            ("vitest-snippets", 73),
+            ("python-snippets", 615),
+            ("go-snippets", 55),
+            ("php-snippets", 44),
+            ("laravel-snippets", 504),
+            ("ruby-snippets", 23),
+            ("flutter-snippets", 37),
+            ("swift-snippets", 19),
+            ("shell-snippets", 278),
+            ("markdown-snippets", 19),
+        ]
     );
 }
