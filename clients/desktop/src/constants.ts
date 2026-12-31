@@ -1,6 +1,9 @@
 // Values the desktop uses in more than one place (CLAUDE.md, "One place for
 // shared values"). Design values live in `styles.css`.
 
+/** The mark some text files begin with. It is no part of the text, and goes back in front of it. */
+export const BOM = "\uFEFF";
+
 /** What a device asking to pair wants, after its name: the prompt's title and its label. */
 export const PAIR_ASKS = "wants to connect to this Mac";
 
@@ -105,6 +108,7 @@ export const TERMINAL_BAR = "2.25rem";
 /** Going to a line of the open file: the command, its key's label and the palette's row. */
 export const GO_TO_LINE = "Go to line";
 export const TYPE_ITS_NUMBER = "Type its number";
+export const FORMAT_FILE = "Format file";
 export const WRAP_LINES = "Wrap long lines";
 /** A changed file's old lines beside its new ones. */
 export const SIDE_BY_SIDE = "Side by side";

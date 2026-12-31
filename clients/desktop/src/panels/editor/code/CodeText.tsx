@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import type { editor } from "monaco-editor/editor/editor.api.js";
+import { BOM } from "@/constants";
 import { languageFor } from "@/lib/highlight";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import type { FileTextProps } from "@/panels/files/FileText";
@@ -8,15 +9,15 @@ import { pickedAs, type Drive } from "../drive/attach";
 import { driveOn, isPicked, linesOf, type OnCode } from "../drive/on-code";
 import { languageOf } from "./coloring";
 import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
+import { isJson, markProblems } from "./json";
 import type { CodeEditor, Monaco } from "./monaco";
 import { CODE, codeOptions, minimap } from "./options";
 import { putText, textIn } from "./put";
+import { modelFor } from "./snippets";
 import { indentOf, oneLine, tabOf, toDoc, toDocOffsets } from "./text";
 import { useOverview } from "./use-overview";
 import { WithMonaco } from "./WithMonaco";
 
-/** The mark some files begin with. It is no part of the text, and goes back in front of it. */
-const BOM = "\uFEFF";
 /** How long Esc lets Tab leave the code: until another key. */
 const LETS_TAB_LEAVE = "Escape";
 
@@ -90,7 +91,7 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     pick(false);
   };
   const fresh = () => {
-    const model = monaco.editor.createModel(doc, languageOf(monaco, path ?? ""));
+    const model = modelFor(monaco, doc, languageOf(monaco, path ?? ""), path ?? "");
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     return model;
   };
@@ -169,6 +170,14 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
 
   useLayoutEffect(() => code.current!.updateOptions(codeOptions({ label, typed, wrap })), [label, typed, wrap]);
   useLayoutEffect(() => code.current!.updateOptions(minimap(small)), [small]);
+
+  // What is only read may be the start of a longer file.
+  const checked = typed && !!path && isJson(path);
+  useEffect(() => {
+    if (!checked) return;
+    const marks = markProblems(monaco, code.current!.getModel()!, path!);
+    return () => marks.dispose();
+  }, [monaco, checked, path]);
 
   const open = !!drive?.open;
   useLayoutEffect(() => onCode.current?.setOpen(open), [open]);
