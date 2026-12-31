@@ -25,6 +25,7 @@ import { SheetView } from "../preview/SheetView";
 import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
 import type { Place } from "./place";
+import type { Drive } from "../editor/drive/attach";
 import type { Shown } from "./use-file-load";
 
 /**
@@ -125,6 +126,7 @@ export function TextBody({
   path,
   text,
   layout,
+  result = null,
   compare,
   changes,
   markdown,
@@ -134,10 +136,13 @@ export function TextBody({
   place,
   code = null,
   unsaved = false,
+  drive = null,
 }: {
   path: string;
   text: string;
   layout: DiffLayout;
+  /** What the agent did, or proposes, to the file. */
+  result?: { lines: FileLine[]; testId: string; note?: string } | null;
   /** Your typing against the file as it is now. */
   compare: FileLine[] | null;
   /** The branch's change to the file, for the Changes view. */
@@ -163,8 +168,12 @@ export function TextBody({
   code?: { wrap: boolean; epoch: number; mine: boolean } | null;
   /** There is typing the file's changes do not have. */
   unsaved?: boolean;
+  /** Asking about the selected lines, on the code surface. */
+  drive?: Drive | null;
 }) {
-  const drawn = compare
+  const drawn = result
+    ? { lines: result.lines, testId: result.testId, note: result.note }
+    : compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
     : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };
   if (drawn && code) {
@@ -176,6 +185,7 @@ export function TextBody({
         {...drawn}
         {...{ matches, current, goTo, onCaret, layout, place }}
         wrap={code.wrap}
+        drive={drive}
         label={changesTo(path)}
       />
     );
@@ -197,7 +207,7 @@ export function TextBody({
   );
   if (markdown === "preview") return rendered;
   const source = code ? (
-    <CodeText text={text} path={path} {...lines} {...code} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
+    <CodeText text={text} path={path} {...lines} {...code} drive={drive} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
   ) : (
     <FileText text={text} path={path} {...lines} place={place} onDoubleClick={editable ?? undefined} />
   );

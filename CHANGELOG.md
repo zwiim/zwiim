@@ -11,6 +11,7 @@ the version; its store build numbers are listed under Compatibility.
 ### Added
 - Desktop: Editor, a view of any worktree for reading and changing code with the agent beside it. The Editor button sits at the end of the panel's tabs (⌥⌘E), and Back to chat takes its place. A named rail opens the worktree's changes, files and a search in files; changed files open on what changed and can be marked viewed from the list; files, the browser and the terminal sit around the code. The composer stays on screen at every window width, and typing not yet sent or saved survives the switch. Every part is reachable from the keyboard (F6).
 - Desktop: the Editor's code is a real editor. Files are typed in at once, with several carets (⌘D), the file's own indent, and an undo that never takes back what the agent wrote and lasts through a switch of view. A file's changes are read line by line with the caret, removed lines too, in one column or side by side; ⌘E goes to the same line in the text. ⌃G, or `:12` in ⌘P, goes to a line, and long lines can wrap.
+- Desktop: drive the agent from the Editor's code. Select lines and Ask (⌘L) about them, leave a Note (⌘⇧M) that waits in the composer, or have them Edited (⌘I): the change shows in place with Keep and Undo, and Undo leaves alone what you saved meanwhile. Selected lines go with what you type in the composer. An approval of an edit shows on the file it would change, before anything is written. Follow shows each file as the agent changes it, with its edit tool or a terminal command, and keeps a tab for each, until you click, scroll or type in the code; the bar names the file and line that changed last.
 
 ### Changed
 - Desktop: an open file's text, page and changes can be focused and scrolled from the keyboard. A file deleted while it is open shows the lines its deletion removed instead of an error.
@@ -31,7 +32,7 @@ the version; its store build numbers are listed under Compatibility.
 - None.
 
 ### Known limitations
-- Desktop: the Editor's code area is today's file viewer: selecting lines to ask the agent about them or have it edit them is not there yet.
+- Desktop: Undo after an Edit is for the file it was asked in; other files the agent changed in that turn are undone from their changes. A result waiting for Keep or Undo is forgotten when the app closes (the change itself stays).
 
 ## [0.2.7]
 

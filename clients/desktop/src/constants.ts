@@ -112,3 +112,18 @@ export const unmodifiedLines = (n: number) => `${n} unmodified ${n === 1 ? "line
 
 /** The width from which old and new lines fit side by side, and the review's header has its switch for it (`@xl`, 36rem). */
 export const SPLIT_ROOM = 576;
+
+/** Opens what the agent asks to change, on the code. */
+export const SHOW_THE_CHANGE = "Show the change";
+
+/** The most characters of selected lines a message quotes; past it the agent is told where to read them. */
+export const QUOTED_CHARS = 20_000;
+
+/** The least time Follow shows a file before it goes to another: several agents may write at once. */
+export const FOLLOW_SETTLE_MS = 1_500;
+/** How long after a turn ends a file written by it may still be told: the Host gathers changes before it says so. */
+export const FOLLOW_AFTER_MS = 2_000;
+/** The most tabs Follow leaves open; the oldest closes for the next. */
+export const FOLLOW_TABS = 8;
+/** The most changed files Follow reads to see which lines changed; past it, it goes by their counts alone. */
+export const FOLLOW_READS = 20;

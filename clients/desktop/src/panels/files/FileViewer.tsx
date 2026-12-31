@@ -31,10 +31,17 @@ import { useNarrow } from "@/lib/use-narrow";
 import { usePref } from "@/lib/use-pref";
 import type { OpenAt } from "../center/tabs";
 import { lineChanges } from "../DiffPanel";
+import { toDoc } from "../editor/code/text";
+import { focusOn } from "../editor/code/focus";
 import { hasSides, sameLines } from "../editor/code/rows";
+import { movedLine } from "../editor/drive/merge";
+import { besides, fileOf, proposalFor, proposalLines, proposedFiles } from "../editor/drive/proposal";
+import { LINE_BOX, useSelectionBox, type Ask, type DriveTo } from "../editor/drive/SelectionBox";
 import { at, FindBar, useFind } from "../preview/FindBar";
 import { useDomFind } from "../preview/dom-find";
 import { PreviewLoading } from "../preview/PreviewState";
+import { ProposalStrip, RequestStrip, type Look } from "../editor/drive/DriveStrip";
+import { dropRequest, savedMeanwhile, undoRequest, useEditRequest, without } from "../editor/drive/requests";
 import { ConflictBanner, useConflict } from "./conflict";
 import type { Place } from "./place";
 import { carryChanges, lineEnding, type LineChanges } from "./FileText";
@@ -57,6 +64,21 @@ export { LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES };
 const NO_LINES = { bars: false, matches: [], current: 0, onCaret: () => {} };
 
 const LETTER: Record<DiffFile["change"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+
+/** Numbers for what takes a file's place, a line to go to each: below any `OpenAt`'s. */
+let flashes = 0;
+const goTos = new Map<string, number>();
+function goToOf(key: string): number {
+  let n = goTos.get(key);
+  if (n === undefined) goTos.set(key, (n = -1 - goTos.size));
+  return n;
+}
+
+/** The line that is now where lines were only taken out. */
+function firstAfter(lines: readonly FileLine[]): number {
+  const at = lines.findIndex((l) => l.kind !== "ctx");
+  return lines.slice(at).find((l) => l.new !== null)?.new ?? Math.max(1, lines.filter((l) => l.new !== null).at(-1)?.new ?? 1);
+}
 
 /** `lines a–b` for the lines that changed, by index. */
 function linesLabel(lines: ReadonlySet<number>): string {
@@ -88,6 +110,8 @@ export function FileView({
   onDirty,
   onReveal,
   onAddToChat,
+  driveTo = null,
+  follow = false,
 }: {
   workspaceId: string;
   path: string;
@@ -112,6 +136,10 @@ export function FileView({
   onReveal?(path: string): void;
   /** Hand the file to the chat. */
   onAddToChat?(path: string): void;
+  /** In the Editor, on screen: the session its lines can be asked about in. */
+  driveTo?: DriveTo | null;
+  /** Goes to the lines the agent changes, as they change. */
+  follow?: boolean;
 }) {
   const controller = useController();
   const root = useRef<HTMLDivElement>(null);
@@ -292,7 +320,7 @@ export function FileView({
   function focusCode() {
     requestAnimationFrame(() => {
       const at = (mark: string) => root.current?.querySelector<HTMLElement>(`[${mark}]`);
-      (at(FILE_EDITOR) ?? at(CODE_SCROLL))?.focus();
+      focusOn(at(FILE_EDITOR) ?? at(CODE_SCROLL));
     });
   }
 
@@ -309,15 +337,17 @@ export function FileView({
     if (onStopEditing) onStopEditing();
   }
 
-  async function save() {
+  /** Writes what was typed; false when it could not. */
+  async function save(): Promise<boolean> {
     const edit = sheetEdit ?? textEdit;
-    if (!edit) return;
+    if (!edit) return true;
     setSaving(true);
     setEditError(null);
     try {
       const body = sheetEdit ? serializeDelimited(sheetEdit.table) : textEdit!.text;
       const saved = await controller.client.request("files.write", { workspace_id: workspaceId, path, content: body, etag: edit.etag });
       setSavedOnce(true);
+      savedMeanwhile(controller, workspaceId, path, edit.source, body);
       if (sheetEdit) stopEdit();
       else {
         // Show what was saved at once; typing that went on during the save stays as edits on top of it.
@@ -327,6 +357,7 @@ export function FileView({
         if (code && typedRef.current?.text === body) setEditing(false);
       }
       void refresh();
+      return true;
     } catch (e) {
       if (e instanceof ZwiimClientError && e.code === "file_changed" && !sheetEdit) {
         // Someone wrote it since: say so and ask, with what it is now.
@@ -334,18 +365,97 @@ export function FileView({
       } else if (e instanceof ZwiimClientError && e.code === "file_changed") {
         setEditError("This file changed on disk since you started editing. Revert to see the latest version.");
       } else setEditError(errorMessage(e));
+      return false;
     } finally {
       setSaving(false);
     }
   }
+
+  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
+  const onDisk = conflict?.theirs ?? read;
+  // An Edit asked for from these lines: once its turn is over, what it did shows in place of the file.
+  const asked = useEditRequest(controller, workspaceId, path);
+  const request = code && !conflict ? asked : null;
+  const [settledFor, setSettledFor] = useState(0);
+  const undone = useMemo(() => (request?.state === "done" && read ? without(request, read.content) : null), [request, read]);
+  const undoLines = useMemo(
+    () => (settledFor === asked?.n && undone !== null && read && undone !== read.content ? lineDiff(undone, read.content) : null),
+    [undone, read, settledFor, asked],
+  );
+  const [undoing, setUndoing] = useState(false);
+  // An edit the agent asks leave to make here, drawn on the file as it is on disk.
+  const pending = useHost((s) => (code && driveTo?.sessionId ? s.sessions[driveTo.sessionId]?.pendingRequest : null));
+  const workspace = useHost((s) => s.workspaces?.find((w) => w.workspace_id === workspaceId));
+  const toChange = useMemo(() => (workspace ? proposedFiles(pending, workspace) : []), [pending, workspace]);
+  const proposing = pending?.kind === "permission" && toChange.includes(path) ? pending : null;
+  // Not text, or too large to be read whole, its place cannot be found.
+  const unread = kind !== "text" || !!partial;
+  const proposalOver = onDisk ? onDisk.content : failure || unread ? null : undefined;
+  const proposal = useMemo(() => {
+    if (!proposing || proposalOver === undefined || !workspace) return null;
+    const diffs = proposing.tool!.diffs.filter((d) => fileOf(d, workspace) === path);
+    const placed = unread ? ({ kind: "apart", diffs } as const) : proposalFor(proposalOver, diffs);
+    return {
+      testId: "file-proposal",
+      lines: proposalLines(proposalOver, placed),
+      note: placed.kind === "apart" ? "Shown apart: these lines were not found once in the file" : undefined,
+    };
+  }, [proposing, proposalOver, workspace, path, unread]);
+
+  // It takes the file's place as it comes, unless the person is typing or asking there: then they say when.
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const arrived = proposal ? proposing!.request_id : undoLines ? `edit-${asked!.n}` : null;
+  const [look, setLook] = useState<{ at: string; shown: boolean; waited: boolean } | null>(null);
+  const calm = !dirty && !ask;
+  if (arrived && look?.at !== arrived) setLook({ at: arrived, shown: calm, waited: !calm });
+  const looking = !!arrived && look?.at === arrived && look.shown;
+  const looks: Look | null =
+    arrived && look?.at === arrived && look.waited
+      ? {
+          shown: look.shown,
+          onShow: (shown) => {
+            if (shown) setAsk(null);
+            setLook({ at: arrived, shown, waited: true });
+          },
+        }
+      : null;
+  // Another reading place than the file's own: closing it leaves the person where they were.
+  const overPlace = useRef<Place | null>(null);
+  const drawnFor = useRef<string | null>(null);
+  if (looking && drawnFor.current !== arrived) overPlace.current = null;
+  drawnFor.current = looking ? arrived : null;
+  const showAsked = driveTo?.showAsked ?? 0;
+  const shownAsked = useRef(showAsked);
+  useEffect(() => {
+    if (shownAsked.current === showAsked) return;
+    shownAsked.current = showAsked;
+    if (active && proposal && !looking) looks?.onShow(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAsked]);
+  const drawnProposal = active && looking && proposal ? proposing!.request_id : null;
+  useEffect(() => {
+    if (!drawnProposal || !driveTo) return;
+    driveTo.onProposal(drawnProposal);
+    return () => driveTo.onProposal(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawnProposal]);
+  // The turn ended, maybe before the file was read again: what is said of it waits for that.
+  const doneN = asked?.state === "done" ? asked.n : 0;
+  useEffect(() => {
+    if (!doneN) return;
+    let live = true;
+    void refresh().then(() => live && setSettledFor(doneN));
+    return () => {
+      live = false;
+    };
+  }, [doneN, refresh]);
+  const over = !looking ? null : (proposal ?? { testId: "file-result", lines: undoLines!, note: undefined });
 
   const { comparing } = conflictActions;
   const compareLines = useMemo(
     () => (comparing && conflict && textEdit ? lineDiff(conflict.theirs.content, textEdit.text) : null),
     [comparing, conflict, textEdit],
   );
-  // The comparison is with the file on disk, which is not what is shown while typing waits on it.
-  const onDisk = conflict?.theirs ?? read;
   const changesRead = useMemo(() => {
     if (gone) return fullFile(gone.patch, null);
     return view === "changes" && diff?.file && onDisk
@@ -360,7 +470,7 @@ export function FileView({
     code && reading.current && changesRead && (!inStep || sameLines(reading.current, changesRead)) ? reading.current : changesRead;
   reading.current = changesLines;
   // The Editor draws a comparison as lines, which find searches whole, folded or not.
-  const comparison = code ? (compareLines ?? changesLines) : null;
+  const comparison = code ? (over?.lines ?? compareLines ?? changesLines) : null;
 
   // Too narrow for two columns, it is one, whatever is chosen.
   const narrow = useNarrow(root, SPLIT_ROOM);
@@ -490,6 +600,7 @@ export function FileView({
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
+    if (e.target instanceof Element && e.target.closest(`[${LINE_BOX}]`)) return;
     if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       if (dirty && !saving) void save();
@@ -512,6 +623,39 @@ export function FileView({
       else startEdit();
     }
   }
+
+  async function undo() {
+    if (!request || undoing) return;
+    setUndoing(true);
+    setEditError(null);
+    try {
+      // Refused, the strip says so once the file has been read again.
+      await undoRequest(controller, request);
+      await refresh();
+      focusCode();
+    } catch (e) {
+      setEditError(errorMessage(e));
+    } finally {
+      setUndoing(false);
+    }
+  }
+
+  const { drive, ui: lineBox } = useSelectionBox({
+    code,
+    to: driveTo,
+    // Lines that are not written yet are answered, not asked about.
+    on: active && !(looking && proposal) && (!!comparison || (text !== null && !preview)),
+    workspaceId,
+    path,
+    // Your typing is what Compare draws; the file's changes are of what is on disk.
+    saved: comparison ? !!over || !compareLines : !dirty,
+    open: ask,
+    setOpen: setAsk,
+    save: dirty && !sheetEdit ? save : null,
+    // Changes shows the file as it is on disk; the typing about to be saved moves its lines.
+    moved: (line) => (comparison && !compareLines && textEdit ? movedLine(toDoc(textEdit.source), toDoc(textEdit.text), line) : line),
+    focusCode,
+  });
 
   const editable = (canType && canWrite) || sheetEditable;
   // In the Editor typing is no mode to enter or leave: there is Save while there is something to save.
@@ -551,10 +695,43 @@ export function FileView({
     if (beyond) setWholeLarge(true);
   }, [beyond]);
   const here = !comparison || !!gone || openAt?.view === "changes" || openAt?.view === "same";
-  const goTo = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
+  // The lines that just changed, once what is drawn has them.
+  const [changedTo, setChangedTo] = useState<{ line: number; n: number; openAt?: number } | null>(null);
+  const caughtUp = !isGitRepo || inStep;
+  useEffect(() => {
+    // Someone asking about lines, or typing, is not moved off them.
+    if (!follow || !active || !flash || !caughtUp || ask || dirty) return;
+    setChangedTo({ line: Math.min(...flash.lines) + 1, n: goToOf(`flash-${++flashes}`), openAt: openAt?.n });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flash, caughtUp]);
+  const asksLine = openAt?.line && !beyond && here ? { line: openAt.line, n: openAt.n } : undefined;
+  const goTo = changedTo && changedTo.openAt === openAt?.n ? changedTo : asksLine;
+  const shownResult = over && {
+    ...over,
+    // It opens on the first line that changed; its number is unlike any `OpenAt`'s.
+    goTo: { line: over.lines.find((l) => l.kind !== "ctx")?.new ?? firstAfter(over.lines), n: goToOf(arrived!) },
+  };
   const body = () => {
+    if (shownResult)
+      return (
+        <TextBody
+          path={path}
+          text=""
+          layout={shownLayout}
+          result={shownResult}
+          compare={null}
+          changes={null}
+          markdown={null}
+          book={false}
+          lines={{ bars: false, matches, current: at(find, matches.length), onCaret: (line, col) => setCaret({ line, col }), goTo: shownResult.goTo }}
+          editable={null}
+          place={overPlace}
+          code={codeBody}
+          drive={proposal ? null : drive}
+        />
+      );
     if (gone && changesLines?.length)
-      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} />;
+      return <TextBody path={path} text="" layout={shownLayout} compare={null} changes={changesLines} markdown={null} book={false} lines={{ ...NO_LINES, goTo }} editable={null} place={place} code={codeBody} drive={drive} />;
     if (gone)
       return <p className="text-muted-foreground text-ui m-auto p-6 text-center">This file was deleted. Its lines can't be shown here.</p>;
     // It may be gone because it was deleted: that is known once its change is.
@@ -612,6 +789,7 @@ export function FileView({
         place={place}
         code={codeBody}
         unsaved={dirty}
+        drive={drive}
       />
     );
   };
@@ -623,7 +801,8 @@ export function FileView({
         {inEdit && <EditingPill />}
         <span className="flex-1" />
         {actions}
-        {changed && !inEdit && (
+        {/* What the agent did or proposes takes the place of both views. */}
+        {changed && !inEdit && !over && (
           <>
             <ChangeChip letter={LETTER[changed.change]} additions={changed.additions} deletions={changed.deletions} />
             {!gone && (!markdown || view === "changes") && (
@@ -748,6 +927,18 @@ export function FileView({
           }}
         />
       </div>
+      {proposing && (
+        <ProposalStrip
+          sessionId={driveTo!.sessionId!}
+          request={proposing}
+          files={toChange}
+          path={path}
+          look={looks}
+          besides={workspace ? besides(proposing, workspace) : 0}
+          onNext={(next) => driveTo!.onOpen(next)}
+        />
+      )}
+      {request && !proposing && <RequestStrip settled={settledFor === request.n} back={undone !== null && undone === read?.content} unsaved={dirty} look={looks} request={request} lines={undoLines} file={read?.content ?? null} undoing={undoing} onUndo={() => void undo()} onClose={() => dropRequest(controller, request)} />}
       {conflict && (
         <ConflictBanner
           comparing={comparing}
@@ -806,8 +997,9 @@ export function FileView({
           {openError}
         </p>
       )}
-      <div ref={content} className="flex min-h-0 flex-1 flex-col">
+      <div ref={content} data-file-body="" className="flex min-h-0 flex-1 flex-col">
         {body()}
+        {lineBox}
       </div>
       {(text !== null || (shown && "image" in shown)) && <StatusBar facts={facts} state={state} readOnly={readOnly && !preview} />}
     </div>

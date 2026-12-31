@@ -10,6 +10,8 @@ import {
   SquareDashedMousePointer,
   Square,
   SquareTerminal,
+  StickyNote,
+  Code,
   X,
 } from "lucide-react";
 import {
@@ -66,6 +68,7 @@ import { offlinePlaceholder } from "@/panels/launch/ConnectionStrip";
 import { ChatCards } from "./agent-ui/AgentUiCard";
 import { mergeCards, placeCards } from "./connector-ui/cards";
 import { prefersReducedMotion } from "@/lib/motion";
+import { answerRequest, clearReceipts, useAnswers } from "@/lib/answers";
 import { removeFromChat, sentToChat, useHandedBlocks, type PageBlock } from "@/lib/page-handoff";
 import { formatShortcut } from "@/lib/platform";
 import { hint, matches, shortcut, useShortcut } from "@/lib/shortcuts";
@@ -78,6 +81,8 @@ import { ContextRing } from "./ContextRing";
 import { ModelPicker } from "./ModelPicker";
 import { startSpeed } from "./model-picker-state";
 import { FullAccessBanner, isPlanning, PlanBanner } from "./OptionsBar";
+import { linesText, reference } from "./editor/drive/lines";
+import { letLinesGo, useSelected } from "./editor/drive/selection";
 import { RequestCard } from "./RequestCard";
 import { UnreachableCard } from "./UnreachableCard";
 import { MovedBanner } from "./chats/MovedBanner";
@@ -116,7 +121,7 @@ import {
   type KeptState,
 } from "./Transcript";
 import { FoldAllContext, type FoldAll } from "./activity/TurnFold";
-import { receiptOf, ReceiptLine, type Receipt } from "./activity/Receipt";
+import { ReceiptLine } from "./activity/Receipt";
 
 const UNAVAILABLE: Record<string, string> = {
   not_installed: "not installed",
@@ -487,6 +492,12 @@ export function SessionPanel(props: {
   newChat?: NewChatSeed | null;
   /** In the Editor with no column for the conversation: only the composer shows, under a line that opens the rest. */
   dock?: ConvoDock | null;
+  /** Shows what an approval would change on the code (the Editor), when it changes files there. */
+  onShowChange?(): void;
+  /** It is on the code already. */
+  onCode?: boolean;
+  /** A message went from the composer. */
+  onSent?(): void;
 }) {
   const removed = useHost((s) => s.workspaces?.find((w) => w.workspace_id === props.workspaceId)?.removed ?? false);
   // On a current Host a root's own sessions are read-only history (§5.3, D8).
@@ -538,6 +549,9 @@ export function SessionPanel(props: {
       onOpenSession={props.onOpenSession}
       onNewChat={props.onNewChat}
       dock={props.dock}
+      onShowChange={props.onShowChange}
+      onCode={props.onCode}
+      onSent={props.onSent}
     />
   );
 }
@@ -707,6 +721,9 @@ function OpenSession({
   onOpenSession,
   onNewChat,
   dock = null,
+  onShowChange,
+  onCode,
+  onSent,
 }: {
   /** Null: a free session, which has no workspace. */
   workspaceId: string | null;
@@ -724,6 +741,10 @@ function OpenSession({
   onOpenSession?(workspaceId: string | null, id: string): void;
   onNewChat?(agent: string, request: OptionsRequest): void;
   dock?: ConvoDock | null;
+  onShowChange?(): void;
+  /** It is on the code already. */
+  onCode?: boolean;
+  onSent?(): void;
 }) {
   // Neither a removed worktree nor the repository folder takes new work.
   const removed = gone || root;
@@ -778,7 +799,7 @@ function OpenSession({
   const [kept] = useState<KeptState>(() => new Map());
   // What the person answered the agent's approvals with, this turn: a line each in the live chat,
   // never saved, so a reload shows none.
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const { receipts, sent: answered } = useAnswers(sessionId);
   // ⌥-click on a turn's line folds or opens every turn, kept while the session is open.
   const [foldAllState, setFoldAll] = useState<FoldAll["state"]>(null);
   const foldAll = useMemo<FoldAll>(
@@ -796,9 +817,9 @@ function OpenSession({
     const id = liveSent?.message_id;
     if (!id || id === receiptTurn.current) return;
     receiptTurn.current = id;
-    setReceipts([]);
+    clearReceipts(controller, sessionId);
   }, [liveSent?.message_id]);
-  useEffect(() => setReceipts([]), [sessionId]);
+  useEffect(() => () => clearReceipts(controller, sessionId), [controller, sessionId]);
   const settledSent = view?.settled?.userMessage ?? null;
   const before = useMemo(
     () => (history ? historyBefore(history, [liveSent, settledSent]) : NO_TURNS),
@@ -988,18 +1009,14 @@ function OpenSession({
       <RequestCard
         key={view.pendingRequest.request_id}
         request={view.pendingRequest}
-        disabled={!online}
+        disabled={!online || answered === view.pendingRequest.request_id}
         handOff={handOff}
+        onShowChange={onShowChange}
+        onCode={onCode}
+        row={!!dock && !dock.open}
         onAnswer={async (answer) => {
-          const request = view.pendingRequest!;
-          const result = await controller.client.request("session.respond", {
-            session_id: sessionId,
-            request_id: request.request_id,
-            ...answer,
-          });
-          const receipt = receiptOf(request, answer);
-          if (receipt) setReceipts((rs) => [...rs.filter((r) => r.id !== receipt.id), receipt]);
-          if (result.session_id) onSessionStarted(result.session_id);
+          const started = await answerRequest(controller, sessionId, view.pendingRequest!, answer);
+          if (started) onSessionStarted(started);
         }}
       />
     </div>
@@ -1524,8 +1541,12 @@ function OpenSession({
             setSteerQueued(false);
             const params = { session_id: sessionId, blocks, client_message_id };
             // No blocks: a fork's transcript alone, to an agent that is idle.
-            if (!canFollowUp || blocks.length === 0) return controller.sendMessage(params);
+            if (!canFollowUp || blocks.length === 0) {
+              await controller.sendMessage(params);
+              return onSent?.();
+            }
             const outcome = await controller.sendFollowUp(steer ? { ...params, steer } : params);
+            onSent?.();
             setSteerQueued(steer && outcome === "queued");
           }}
         />
@@ -1544,13 +1565,13 @@ function OpenSession({
 
 const NO_TURNS: readonly HistoryTurn[] = [];
 
-const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, page: SquareDashedMousePointer };
+const BLOCK_ICON = { file: FileText, terminal: SquareTerminal, note: StickyNote, lines: Code, page: SquareDashedMousePointer };
 
-/** An element picked on a page, a file or a terminal's output, going with the next message. */
+/** An element picked on a page, a file, a terminal's output or a note on lines, going with the next message. */
 function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabled?: boolean; onRemove(): void }) {
   const Icon = BLOCK_ICON[block.kind ?? "page"];
-  const terminal = block.kind === "terminal";
-  // A terminal's output is read whole before it goes: its name opens it under the chips, scrollable.
+  const whole = block.kind === "terminal" || block.kind === "note" || block.kind === "lines";
+  // A terminal's output, a note or selected lines are read whole before it goes: its name opens it under the chips, scrollable.
   const [open, setOpen] = useState(false);
   const previewId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -1562,16 +1583,16 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
         title={
           block.kind === "file"
             ? "From the workspace: goes with this message"
-            : terminal
+            : whole
               ? undefined
               : "Picked on a page: goes with this message as page content"
         }
-        data-testid="pending-page-block"
+        data-testid={block.kind === "lines" ? "selected-lines" : "pending-page-block"}
       >
         <span className="border-border flex h-full shrink-0 items-center border-r px-1.5">
           <Icon className="text-muted-foreground size-3.5" />
         </span>
-        {terminal ? (
+        {whole ? (
           <button
             ref={toggle}
             type="button"
@@ -1596,7 +1617,7 @@ function PageBlockChip({ block, disabled, onRemove }: { block: PageBlock; disabl
           <X className="size-3" />
         </button>
       </span>
-      {terminal && open && (
+      {whole && open && (
         <pre
           id={previewId}
           tabIndex={0}
@@ -2013,6 +2034,7 @@ function Composer(props: {
   const fileInput = useRef<HTMLInputElement>(null);
   const attachments = usePendingAttachments(props.initialDraft?.files);
   const handed = useHandedBlocks(props.handoffChat);
+  const selected = useSelected(props.workspaceId);
   const { draftRef } = props;
   useEffect(() => {
     if (draftRef) draftRef.current = { text, files: attachments.files };
@@ -2082,6 +2104,7 @@ function Composer(props: {
     const trimmed = text.trim();
     const attaching = attachments.files.length > 0;
     const picks = handed;
+    const lines = selected;
     if ((!trimmed && !attaching && !picks.length && !props.transcript) || sending || props.busy || props.offline) return;
     if (props.waitingFor) return setHeld(true);
     setSending(true);
@@ -2100,6 +2123,7 @@ function Composer(props: {
       const message = mentionable ? linkAgentMentions(trimmed, mentionable) : trimmed;
       const blocks: PromptBlock[] = [
         ...(message ? [{ type: "text" as const, text: message }] : []),
+        ...(lines ? [{ type: "text" as const, text: linesText(lines) }] : []),
         ...picks.map((b) => ({ type: "text" as const, text: b.text })),
         ...files,
       ];
@@ -2107,6 +2131,7 @@ function Composer(props: {
       setText("");
       attachments.clear();
       if (props.handoffChat) sentToChat(props.handoffChat, picks);
+      if (lines && props.workspaceId) letLinesGo(props.workspaceId);
     } catch (e) {
       // The Host lost the draft the start named (`not_found`) or a start already took it (`invalid_input`, say
       // one it finished after the client gave up): the files go up again, to a new draft.
@@ -2198,13 +2223,20 @@ function Composer(props: {
           <PendingAttachments
             className="px-4 pt-3"
             leading={
-              (props.transcript || handed.length > 0) && (
+              (props.transcript || handed.length > 0 || selected) && (
                 <>
                   {props.transcript && (
                     <TranscriptChip
                       block={props.transcript}
                       disabled={props.disabled || sending}
                       onRemove={() => void removeTranscript()}
+                    />
+                  )}
+                  {selected && (
+                    <PageBlockChip
+                      block={{ id: "lines", kind: "lines", label: reference(selected), text: linesText(selected) }}
+                      disabled={sending}
+                      onRemove={() => props.workspaceId && letLinesGo(props.workspaceId)}
                     />
                   )}
                   {handed.map((b) => (

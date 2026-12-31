@@ -2,6 +2,7 @@
 // one. Each part carries `data-editor-area`; where focus lands in it is decided here.
 
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
+import { focusOn } from "./code/focus";
 
 /** In the order F6 visits them. */
 const AREAS = ["rail", "explorer", "tabs", "code", "composer", "terminal"] as const;
@@ -29,7 +30,7 @@ export function focusArea(area: Area): boolean {
   for (const selector of TARGETS[area]) {
     const target = find(part, selector);
     if (!target) continue;
-    target.focus();
+    focusOn(target);
     return true;
   }
   part.focus();

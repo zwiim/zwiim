@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "rea
 import { history, historyField, isolateHistory } from "@codemirror/commands";
 import { indentUnit } from "@codemirror/language";
 import { Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { languageFor, useHighlighted } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 import { COLOR_SETTLE_MS, lineColorer, useSettled, type FileTextProps } from "@/panels/files/FileText";
 import { CHANGE_BAR, LINE_FLASH, REMOVAL_RULE } from "@/panels/files/looks";
 import { START, type Place } from "@/panels/files/place";
+import { driving, isDragging, pickedLines, pickNumber, setBox, type Drive } from "../drive/attach";
+import { handFocusOn, takeFocus } from "./focus";
 import { setColors } from "./colors";
 import { access, goToLine, lineColumn, lineLook, offsetOf, setMatches, surface, topLine, type LineLook } from "./surface";
 import { changesBetween, indentOf, toDoc, toDocOffsets } from "./text";
@@ -35,6 +37,7 @@ export function CodeText({
   place,
   epoch,
   mine,
+  drive,
 }: FileTextProps & {
   /** What a screen reader calls it. */
   label: string;
@@ -46,11 +49,13 @@ export function CodeText({
   epoch: number;
   /** A new `text` is the person's doing (Replace), so undo takes it back; else it came from disk. */
   mine: boolean;
+  /** Asking about the selected lines. */
+  drive?: Drive | null;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const calls = useRef({ onChange, onCaret });
-  calls.current = { onChange, onCaret };
+  const calls = useRef({ onChange, onCaret, drive });
+  calls.current = { onChange, onCaret, drive };
   const typed = !!onChange;
   const doc = useMemo(() => toDoc(text), [text]);
   const lang = path ? languageFor(path) : null;
@@ -63,9 +68,18 @@ export function CodeText({
   const latest = useRef({ how, look });
   latest.current = { how, look };
 
+  const pick = (state: EditorState, u?: ViewUpdate) => {
+    const n = pickNumber(u);
+    if (isDragging(state)) return;
+    const [from, to] = pickedLines(state);
+    const rows = Array.from({ length: to - from + 1 }, (_, i) => ({ kind: "ctx" as const, text: state.doc.line(from + i).text }));
+    calls.current.drive?.onPick({ from, to, rows, caret: state.selection.main.empty, n });
+  };
+
   const make = (start: string, undo?: Place["undo"]): EditorState => {
     const extensions: Extension = [
       surface,
+      drive ? driving(drive) : [],
       history(),
       indentUnit.of(indent),
       EditorState.tabSize.of(indent === "\t" ? 4 : indent.length),
@@ -83,6 +97,7 @@ export function CodeText({
           place.current = { ...START, ...place.current, line: line.number, column };
           calls.current.onCaret?.(line.number, column);
         }
+        if (u.docChanged || u.selectionSet || (isDragging(u.startState) && !isDragging(u.state))) pick(u.state, u);
         if (u.docChanged && !u.transactions.every((t) => t.annotation(Transaction.remote))) calls.current.onChange?.(u.state.doc.toString());
       }),
     ];
@@ -119,9 +134,12 @@ export function CodeText({
     const scrolled = () => {
       place.current = { ...START, ...place.current, top: topLine(v) };
     };
+    pick(v.state);
+    takeFocus(v);
     v.scrollDOM.addEventListener("scroll", scrolled, { passive: true });
     return () => {
       v.scrollDOM.removeEventListener("scroll", scrolled);
+      handFocusOn(v);
       const undo = { doc: v.state.doc.toString(), state: v.state.toJSON(withHistory) };
       place.current = { ...START, ...place.current, undo };
       v.destroy();
@@ -145,6 +163,13 @@ export function CodeText({
 
   useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.how.reconfigure(how) }), [how]);
   useLayoutEffect(() => view.current!.dispatch({ effects: parts.current.look.reconfigure(look) }), [look]);
+
+  const open = !!drive?.open;
+  useLayoutEffect(() => {
+    const v = view.current!;
+    const { to } = v.state.selection.main;
+    v.dispatch({ effects: [setBox.of(open), ...(open ? [EditorView.scrollIntoView(to)] : [])] });
+  }, [open, epoch]);
 
   // Colored once typing settles, the whole file at once.
   const settled = useSettled(doc, COLOR_SETTLE_MS);

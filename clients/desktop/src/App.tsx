@@ -25,7 +25,7 @@ import {
   type HostController,
   type WorkspaceInfo,
 } from "@zwiim/sdk";
-import { CODE_LABEL, DRAG_TO_RESIZE, EDITOR_LABEL, NEW_CHAT, NEW_SESSION, TERMINAL_BAR, TERMINAL_STEP, WIDE_CHAT } from "@/constants";
+import { CODE_LABEL, DRAG_TO_RESIZE, EDITOR_LABEL, FOLLOW_TABS, NEW_CHAT, NEW_SESSION, TERMINAL_BAR, TERMINAL_STEP, WIDE_CHAT } from "@/constants";
 import { FileLinksContext } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -120,6 +120,11 @@ import { ViewSwitch } from "@/panels/chats/ViewSwitch";
 import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { ColumnEdge } from "@/panels/editor/ColumnEdge";
+import { editedFile, useChangedOnDisk, useFollow } from "@/panels/editor/drive/follow";
+import { ChangedPlace, FollowButton } from "@/panels/editor/drive/FollowButton";
+import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
+import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
+import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
@@ -814,25 +819,112 @@ export function Workbench({
 
   const opens = useRef(0);
   /** Open a file from the Editor: in its changes or at a line, when asked. A drawer it was picked in is done with. */
-  function openInEditor(path: string, from: OpenFrom = {}) {
+  function openInEditor(path: string, from: OpenFrom = {}, byHand = true) {
     const { diff, view, line } = from;
-    openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, n: ++opens.current } : undefined });
-    if (!explorerDrawer) return;
+    const key = openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, n: ++opens.current } : undefined });
+    if (!explorerDrawer || !byHand) return key;
     center.current?.focus();
     setExplorerDrawer(false);
+    return key;
   }
 
-  /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last). */
-  function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }) {
+  // Following the agent: the Editor goes to each file as it changes, until the person does something in the code.
+  const [followOff, setFollowOff] = useState<ReadonlySet<string>>(() => new Set());
+  const following = !!workspaceId && !followOff.has(workspaceId);
+  function setFollowing(on: boolean) {
+    if (!workspaceId || on === following) return;
+    if (!on) followed.current = [];
+    setFollowOff((all) => new Set(on ? [...all].filter((id) => id !== workspaceId) : [...all, workspaceId]));
+  }
+  /** The tab the Editor went to by itself, and those Follow opened, of which the oldest close as it goes on. */
+  const went = useRef<string | null>(null);
+  const followed = useRef<string[]>([]);
+  const pending = useHost((s) => (editing && sessionId ? (s.sessions[sessionId]?.pendingRequest ?? null) : null));
+  // Only what is read of the running turn: the window does not draw again for every word of it.
+  const followFile = useHost((s) => (editing && sessionId && workspace ? editedFile(s.sessions[sessionId], workspace) : null));
+  const working = useHost((s) => editing && !!sessionId && s.sessions[sessionId]?.agentStatus === "prompting");
+  const agentName = useHost((s) => {
+    const agent = sessionId && workspaceId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId)?.agent : null;
+    return s.agents?.find((a) => a.agent === agent)?.name ?? "the agent";
+  });
+  const asking = useIsAsking(workspaceId);
+  const edit = useEditRequest(controller, workspaceId ?? "", current?.path ?? "");
+  const followHeld =
+    showingBrowser || asking || !!pending || edit?.state === "done" || (!!currentKey && unsaved.has(currentKey));
+  /** The Editor goes to a file unasked: focus stays where it is, unless it was in the code that goes. */
+  function goByItself(path: string, from: OpenFrom = {}) {
+    const inCode = !!document.activeElement?.closest('[data-editor-area="code"] [data-file-body]');
+    went.current = openInEditor(path, from, false);
+    if (inCode) requestAnimationFrame(() => focusArea("code"));
+  }
+  // In the Chat view a tab Follow opened is the person's like any other.
+  useEffect(() => {
+    if (!editing) followed.current = [];
+  }, [editing]);
+  const changedOnDisk = useChangedOnDisk(editing && workspace?.is_git_repo ? workspaceId : null, working);
+  const lastChanged = changedOnDisk?.at(-1) ?? (followFile ? { path: followFile } : null);
+  useFollow({ working, following: editing && following, held: followHeld }, followFile, changedOnDisk, (changed) => {
+    const to = changed.at(-1)!;
+    const isOpen = (path: string) => docs.some((d) => d.workspaceId === workspaceId && d.path === path);
+    const view = workspace?.is_git_repo ? ("changes" as const) : undefined;
+    // Each file that changed gets a tab; the newest is the one shown.
+    const opened = changed.slice(0, -1).flatMap(({ path, line }) => (isOpen(path) ? [] : openInEditor(path, { view, line }, false)));
+    if (current?.path !== to.path) {
+      const had = isOpen(to.path);
+      goByItself(to.path, { view, line: to.line });
+      if (!had) opened.push(went.current!);
+    } else if (opened.length) went.current = openInEditor(to.path, {}, false);
+    const all = [...followed.current.filter((k) => !opened.includes(k)), ...opened];
+    followed.current = all.slice(-FOLLOW_TABS);
+    const old = all.slice(0, -FOLLOW_TABS).filter((k) => !unsaved.has(k) && k !== went.current);
+    if (old.length) setDocs((open) => open.filter((d) => !old.includes(docKey(d))));
+  });
+  // Another file on screen that the Editor did not go to itself: the person opened it.
+  const wasAt = useRef<{ place: string; key: string | null } | null>(null);
+  useEffect(() => {
+    const place = `${workspaceId} ${editing}`;
+    const was = wasAt.current;
+    wasAt.current = { place, key: currentKey };
+    if (!editing || was?.place !== place || was.key === currentKey || !currentKey || currentKey === went.current) {
+      if (currentKey === went.current) went.current = null;
+      return;
+    }
+    setFollowing(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId, editing, currentKey]);
+
+  // An approval of an edit shows on the code it would change, unless the person is typing or asking about lines there.
+  const toChange = workspace ? proposedFiles(pending, workspace) : [];
+  const showProposal = () => {
+    if (!current || !toChange.includes(current.path)) goByItself(toChange[0]!);
+    setShowAsked((n) => n + 1);
+  };
+  /** Counts the times the card was asked to show it. */
+  const [showAsked, setShowAsked] = useState(0);
+  /** The proposal drawn on the code now. */
+  const [drawnProposal, setDrawnProposal] = useState<string | null>(null);
+  const shownFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pending || !toChange.length || shownFor.current === pending.request_id) return;
+    shownFor.current = pending.request_id;
+    const busy = showingBrowser || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
+    if (!busy && !(current && toChange.includes(current.path))) goByItself(toChange[0]!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
+
+  /** Show the file's tab, opening one if it has none here (with `id`, the tab closed last); the tab's key. */
+  function openDoc(doc: Omit<OpenDoc, "id"> & { id?: string }): string {
     const open = docs.find((d) => d.workspaceId === doc.workspaceId && d.path === doc.path);
     if (open) {
       if (doc.diff || doc.at)
         setDocs((all) => all.map((d) => (d === open ? { ...d, diff: doc.diff ?? d.diff, at: doc.at ?? d.at } : d)));
-      return setActiveDoc(docKey(open));
+      setActiveDoc(docKey(open));
+      return docKey(open);
     }
     const next: OpenDoc = { ...doc, id: doc.id ?? crypto.randomUUID() };
     setDocs((all) => [...all, next]);
     setActiveDoc(docKey(next));
+    return docKey(next);
   }
 
   /** The chat a file goes to: the one on screen, else the newest in the worktree. */
@@ -852,6 +944,7 @@ export function Workbench({
   /** A file or folder was renamed: its open tabs, and those of what it holds, follow it. */
   function moveDocs(id: string, from: string, to: string) {
     const moved = (d: OpenDoc) => (d.workspaceId === id ? movedPath(d.path, from, to) : null);
+    moveRequests(controller, id, (path) => movedPath(path, from, to));
     // The id stays: the tab, and its unsaved typing, follow the new path.
     setDocs((all) =>
       all.map((d) => {
@@ -1452,7 +1545,18 @@ export function Workbench({
                   unsaved={unsaved}
                   onSelect={setActiveDoc}
                   onClose={closeDoc}
-                  trailing={beside ? null : <SwitchView to="chat" onClick={() => setEditing(false)} />}
+                  trailing={
+                    <>
+                      {working && lastChanged && (
+                        <ChangedPlace
+                          at={lastChanged}
+                          onOpen={({ path, line }) => openInEditor(path, { view: workspace?.is_git_repo ? "changes" : undefined, line })}
+                        />
+                      )}
+                      {working && <FollowButton agent={agentName} on={following} onChange={setFollowing} />}
+                      {!beside && <SwitchView to="chat" onClick={() => setEditing(false)} />}
+                    </>
+                  }
                   shortcuts={editing}
                 />
               ) : (
@@ -1556,6 +1660,9 @@ export function Workbench({
                           setSessionId(id);
                         }}
                   onOpenSession={openChatIn}
+                        onSent={() => setFollowing(true)}
+                        onShowChange={toChange.length ? showProposal : undefined}
+                        onCode={!!pending && drawnProposal === pending.request_id && !!workspace && !besides(pending, workspace)}
                         onNewChat={(agent, request) => {
                           selectSession(null);
                           setNewChat({ workspaceId, agent, request });
@@ -1608,6 +1715,7 @@ export function Workbench({
                       area={inEditorView ? "code" : undefined}
                       dim={inEditorView && reconnecting}
                       onPress={inEditorView ? () => setConvoOpen(false) : undefined}
+                      onUse={inEditorView ? (at) => at.closest("[data-file-body]") && setFollowing(false) : undefined}
                     >
                       <FileView
                         workspaceId={d.workspaceId}
@@ -1616,7 +1724,9 @@ export function Workbench({
                         at={d.at}
                         active={current === d}
                         code={inEditorView}
+                        follow={editing && following && working}
                         onDirty={onDirty}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;
@@ -2346,6 +2456,7 @@ function TabPane({
   dim = false,
   className,
   onPress,
+  onUse,
   onEscape,
   children,
 }: {
@@ -2356,6 +2467,8 @@ function TabPane({
   className?: string;
   /** Anything in it is pressed. */
   onPress?(): void;
+  /** The person does something in it: a press, a scroll or a key (not an app's command). */
+  onUse?(at: Element): void;
   /** Esc in it that nothing in it took; true when it was used. */
   onEscape?(from: Element): boolean;
   children: React.ReactNode;
@@ -2368,10 +2481,16 @@ function TabPane({
         active ? "animate-fade-in" : "invisible",
         className,
       )}
-      onPointerDown={onPress}
+      onPointerDown={(e) => {
+        onPress?.();
+        onUse?.(e.target as Element);
+      }}
+      onWheel={onUse && ((e) => onUse(e.target as Element))}
       onKeyDown={
-        onEscape &&
+        (onEscape || onUse) &&
         ((e) => {
+          if (!e.metaKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) onUse?.(e.target as Element);
+          if (!onEscape) return;
           if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && onEscape(e.target as Element))
             e.preventDefault();
         })
