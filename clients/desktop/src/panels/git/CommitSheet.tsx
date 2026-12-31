@@ -4,7 +4,7 @@ import type { GitStatusEntry } from "@zwiim/sdk";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { statusLabel } from "./status";
 
 /**
@@ -20,6 +20,7 @@ export function CommitSheetBody({
   onMessage,
   excluded,
   onExcluded,
+  toReview,
   onCommitted,
   onSettled,
 }: {
@@ -31,6 +32,8 @@ export function CommitSheetBody({
   onMessage(message: string): void;
   excluded: ReadonlySet<string>;
   onExcluded(next: Set<string>): void;
+  /** Files with changes nobody kept or undid yet, and how many (0: the whole file). */
+  toReview: ReadonlyMap<string, number>;
   onCommitted(files: number): void;
   /** After any attempt: look at the repository again. */
   onSettled(): void;
@@ -108,7 +111,9 @@ export function CommitSheetBody({
                 {e.file.slice(e.file.lastIndexOf("/") + 1)}
                 <span className="text-muted-foreground ml-2">{e.file.slice(0, e.file.lastIndexOf("/") + 1)}</span>
               </span>
-              <span className="text-muted-foreground ml-auto shrink-0 text-xs">{s.label}</span>
+              <span className="text-muted-foreground ml-auto shrink-0 text-xs">
+                {toReview.has(e.file) ? (toReview.get(e.file) ? `${plural(toReview.get(e.file)!, "change", "changes")} to review` : "To review") : s.label}
+              </span>
             </label>
           );
         })}

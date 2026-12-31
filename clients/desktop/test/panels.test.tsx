@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPABILITIES, HostClient, HostController, ZwiimClientError, type WorkspaceInfo } from "@zwiim/sdk";
 import { HostProvider } from "@/lib/host-context";
@@ -7,6 +8,7 @@ import { fileIconId, folderIconId } from "@/lib/file-icons";
 import { fileIcon, FilesPanel, FileView } from "@/panels/FilesPanel";
 import { GitPanel, relativeTime, statusLabel } from "@/panels/GitPanel";
 import { LaneBand, laneColor, MAX_LANES } from "@/panels/git/lanes";
+import { decide } from "@/panels/editor/review/store";
 import { FakeTransport, hostHello, tick } from "./fakes";
 
 afterEach(cleanup);
@@ -87,6 +89,104 @@ describe("git panel", () => {
     expect(screen.getByRole("option", { name: "Uncommitted changes, 1 file" })).toBeTruthy();
     fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
     expect((screen.getByLabelText("Commit message") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("leaves out what is still to review for someone who reviews, until it is decided or ticked", async () => {
+    const t = new FakeTransport();
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    let left = [{ path: "a.txt", changes: 2, ...change }, { path: "b.txt", changes: 1, ...change }];
+    t.handlers["workspace.list"] = () => [W1];
+    t.handlers["review.list"] = () => ({ list_id: String(left.length), files: left, truncated: false });
+    t.handlers["review.keep"] = () => {
+      left = left.slice(0, 1);
+      return { put_back: "x" };
+    };
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }, { status: "M", file: "b.txt" }];
+    t.handlers["git.log"] = () => log();
+    const c = await mount(t, <GitPanel workspace={W1} />);
+    const open = () => fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 2 files" }));
+    const close = () => fireEvent.keyDown(screen.getByRole("dialog", { name: "Commit changes" }), { key: "Escape" });
+    const boxes = () => within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1) as HTMLInputElement[];
+    const ticked = () => boxes().map((b) => b.checked);
+    open();
+    // Nothing kept or undone here yet: only said.
+    expect(ticked()).toEqual([true, true]);
+    expect(screen.getByTestId("git-status").textContent).toContain("2 changes to review");
+    close();
+    await act(async () => void (await decide(c, "w1", "keep", { file: "b.txt" }, "the file")));
+    await tick();
+    open();
+    expect(ticked()).toEqual([false, true]);
+    fireEvent.click(boxes()[0]!);
+    close();
+    open();
+    expect(ticked()).toEqual([true, true]);
+    fireEvent.click(boxes()[0]!);
+    close();
+    left = [];
+    await act(async () => void (await decide(c, "w1", "keep", {}, "1 file")));
+    await tick();
+    open();
+    expect(ticked()).toEqual([true, true]);
+  });
+
+  it("leaves out what is still to review in the Editor before anything was decided, and while the form is open", async () => {
+    const t = new FakeTransport();
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    let left = [{ path: "a.txt", changes: 2, ...change }, { path: "b.txt", changes: 1, ...change }];
+    t.handlers["workspace.list"] = () => [W1];
+    t.handlers["review.list"] = () => ({ list_id: String(left.length), files: left, truncated: false });
+    t.handlers["review.keep"] = () => {
+      left = left.slice(0, 1);
+      return { put_back: "x" };
+    };
+    t.handlers["git.status"] = () => ["a.txt", "b.txt", "c.txt"].map((file) => ({ status: "M", file }));
+    t.handlers["git.log"] = () => log();
+    const c = await mount(t, <GitPanel workspace={W1} editor />);
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 3 files" }));
+    const ticked = () => (within(screen.getByTestId("git-status")).getAllByRole("checkbox").slice(1) as HTMLInputElement[]).map((b) => b.checked);
+    expect(ticked()).toEqual([false, false, true]);
+    await act(async () => void (await decide(c, "w1", "keep", { file: "b.txt" }, "the file")));
+    await tick();
+    expect(ticked()).toEqual([false, true, true]);
+    // The next commit leaves it out again.
+    t.handlers["git.commit"] = () => {
+      t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+      return { committed_files: 2 };
+    };
+    fireEvent.change(screen.getByLabelText("Commit message"), { target: { value: "some" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Commit/ }));
+    await tick();
+    expect(t.calls.find((x) => x.op === "git.commit")!.params).toMatchObject({ files: ["b.txt", "c.txt"] });
+    fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
+    expect(ticked()).toEqual([false]);
+  });
+
+  it("leaves out what is to review in a worktree switched to with the form open", async () => {
+    const t = new FakeTransport();
+    const w2 = { ...W1, workspace_id: "w2" };
+    const change = { change: "modified", additions: 1, deletions: 1, binary: false, too_large: false, untracked: false, yours: false };
+    t.handlers["workspace.list"] = () => [W1, w2];
+    t.handlers["review.list"] = () => ({ list_id: "1", files: [{ path: "a.txt", changes: 2, ...change }], truncated: false });
+    t.handlers["git.status"] = () => [{ status: "M", file: "a.txt" }];
+    t.handlers["git.log"] = () => log();
+    let go = (_: WorkspaceInfo) => {};
+    function Panel() {
+      const [workspace, setWorkspace] = useState<WorkspaceInfo>(w2);
+      go = setWorkspace;
+      return <GitPanel workspace={workspace} editor />;
+    }
+    await mount(t, <Panel />);
+    const to = async (w: WorkspaceInfo) => {
+      act(() => go(w));
+      await tick();
+    };
+    await to(W1);
+    const open = () => fireEvent.click(screen.getByRole("option", { name: "Uncommitted changes, 1 file" }));
+    open();
+    await to(w2);
+    open();
+    expect((within(screen.getByTestId("git-status")).getAllByRole("checkbox").at(-1) as HTMLInputElement).checked).toBe(false);
   });
 
   it("commits with ⌘↵ and keeps a draft when the sheet closes", async () => {

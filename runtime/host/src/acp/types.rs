@@ -355,6 +355,19 @@ pub enum AcpEvent {
         session_id: String,
         message: serde_json::Value,
     },
+    /// New text of an edit the agent is still writing (Claude Code: see
+    /// `claude_writing`). Live only: never in a snapshot or a transcript.
+    Writing {
+        tool_call_id: String,
+        /// The file, as the agent names it.
+        path: String,
+        /// The first of this edit: `append` starts the text.
+        start: bool,
+        /// With `start`: what the text replaces; `None` for a whole file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_text: Option<String>,
+        append: String,
+    },
     /// Agent initiated a tool call
     ToolCall {
         tool_call_id: String,

@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { Check, Undo2 } from "lucide-react";
 import type { DiffFile } from "@zwiim/sdk";
+import { fileIcon } from "@/components/FileIcon";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { LETTER, splitPath, totals } from "./scope";
@@ -22,7 +23,7 @@ export function Counts({ file }: { file: DiffFile }) {
 }
 
 /** "8 files +12 −3" and how many of them are viewed. */
-export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; viewed: number }) {
+export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; viewed: number | null }) {
   const sum = totals(files);
   return (
     <div className="text-muted-foreground flex h-7 shrink-0 items-center gap-2 px-3 text-xs" data-testid="diff-summary">
@@ -31,9 +32,11 @@ export function DiffSummary({ files, viewed }: { files: readonly DiffFile[]; vie
       </span>
       <span className="text-done font-mono">+{sum.additions}</span>
       <span className="text-destructive font-mono">−{sum.deletions}</span>
-      <span className="text-faint ml-auto tabular-nums">
-        {viewed} of {files.length} viewed
-      </span>
+      {viewed !== null && (
+        <span className="text-faint ml-auto tabular-nums">
+          {viewed} of {files.length} viewed
+        </span>
+      )}
     </div>
   );
 }
@@ -64,6 +67,8 @@ export function DiffList({
   onOpenFile,
   onDiscard,
   onViewed,
+  plain = false,
+  detail,
   showing = null,
 }: {
   files: readonly DiffFile[];
@@ -81,17 +86,21 @@ export function DiffList({
   onDiscard?(paths: string[], kind: "new" | "changed"): void;
   /** The Editor's list: a row's round button marks it viewed instead of picking it, and a deleted file opens too. */
   onViewed?(file: DiffFile, on: boolean): void;
+  /** Rows only open their file, a deleted one too: they are kept or undone elsewhere. They look like the Files list's: its icon first, the letter last. */
+  plain?: boolean;
+  /** Said of a file at the row's end, in place of its counts. */
+  detail?(file: DiffFile): string;
   /** The file open beside the list. */
   showing?: string | null;
 }) {
-  const toggle = (f: DiffFile) => (onViewed ? onViewed(f, !viewed(f)) : onSelect(f.path, !selected.has(f.path)));
+  const toggle = (f: DiffFile) => (plain ? undefined : onViewed ? onViewed(f, !viewed(f)) : onSelect(f.path, !selected.has(f.path)));
   // The row Tab comes back to: the last one focused, while it is listed.
   const [stop, setStop] = useState<string | null>(null);
   return (
     <div
       role="list"
       aria-label="Changed files"
-      aria-keyshortcuts="Space"
+      aria-keyshortcuts={plain ? undefined : "Space"}
       onKeyDown={(e) =>
         moveRows(e, (row) => {
           const path = row.closest<HTMLElement>("[data-path]")?.dataset.path;
@@ -109,7 +118,9 @@ export function DiffList({
         // A rename is undone at both ends: the new path goes, the old one comes back.
         const paths = [f.path, ...(f.old_path && uncommitted.has(f.old_path) ? [f.old_path] : [])];
         const { letter, label, className } = LETTER[f.change];
-        const gone = f.change === "deleted" && !onViewed;
+        const mark = <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)}>{letter}</span>;
+        const { icon: Icon } = fileIcon(name);
+        const gone = f.change === "deleted" && !onViewed && !plain;
         const picked = onViewed ? done : selected.has(f.path);
         const pick = onViewed
           ? { name: `Viewed: ${f.path}`, tip: done ? "Viewed (Space)" : "Mark viewed (Space)" }
@@ -119,7 +130,7 @@ export function DiffList({
             key={f.path}
             role="listitem"
             data-path={f.path}
-            className={cn("group hover:bg-muted flex h-7 items-center gap-1 pr-1 transition-colors", showing === f.path && "bg-accent")}
+            className={cn("group hover:bg-muted flex h-7 items-center gap-1 transition-colors", plain ? "pr-3" : "pr-1", showing === f.path && "bg-accent")}
           >
             <button
               type="button"
@@ -128,11 +139,11 @@ export function DiffList({
               onFocus={() => setStop(f.path)}
               className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2 pl-3 text-left text-ui outline-none focus-visible:ring-2 focus-visible:ring-inset"
               title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
-              aria-label={`${f.path}, ${label.toLowerCase()}${done ? ", viewed" : ""}${picked && !onViewed ? ", selected" : ""}. ${gone ? "Review" : "Open"}`}
+              aria-label={`${f.path}, ${label.toLowerCase()}${done ? ", viewed" : ""}${picked && !onViewed ? ", selected" : ""}${detail ? `, ${detail(f)}` : ""}. ${gone ? "Review" : "Open"}`}
               aria-current={showing === f.path || undefined}
               onClick={() => (gone ? onReview(f.path) : onOpenFile(f.path))}
             >
-              <span className={cn("w-3 shrink-0 text-center font-mono text-2xs font-semibold", className)}>{letter}</span>
+              {plain ? <Icon className="size-4 shrink-0" aria-hidden /> : mark}
               <span className={cn("max-w-[60%] shrink-0 truncate", f.change === "deleted" && "line-through", done && "opacity-55")}>
                 {name}
               </span>
@@ -141,9 +152,10 @@ export function DiffList({
                 {f.old_path && " · renamed"}
               </span>
               {/* On hover, Discard takes the counts' place. */}
-              <span className={cn(kind && "group-hover:hidden")}>
-                <Counts file={f} />
+              <span className={cn("shrink-0 whitespace-nowrap", kind && "group-hover:hidden")}>
+                {detail ? <span className="text-muted-foreground text-xs tabular-nums">{detail(f)}</span> : <Counts file={f} />}
               </span>
+              {plain && mark}
             </button>
             {kind && (
               <span className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
@@ -160,7 +172,7 @@ export function DiffList({
                 </Tooltip>
               </span>
             )}
-            <Tooltip content={pick.tip}>
+            {!plain && <Tooltip content={pick.tip}>
               {/* A 24px target around the 16px circle, so a near miss never opens the file. */}
               <button
                 type="button"
@@ -179,7 +191,7 @@ export function DiffList({
                   <Check className="size-2.5" strokeWidth={3} />
                 </span>
               </button>
-            </Tooltip>
+            </Tooltip>}
           </div>
         );
       })}

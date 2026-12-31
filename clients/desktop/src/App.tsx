@@ -41,6 +41,7 @@ import { draggedFile } from "@/lib/file-drag";
 import { errorMessage, HostProvider, RemoteHostContext, useController, useHost, useOnline } from "@/lib/host-context";
 import {
   connectionMode,
+  type ExplorerSection,
   editorLayout,
   hostChoice,
   inEditor,
@@ -69,12 +70,12 @@ import {
 } from "@/lib/prefs";
 import { connectRemote } from "@/lib/remote";
 import { LocalPairRequests, PairRequestPrompt } from "@/panels/PairRequestPrompt";
-import { CENTER_MIN, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
+import { CENTER_MIN, CHAT_BESIDE, EDITOR_CHAT, EDITOR_RAIL, editorMode, EXPLORER, PANEL, panelRoom, SIDEBAR, shellMode, useWindowWidth, type PanelMode, type SideMode } from "@/lib/shell";
 import { needingYou, nextNeedingYou } from "@/lib/jump";
 import { hint, runCommand, shortcut, ShortcutsOn, useShortcut } from "@/lib/shortcuts";
 import { Kbd } from "@/components/ui/kbd";
 import { basename } from "@/lib/diff";
-import { cn } from "@/lib/utils";
+import { cn, plural } from "@/lib/utils";
 import { ConnectionStatus, type RemoteLink } from "@/panels/ConnectionStatus";
 import { AutomationsRow } from "@/panels/automations/AutomationsRow";
 import { AutomationsView } from "@/panels/automations/AutomationsView";
@@ -111,7 +112,7 @@ import { TerminalElsewhere, TerminalPanel, type TerminalPlace } from "@/panels/T
 import { TerminalActionsContext, webAddress, type TerminalActions } from "@/panels/terminal/actions";
 import { AgentTerminalsContext, useAgentTerminalsState } from "@/panels/AgentTerminal";
 import { UpdateCard, useUpdates } from "@/panels/UpdateCard";
-import { BROWSER_TAB, CenterTabs, docKey, TERMINAL_TAB, type OpenDoc } from "@/panels/center/tabs";
+import { BROWSER_TAB, CenterTabs, docKey, GIT_TAB, PAGE_NAMES, TERMINAL_TAB, type OpenDoc, type PageTab } from "@/panels/center/tabs";
 import { ChatAnnouncements } from "@/panels/chats/ChatAnnouncements";
 import { ChatList } from "@/panels/chats/ChatList";
 import { ChatsCenter } from "@/panels/chats/ChatsCenter";
@@ -121,15 +122,20 @@ import { focusArea, nextArea } from "@/panels/editor/areas";
 import { ChatHead } from "@/panels/editor/ChatHead";
 import { ColumnEdge } from "@/panels/editor/ColumnEdge";
 import { editedFile, useChangedOnDisk, useFollow } from "@/panels/editor/drive/follow";
+import { useReview } from "@/panels/editor/review/store";
 import { ChangedPlace, FollowButton } from "@/panels/editor/drive/FollowButton";
 import { moveRequests, useEditRequest } from "@/panels/editor/drive/requests";
 import { besides, proposedFiles } from "@/panels/editor/drive/proposal";
 import { isAsking, useIsAsking } from "@/panels/editor/drive/selection";
+import { EditorGit } from "@/panels/editor/EditorGit";
 import { EditorRail, type Tool } from "@/panels/editor/EditorRail";
+import { EditorStatus } from "@/panels/editor/EditorStatus";
 import { EditorTabs } from "@/panels/editor/EditorTabs";
+import { EditorTitle } from "@/panels/editor/EditorTitle";
 import { EditorTerminal, useHasTerminal } from "@/panels/editor/EditorTerminal";
 import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
 import { useDocHistory } from "@/panels/editor/history";
+import { SessionPicker } from "@/panels/editor/SessionPicker";
 import { SwitchView } from "@/panels/editor/SwitchView";
 
 const LOCAL: HostChoice = { kind: "local" };
@@ -333,6 +339,7 @@ export function App({ bridge, bootOptions }: { bridge: NativeBridge; bootOptions
 }
 
 type Tab = "files" | "diff" | "git" | "browser";
+const NO_PAGES: readonly PageTab[] = [];
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "files", label: "Files" },
@@ -475,7 +482,6 @@ export function Workbench({
   /** The panel's Diff tab asked for, open (the palette's review suggestion); a new `n` shows it again. */
   const [showReview, setShowReview] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The panel's Git tab asked for, open (from the Editor, which has none); a new `n` shows it again. */
-  const [showGit, setShowGit] = useState<{ workspaceId: string; n: number } | null>(null);
   /** The open file showing in the middle; null shows the session. */
   const [activeDoc, setActiveDoc] = useState<string | null>(null);
   /** Open files with typing not yet saved; closing one asks first. */
@@ -543,7 +549,6 @@ export function Workbench({
     setReveal(kept);
     setShowChange(kept);
     setShowReview(kept);
-    setShowGit(kept);
   }, [workspaceId]);
   // A removed worktree has no checkout: only its sessions' history remains.
   const removed = workspace?.removed ?? false;
@@ -566,7 +571,7 @@ export function Workbench({
   const editor = editorMode({ window: windowWidth, ...editorSize });
   const beside = inEditorView && editor.chat === "side";
   /** What the Explorer shows, and whether it is open as a drawer (in a window with no column for it). */
-  const [tool, setTool] = useState<Tool>("changes");
+  const [tool, setTool] = useState<Tool>("explorer");
   const [explorerDrawer, setExplorerDrawer] = useState(false);
   useEffect(() => setExplorerDrawer(false), [workspaceId, editing, editor.explorer]);
   const explorerDocked = editor.explorer === "docked";
@@ -577,6 +582,26 @@ export function Workbench({
     if (on) setSideDrawer(false);
   }
   const [searchAsk, setSearchAsk] = useState(0);
+  /** Where the open file says how it stands, in the Editor's last row. */
+  const [statusSlot, setStatusSlot] = useState<HTMLElement | null>(null);
+  /** The worktree whose terminal bar was asked for while it has no terminal. */
+  const [terminalAsked, setTerminalAsked] = useState<string | null>(null);
+  /** One of the Explorer's lists asked for: it unfolds and takes the focus. A new `n` asks again. */
+  const [sectionAsk, setSectionAsk] = useState<{ section: ExplorerSection; n: number } | null>(null);
+  const foldSection = (section: ExplorerSection, on: boolean) =>
+    setEditorSize((l) => (l.folded[section] === on ? l : { ...l, folded: { ...l.folded, [section]: on } }));
+  function openSection(section: ExplorerSection) {
+    setTool("explorer");
+    foldSection(section, false);
+    showExplorer(true);
+    setSectionAsk((a) => ({ section, n: (a?.n ?? 0) + 1 }));
+  }
+  /** Its key: goes to the list, or, already in it, folds the Explorer. */
+  function goToSection(section: ExplorerSection) {
+    const at = document.activeElement?.closest<HTMLElement>("[data-explorer-section]")?.dataset.explorerSection;
+    if (explorerShown && at === section) return showExplorer(false);
+    openSection(section);
+  }
   /** Show a tool in the Explorer; the one that shows already folds it. */
   function showTool(t: Tool) {
     if (explorerShown && tool === t) return showExplorer(false);
@@ -584,8 +609,8 @@ export function Workbench({
     showExplorer(true);
   }
   const canSearch = useHost((s) => hasCapability(s.connection.compat, "files.search"));
-  useShortcut("show-files", () => showTool("files"), editing);
-  useShortcut("show-review", () => showTool("changes"), editing);
+  useShortcut("show-files", () => goToSection("files"), editing);
+  useShortcut("show-review", () => goToSection("changes"), editing);
   useShortcut(
     "search-files",
     () => {
@@ -595,25 +620,22 @@ export function Workbench({
     },
     editing && canSearch,
   );
-  // The Git graph is the Chat view's: the key goes there.
-  useShortcut(
-    "show-git",
-    () => {
-      setEditing(false, "key");
-      setShowGit((g) => ({ workspaceId: workspaceId!, n: (g?.n ?? 0) + 1 }));
-    },
-    editing,
-  );
   /** Changed files not marked viewed, for the rail. */
   const [unviewed, setUnviewed] = useState<number | null>(null);
   /** The conversation is open over the code (it has no column beside it). */
   const [convoOpen, setConvoOpen] = useState(false);
   const composerNext = useRef(false);
-  /** Gives the conversation its column beside the code, or takes it away; focus goes to the composer, which never goes. */
+  /**
+   * Gives the conversation its column beside the code, or takes it away. Focus stays on the title row's button; from anywhere
+   * else it goes to the composer, which never goes.
+   */
   function showChatBeside(on: boolean) {
     setEditorSize((l) => ({ ...l, chatHidden: !on }));
-    composerNext.current = true;
+    composerNext.current = !document.activeElement?.closest('[data-editor-area="title"]');
   }
+  /** There is room for that column, shown or not. */
+  const canBeside = windowWidth >= CHAT_BESIDE;
+  useShortcut("toggle-panel", () => (canBeside ? showChatBeside(!beside) : setConvoOpen((open) => !open)), editing);
   useLayoutEffect(() => {
     if (!composerNext.current) return;
     composerNext.current = false;
@@ -640,7 +662,6 @@ export function Workbench({
     setReveal(null);
     setShowChange(null);
     setShowReview(null);
-    setShowGit(null);
     setBrowserAsk(null);
     setSideDrawer(false);
     setPanelDrawer(false);
@@ -656,7 +677,8 @@ export function Workbench({
     if (!how) return;
     const at = document.activeElement;
     if (how === "key" && at && center.current?.contains(at) && at.closest('[data-active="true"]')) return;
-    document.querySelector<HTMLElement>("[data-view-switch]")?.focus();
+    const to = document.querySelector<HTMLElement>("[data-view-switch]");
+    (to?.querySelector<HTMLElement>('[aria-checked="true"]') ?? to)?.focus();
   }, [editing]);
   // Nothing open: the task composer starts in a repository's new worktree (a Host with worktrees only).
   const homeRepo = publishable
@@ -684,34 +706,38 @@ export function Workbench({
   const shownDocs = workspace && !readOnly ? docs.filter((d) => d.workspaceId === workspaceId) : [];
   /** Each worktree's file last shown in its Editor, where a file shows whenever one is open. */
   const editorDoc = useRef<Record<string, string>>({});
-  /** The worktrees whose Editor has the browser open as a tab. */
-  const [browserTabs, setBrowserTabs] = useState<ReadonlySet<string>>(() => new Set());
-  const browserTab = inEditorView && browserTabs.has(workspace.workspace_id);
-  /** The code area shows the browser. */
-  const showingBrowser = browserTab && activeDoc === BROWSER_TAB;
-  function openBrowserTab() {
+  /** The browser and Git, where a worktree's Editor has them open as tabs. */
+  const [pageTabs, setPageTabs] = useState<Readonly<Record<string, readonly PageTab[]>>>({});
+  const pages = (inEditorView && pageTabs[workspace.workspace_id]) || NO_PAGES;
+  /** The one the code area shows, in place of a file. */
+  const page = pages.find((p) => p === activeDoc) ?? null;
+  const showingBrowser = page === BROWSER_TAB;
+  function openPage(tab: PageTab) {
     if (!workspaceId) return;
-    setBrowserTabs((all) => (all.has(workspaceId) ? all : new Set([...all, workspaceId])));
-    setActiveDoc(BROWSER_TAB);
+    setPageTabs((all) => (all[workspaceId]?.includes(tab) ? all : { ...all, [workspaceId]: [...(all[workspaceId] ?? []), tab] }));
+    setActiveDoc(tab);
   }
+  const openBrowserTab = () => openPage(BROWSER_TAB);
+  const openGitTab = () => openPage(GIT_TAB);
   useShortcut("show-browser", openBrowserTab, editing);
+  useShortcut("show-git", openGitTab, editing);
   /** A page opened by an agent waits to be looked at. */
   const [browserDot, setBrowserDot] = useState(false);
   const canBrowse = useHost((s) => hasCapability(s.connection.compat, "browser"));
   const docAt = (key: string | null | undefined) => (key ? shownDocs.find((d) => docKey(d) === key) : undefined);
   const current =
-    docAt(activeDoc) ?? (inEditorView && !showingBrowser ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
+    docAt(activeDoc) ?? (inEditorView && !page ? (docAt(editorDoc.current[workspace.workspace_id]) ?? shownDocs.at(-1)) : undefined) ?? null;
   /** The tab showing in the code area. */
-  const currentKey = showingBrowser ? BROWSER_TAB : current && docKey(current);
+  const currentKey = page ?? (current && docKey(current));
   useEffect(() => {
-    if (inEditorView && workspaceId && currentKey && !showingBrowser) editorDoc.current[workspaceId] = currentKey;
-  }, [inEditorView, workspaceId, currentKey, showingBrowser]);
+    if (inEditorView && workspaceId && currentKey && !page) editorDoc.current[workspaceId] = currentKey;
+  }, [inEditorView, workspaceId, currentKey, page]);
   // The conversation over the code makes way for what is asked for there.
   useEffect(() => setConvoOpen(false), [workspaceId, inEditorView, beside, currentKey, current?.at?.n]);
   const seen = useDocHistory(
     inEditorView ? workspaceId : null,
     currentKey,
-    (key) => (key === BROWSER_TAB ? browserTab : !!docAt(key)),
+    (key) => pages.some((p) => p === key) || !!docAt(key),
     setActiveDoc,
   );
   // A terminal's link opened a page: in the Editor its tab comes forward.
@@ -820,8 +846,8 @@ export function Workbench({
   const opens = useRef(0);
   /** Open a file from the Editor: in its changes or at a line, when asked. A drawer it was picked in is done with. */
   function openInEditor(path: string, from: OpenFrom = {}, byHand = true) {
-    const { diff, view, line } = from;
-    const key = openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, n: ++opens.current } : undefined });
+    const { diff, view, line, change } = from;
+    const key = openDoc({ workspaceId: workspaceId!, path, diff, at: view || line ? { view, line, change, n: ++opens.current } : undefined });
     if (!explorerDrawer || !byHand) return key;
     center.current?.focus();
     setExplorerDrawer(false);
@@ -847,10 +873,12 @@ export function Workbench({
     const agent = sessionId && workspaceId ? s.sessionsByWorkspace[workspaceId]?.find((x) => x.session_id === sessionId)?.agent : null;
     return s.agents?.find((a) => a.agent === agent)?.name ?? "the agent";
   });
+  const review = useReview(editing ? workspaceId : null);
+  const toReview = review?.files?.length ?? 0;
   const asking = useIsAsking(workspaceId);
   const edit = useEditRequest(controller, workspaceId ?? "", current?.path ?? "");
   const followHeld =
-    showingBrowser || asking || !!pending || edit?.state === "done" || (!!currentKey && unsaved.has(currentKey));
+    !!page || asking || !!pending || (!review && edit?.state === "done") || (!!currentKey && unsaved.has(currentKey));
   /** The Editor goes to a file unasked: focus stays where it is, unless it was in the code that goes. */
   function goByItself(path: string, from: OpenFrom = {}) {
     const inCode = !!document.activeElement?.closest('[data-editor-area="code"] [data-file-body]');
@@ -907,7 +935,7 @@ export function Workbench({
   useEffect(() => {
     if (!pending || !toChange.length || shownFor.current === pending.request_id) return;
     shownFor.current = pending.request_id;
-    const busy = showingBrowser || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
+    const busy = page || (currentKey && unsaved.has(currentKey)) || isAsking(workspaceId!);
     if (!busy && !(current && toChange.includes(current.path))) goByItself(toChange[0]!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending]);
@@ -956,9 +984,9 @@ export function Workbench({
 
   function closeDoc(key: string) {
     if (key === TERMINAL_TAB) return workspaceId && placeTerminal(workspaceId, "dock");
-    if (key === BROWSER_TAB) {
-      setBrowserTabs((all) => new Set([...all].filter((id) => id !== workspaceId)));
-      return setActiveDoc((k) => (k === BROWSER_TAB ? null : k));
+    if (workspaceId && pages.some((p) => p === key)) {
+      setPageTabs((all) => ({ ...all, [workspaceId]: pages.filter((p) => p !== key) }));
+      return setActiveDoc((k) => (k === key ? null : k));
     }
     if (unsaved.has(key)) setClosing(key);
     else dropDoc(key);
@@ -1100,7 +1128,7 @@ export function Workbench({
 
   // Under 860 the sidebar has no rail: a ☰ at the start of the center's bar opens it.
   const sidebarMode: SideMode = editing ? "overlay" : mode.sidebar;
-  // The Editor's rail opens the worktrees itself.
+  // The Editor's title row opens the worktrees itself.
   const menu = !editing && sidebarMode === "overlay" && (
     <Button
       className="text-muted-foreground my-auto shrink-0"
@@ -1146,7 +1174,9 @@ export function Workbench({
   }
 
   const view = (
-    <div className="relative flex h-full">
+    // In the Editor its title row and its status stand over and under every part, in the room left for them here: nothing is
+    // mounted again for them.
+    <div className={cn("relative flex h-full", editing && "pt-10 pb-6")}>
       <SidebarFrame
         layout={sideLayout}
         onLayout={setSideLayout}
@@ -1338,8 +1368,7 @@ export function Workbench({
             workspace && !readOnly && workspace.is_git_repo
               ? () => {
                   if (!editing) return setShowReview((r) => ({ workspaceId: workspace.workspace_id, n: (r?.n ?? 0) + 1 }));
-                  setTool("changes");
-                  showExplorer(true);
+                  openSection("changes");
                 }
               : undefined
           }
@@ -1424,11 +1453,30 @@ export function Workbench({
         </div>
       )}
       {editing && (
+        <EditorTitle
+          workspace={workspace}
+          panels={{
+            explorer: explorerShown,
+            terminal: hasTerminal ? !panelSize.terminalCollapsed : terminalAsked === workspaceId,
+            conversation: canBeside ? beside : null,
+          }}
+          onPanel={(panel) => {
+            if (panel === "explorer") return showExplorer(!explorerShown);
+            if (panel === "terminal") return void runCommand("toggle-terminal");
+            showChatBeside(!beside);
+          }}
+          onWorktrees={() => openSideDrawer(true)}
+          onGoTo={() => runCommand("open-file")}
+          onChat={() => setEditing(false)}
+        />
+      )}
+      {editing && (
         <EditorRail
           tool={tool}
           explorerShown={explorerShown}
           search={canSearch}
           unviewed={unviewed}
+          toReview={review && toReview}
           onTool={(t, how) => {
             if (how === "press") return showTool(t);
             if (!explorerDocked) return;
@@ -1436,10 +1484,8 @@ export function Workbench({
             showExplorer(true);
           }}
           browserDot={browserDot}
-          terminalShown={hasTerminal && !panelSize.terminalCollapsed}
-          onWorktrees={() => openSideDrawer(true)}
+          onGit={workspace.is_git_repo ? openGitTab : undefined}
           onBrowser={canBrowse ? openBrowserTab : undefined}
-          onTerminal={() => runCommand("toggle-terminal")}
           onShortcuts={() => runCommand("shortcut-sheet")}
           onSettings={() => setSettings({ tab: "general" })}
         />
@@ -1455,10 +1501,14 @@ export function Workbench({
           maxWidth={explorerMax}
           onWidth={(explorer) => setEditorSize((l) => ({ ...l, explorer }))}
           searchAsk={searchAsk}
+          folded={editorSize.folded}
+          onFold={foldSection}
+          ask={sectionAsk}
           showing={current}
           reveal={reveal?.workspaceId === workspace.workspace_id ? reveal : null}
           onOpen={openInEditor}
           onUnviewed={setUnviewed}
+          review={review}
           onAddToChat={chatFor(workspace.workspace_id) ? (path) => addToChat(workspace.workspace_id, fileBlock(path)) : undefined}
           onMoved={(from, to) => moveDocs(workspace.workspace_id, from, to)}
           onClose={() => setExplorerDrawer(false)}
@@ -1535,12 +1585,12 @@ export function Workbench({
                 style={inEditorView ? editorGrid(beside ? editor.chatWidth : null) : undefined}
                 data-testid="center-layout"
               >
-              {inEditorView && <h1 className="sr-only">{showingBrowser ? "Browser" : current ? basename(current.path) : EDITOR_LABEL}</h1>}
+              {inEditorView && <h1 className="sr-only">{page ? PAGE_NAMES[page] : current ? basename(current.path) : EDITOR_LABEL}</h1>}
               {inEditorView ? (
                 <EditorTabs
                   docs={shownDocs}
                   active={currentKey}
-                  browser={browserTab}
+                  pages={pages}
                   history={seen}
                   unsaved={unsaved}
                   onSelect={setActiveDoc}
@@ -1554,7 +1604,6 @@ export function Workbench({
                         />
                       )}
                       {working && <FollowButton agent={agentName} on={following} onChange={setFollowing} />}
-                      {!beside && <SwitchView to="chat" onClick={() => setEditing(false)} />}
                     </>
                   }
                   shortcuts={editing}
@@ -1583,7 +1632,7 @@ export function Workbench({
                               : openPanelDrawer(true)
                           }
                         />
-                        <SwitchView to="editor" className="ml-1" onClick={() => setEditing(true)} />
+                        <SwitchView className="ml-1" onClick={() => setEditing(true)} />
                       </>
                     ) : null
                   }
@@ -1595,10 +1644,7 @@ export function Workbench({
                 <ChatHead
                   workspaceId={workspaceId}
                   sessionId={sessionId}
-                  place="beside"
                   onSelectSession={selectSession}
-                  onHide={() => showChatBeside(false)}
-                  onBackToChat={() => setEditing(false)}
                 />
               )}
               {beside && (
@@ -1673,18 +1719,9 @@ export function Workbench({
                             ? {
                                 open: convoOpen,
                                 onOpen: setConvoOpen,
-                                onShowBeside:
-                                  editorMode({ window: windowWidth, ...editorSize, chatHidden: false }).chat === "side"
-                                    ? () => showChatBeside(true)
-                                    : undefined,
-                                head: (
-                                  <ChatHead
-                                    workspaceId={workspaceId}
-                                    sessionId={sessionId}
-                                    place="overlay"
-                                    onSelectSession={selectSession}
-                                    onHide={() => setConvoOpen(false)}
-                                  />
+                                onShowBeside: canBeside ? () => showChatBeside(true) : undefined,
+                                sessions: (
+                                  <SessionPicker workspaceId={workspaceId} sessionId={sessionId} side="top" plus={false} className="max-w-52 @max-[760px]/row:max-w-36" onSelect={selectSession} />
                                 ),
                               }
                             : null
@@ -1725,12 +1762,14 @@ export function Workbench({
                         active={current === d}
                         code={inEditorView}
                         follow={editing && following && working}
+                        statusSlot={statusSlot}
                         onDirty={onDirty}
-                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onProposal: setDrawnProposal, showAsked } : null}
+                        driveTo={editing && d.workspaceId === workspaceId ? { sessionId, agent: agentName, onAsked: () => setConvoOpen(!beside), onOpen: (path) => goByItself(path), onReview: (path, change) => openInEditor(path, { view: "changes", change }), onProposal: setDrawnProposal, showAsked } : null}
                         onReveal={(path) => {
                           setReveal((r) => ({ workspaceId: d.workspaceId, path, n: (r?.n ?? 0) + 1 }));
                           if (!editing) return;
-                          setTool("files");
+                          setTool("explorer");
+                          foldSection("files", false);
                           showExplorer(true);
                         }}
                         onAddToChat={
@@ -1740,7 +1779,7 @@ export function Workbench({
                     </TabPane>
                   );
                 })}
-                {browserTab && (
+                {pages.includes(BROWSER_TAB) && (
                   <TabPane active={showingBrowser} area="code" onPress={() => setConvoOpen(false)}>
                     <BrowserPanel
                       workspaceId={workspaceId}
@@ -1750,6 +1789,11 @@ export function Workbench({
                     />
                   </TabPane>
                 )}
+                {pages.includes(GIT_TAB) && (
+                  <TabPane active={page === GIT_TAB} area="code" dim={reconnecting} onPress={() => setConvoOpen(false)}>
+                    <EditorGit key={workspaceId} workspace={workspace!} active={page === GIT_TAB && editing} onOpenFile={(path) => openInEditor(path)} />
+                  </TabPane>
+                )}
                 {inEditorView && (
                   <EditorTerminal
                     key={`terminal-${workspaceId}`}
@@ -1757,6 +1801,9 @@ export function Workbench({
                     hidden={agentTerminals.ids}
                     remote={remote}
                     layout={panelSize}
+                    asked={terminalAsked === workspaceId}
+                    onAsked={(on) => setTerminalAsked(on ? workspaceId : null)}
+                    onUse={() => setConvoOpen(false)}
                     shortcuts={editing}
                     onLayout={setPanelSize}
                   />
@@ -1772,8 +1819,15 @@ export function Workbench({
                   >
                     <EmptyState
                       icon={<Code />}
-                      title="No file open"
-                      body={`Pick one from the list, or press ${hint("open-file")}.`}
+                      title={toReview ? `${plural(toReview, "file", "files")} to review` : "No file open"}
+                      body={toReview ? "Keep or undo what the agent changed." : `Pick one from the list, or press ${hint("open-file")}.`}
+                      actions={
+                        toReview > 0 && (
+                          <Button size="sm" onClick={() => openInEditor(review!.files![0]!.path, { view: "changes" })}>
+                            Start with {basename(review!.files![0]!.path)}
+                          </Button>
+                        )
+                      }
                     />
                   </div>
                 )}
@@ -1829,6 +1883,9 @@ export function Workbench({
           </ShortcutsOn.Provider>
         </div>
       </main>
+      {editing && (
+        <EditorStatus branch={workspace.branch} onGit={workspace.is_git_repo ? openGitTab : undefined} slot={setStatusSlot} />
+      )}
       {workspace && !readOnly && (
         // Mounted but parked in the Editor, whose own parts stand in for it: its lists and open terminals keep their state.
         <div
@@ -1855,7 +1912,6 @@ export function Workbench({
             reveal={!inEditorView && reveal?.workspaceId === workspace.workspace_id ? reveal : null}
             showChange={showChange?.workspaceId === workspace.workspace_id ? showChange : null}
             showReview={showReview?.workspaceId === workspace.workspace_id ? showReview : null}
-            showGit={showGit?.workspaceId === workspace.workspace_id ? showGit : null}
             wide={browserWide}
             onWide={setBrowserWide}
             layout={panelSize}
@@ -1920,7 +1976,6 @@ function WorkspacePanel({
   reveal: revealAt,
   showChange = null,
   showReview = null,
-  showGit = null,
   wide,
   onWide,
   layout,
@@ -1957,8 +2012,6 @@ function WorkspacePanel({
   showChange?: { path: string; n: number } | null;
   /** The Diff tab to show, open; a new `n` shows it again. */
   showReview?: { n: number } | null;
-  /** The Git tab to show, open; a new `n` shows it again. */
-  showGit?: { n: number } | null;
   /** The browser fills the window beside a narrow chat (Expand). */
   wide: boolean;
   onWide(wide: boolean): void;
@@ -2070,10 +2123,6 @@ function WorkspacePanel({
   };
   useSignal(showReview, () => {
     setTab("diff");
-    latestSetShown.current(true);
-  });
-  useSignal(showGit, () => {
-    setTab("git");
     latestSetShown.current(true);
   });
   useSignal(showChange, (c) => reviewChange(c.path));
@@ -2190,7 +2239,7 @@ function WorkspacePanel({
             )}
           </button>
         ))}
-        {!parked && <SwitchView to="editor" className="mr-1 ml-auto self-center" onClick={onEditor} />}
+        {!parked && <SwitchView className="mr-1 ml-auto self-center" onClick={onEditor} />}
         <Button
           className={cn("-mr-1.5 -ml-3 self-center", parked && "ml-auto")}
           size="icon-sm"
@@ -2485,12 +2534,17 @@ function TabPane({
         onPress?.();
         onUse?.(e.target as Element);
       }}
-      onWheel={onUse && ((e) => onUse(e.target as Element))}
-      onKeyDown={
-        (onEscape || onUse) &&
+      // On the way down: the code keeps the scrolls and keys it uses to itself.
+      onWheelCapture={onUse && ((e) => onUse(e.target as Element))}
+      onKeyDownCapture={
+        onUse &&
         ((e) => {
-          if (!e.metaKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) onUse?.(e.target as Element);
-          if (!onEscape) return;
+          if (!e.metaKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) onUse(e.target as Element);
+        })
+      }
+      onKeyDown={
+        onEscape &&
+        ((e) => {
           if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && onEscape(e.target as Element))
             e.preventDefault();
         })
@@ -2511,20 +2565,20 @@ function TabPane({
 }
 
 /**
- * The Editor's grid: the files' bar over the code, and the conversation beside them at `chat` pixels, or (null) only its
- * composer docked under the code.
+ * The Editor's grid: the files' bar, the code and its terminals, and the conversation beside them at `chat` pixels, or (null)
+ * only its composer docked under them all: it stays at the foot of the window whatever opens above it.
  */
 function editorGrid(chat: number | null): React.CSSProperties {
   return chat === null
     ? {
-        gridTemplateAreas: '"bar" "strip" "code" "chat" "term"',
+        gridTemplateAreas: '"bar" "strip" "code" "term" "chat"',
         gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto auto",
+        gridTemplateRows: "2.25rem auto minmax(0, 1fr) auto auto",
       }
     : {
         gridTemplateAreas: '"bar head" "strip strip" "code chat" "term chat"',
         gridTemplateColumns: `minmax(0, 1fr) ${chat}px`,
-        gridTemplateRows: "2.75rem auto minmax(0, 1fr) auto",
+        gridTemplateRows: "2.25rem auto minmax(0, 1fr) auto",
       };
 }
 

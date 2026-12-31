@@ -700,17 +700,21 @@ pub fn pi_select_option_id(outcome: &QuestionOutcome, ask: &PiSelectAsk) -> Opti
 /// block until the user answers it. The consent IS the next dialog, so gating it
 /// behind a generic "run this tool?" card asks the user to approve being asked.
 pub fn is_zwiim_ask_tool_name(name: &str) -> bool {
+    is_zwiim_tool_name(name, "ask_user_question")
+}
+
+/// Whether `name` is all a host's name for Zwiim's own `tool`, in any of the
+/// ways hosts write one.
+pub fn is_zwiim_tool_name(name: &str, tool: &str) -> bool {
     let normalized = name
         .trim()
         .to_ascii_lowercase()
         .replace(['-', ' ', '.', '/', ':'], "_");
-    matches!(
-        normalized.as_str(),
-        "mcp__zwiim_mcp__ask_user_question"
-            | "zwiim_mcp_ask_user_question"
-            | "zwiim_mcp__ask_user_question"
-            | "mcp_zwiim_mcp_ask_user_question"
-    )
+    ["mcp__zwiim_mcp__", "zwiim_mcp_", "zwiim_mcp__", "mcp_zwiim_mcp_"]
+        .iter()
+        .any(|server| normalized.strip_prefix(server) == Some(tool))
+        // Gemini: `<tool> (zwiim-mcp MCP Server)`.
+        || normalized.strip_prefix(tool) == Some("_(zwiim_mcp_mcp_server)")
 }
 
 /// Serialize a resolved [`QuestionOutcome`] into grok's `AskUserQuestionExtResponse`

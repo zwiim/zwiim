@@ -1161,7 +1161,35 @@ use serde::{Deserialize, Serialize};
 /// register for the repository (after `git worktree repair`) is left, and so
 /// is the repository's own folder and any worktree row at or inside it.
 /// Older clients ignore the field.
-pub const PROTOCOL_REVISION: u32 = 74;
+///
+/// 75 (review what agents changed): the Host remembers, per Git workspace,
+/// the files as the person last kept them. What differs on disk is to
+/// review, whichever tool or agent wrote it; what a client writes, and what
+/// changes while no agent works, is not. `review.list {workspace_id}` names
+/// the files, `review.file {workspace_id, file}` one file's changes with the
+/// ids of both sides. `review.keep` and `review.undo {workspace_id, file?,
+/// change?, seen?, list_id?}` decide on everything, a file or one change, and answer
+/// with a `put_back` that `review.put_back` takes while it is the last.
+/// `review_moved` when a side is not the one `seen` names, or the list not
+/// the one `list_id` does; undoing everything
+/// is `workspace_busy` while an agent works. Each decision sends
+/// `workspace.diff_changed`. It starts with a workspace's next turn. Capability
+/// `workspace.review`.
+/// `agent.writing {tool_call_id, path, start, old_text, append}` carries the
+/// text of an edit while the agent still writes it, where the agent sends it
+/// (Claude Code): `start` begins it, `old_text` is what it replaces, null for
+/// a whole file. A preview only: it is in no snapshot, and a client that
+/// missed the start skips the rest. Older clients ignore it.
+///
+/// 76 (why an agent changed it): with the setting `review.explain_changes` on
+/// (unset is off), agents say what each of their changes does and why, once at
+/// the end of a turn that changed files. `review.file` gains `reasons`, one
+/// for each of `changes` or null, and empty while the setting is off: `{agent, what, why,
+/// instead_of, look_at, edited}`, the last true when the change was edited
+/// after. They are the agent's words and decide nothing. New ones send
+/// `workspace.diff_changed`. The call that brings them is in no session event,
+/// snapshot or history. Capability `workspace.review_reasons`.
+pub const PROTOCOL_REVISION: u32 = 76;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1252,6 +1280,8 @@ pub const CAPABILITIES: &[&str] = &[
     "session.free",
     "session.native_modes",
     "workspace.restore_worktree",
+    "workspace.review",
+    "workspace.review_reasons",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1833,6 +1863,13 @@ mod tests {
         assert!(CAPABILITIES.contains(&"session.transcript_remove"));
         // `pending_transcript`, `forked_from.worktree` and the op itself.
         const _: () = assert!(PROTOCOL_REVISION >= 30);
+    }
+
+    #[test]
+    fn compat_advertises_workspace_review() {
+        assert!(CAPABILITIES.contains(&"workspace.review"));
+        assert!(CAPABILITIES.contains(&"workspace.review_reasons"));
+        const _: () = assert!(PROTOCOL_REVISION >= 76);
     }
 
     #[test]

@@ -172,7 +172,7 @@ describe("approval card place", () => {
     expect(screen.getByTestId("transcript").contains(request)).toBe(false);
     // In the composer's column, right above the box.
     const composer = screen.getByTestId("composer");
-    expect(composer.parentElement!.contains(request)).toBe(true);
+    expect(composer.parentElement!.parentElement!.contains(request)).toBe(true);
     expect(request.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     controller.dispose();
   });

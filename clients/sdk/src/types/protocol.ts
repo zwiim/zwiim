@@ -67,6 +67,8 @@ export type HostErrorCode =
   | "file_too_large_for_remote"
   /** `session.revert`: the turn has no saved state that is certainly its own. */
   | "checkpoint_unavailable"
+  /** `review.*`: the file is not as it was when it was read, or the decision to put back is not the last. */
+  | "review_moved"
   /** `session.fork`: this turn can't be forked now; re-read the session's history. */
   | "fork_unavailable"
   /** `session.send`: a forked session's transcript file is gone; sending again goes on without it. */
@@ -1149,6 +1151,72 @@ export interface WorkspaceDiff {
 }
 
 /**
+ * One change in a file to review: whole lines, no context. Each side is its first line, from 1, and how many; with none,
+ * the line it comes after.
+ */
+export interface ReviewChange {
+  old: [start: number, count: number];
+  new: [start: number, count: number];
+}
+
+/** More of the text an agent is writing into `path`. */
+export interface WritingDelta {
+  tool_call_id: string;
+  /** Relative to the workspace. */
+  path: string;
+  /** The edit begins: without having seen this, the rest says nothing. */
+  start: boolean;
+  /** With `start`: what the text replaces; null for a whole file. */
+  old_text: string | null;
+  append: string;
+}
+
+/** A file an agent changed and the person has not decided on. */
+export interface ReviewFile extends DiffFile {
+  /** How many changes it has; 0 when only the whole file can be decided on. */
+  changes: number;
+  /** The person's own lines are in among the agent's. */
+  yours: boolean;
+}
+
+/** What an agent says of a change it made: its word, not a check. */
+export interface ReviewReason {
+  /** The agent's id. */
+  agent: string;
+  what: string;
+  why: string | null;
+  /** The way it did not take, and why not. */
+  instead_of: string | null;
+  /** What it is unsure of, or left undone. */
+  look_at: string | null;
+  /** The change was edited after it was said. */
+  edited: boolean;
+}
+
+/** One file to review, as last kept against as it is now. */
+export interface ReviewDetail {
+  /** Every line of the file; null when there are none to show, it is too large, or nothing is left to review. */
+  patch: string | null;
+  changes: ReviewChange[];
+  /** What is said of each of `changes`, null where nothing is; empty while `review.explain_changes` is off (Hosts with `workspace.review_reasons`). */
+  reasons?: (ReviewReason | null)[];
+  /** Its two sides, null where the file is not there: what a decision names in `seen`. */
+  kept_id: string | null;
+  now_id: string | null;
+  yours: boolean;
+}
+
+/** What `review.keep` and `review.undo` decide on: everything, a `file`, or one `change` of it as `review.file` gave it. */
+export interface ReviewTarget {
+  file?: string;
+  change?: ReviewChange;
+  /** The sides the person saw; `review_moved` when they are not the ones there. A `change` needs it. */
+  seen?: Pick<ReviewDetail, "kept_id" | "now_id">;
+  /** With no `file`: the `review.list` the person saw; `review_moved` when there is another by now. */
+  list_id?: string;
+}
+
+/**
  * What `git.diff` compares: `base`, everything since the workspace's base
  * (the default); `uncommitted`, the working tree against HEAD;
  * `last_commit`, HEAD against its parent; `commit`, the commit named by
@@ -1486,7 +1554,10 @@ export interface AgentDefaults {
  * task to another agent on this computer (unset is off, and reads `false`),
  * and from revision 72 `git.archive_deletes_checkout`, whether archiving a
  * worktree deletes its folder (unset is on; off, archive hides it and keeps
- * the checkout on disk).
+ * the checkout on disk), and from revision 76 (capability
+ * `workspace.review_reasons`) `review.explain_changes`, whether agents say
+ * what each of their changes does and why (unset is off: it costs tokens on
+ * every turn that changes files).
  * Null when unset.
  */
 export type HostSettingKey =
@@ -1512,7 +1583,8 @@ export type HostSettingKey =
   | "browser.timeline_mb"
   | "browser.timeline_days"
   | "browser.search_engine"
-  | "delegation.enabled";
+  | "delegation.enabled"
+  | "review.explain_changes";
 
 /** Longest `prompts.*` setting the Host accepts, in UTF-8 bytes. */
 export const MAX_PROMPT_BYTES = 8000;
@@ -2047,6 +2119,8 @@ export type SessionEvent =
   | EventBase<"agent.steered", PendingUserMessage>
   | EventBase<"agent.tool_call", ToolCall>
   | EventBase<"agent.tool_call_update", Omit<ToolCall, "kind">>
+  /** The text of an edit while the agent writes it, where it sends it (revision 75). A preview, in no snapshot. */
+  | EventBase<"agent.writing", WritingDelta>
   | EventBase<"agent.request", AgentRequest>
   | EventBase<"agent.request_resolved", { kind: RequestKind; request_id: string }>
   | EventBase<"agent.turn_complete", { stop_reason: string | null }>
@@ -3547,6 +3621,17 @@ export interface Operations {
    * `discarded` is false when it had none. A folder is `invalid_input`.
    */
   "git.discard": [{ workspace_id: string; file: string }, { discarded: boolean }];
+  /**
+   * What agents changed in a Git workspace and the person has not kept or undone (Hosts with `workspace.review`),
+   * whichever tool or agent wrote it. What clients write, and what changes while no agent works, is not in it.
+   */
+  "review.list": [{ workspace_id: string }, { list_id: string; files: ReviewFile[]; truncated: boolean }];
+  "review.file": [{ workspace_id: string; file: string }, ReviewDetail];
+  /** `put_back` names the decision to `review.put_back`, while it is the last. */
+  "review.keep": [{ workspace_id: string } & ReviewTarget, { put_back: string }];
+  /** `left`: files not written, still to review. Undoing everything is `workspace_busy` while an agent works. */
+  "review.undo": [{ workspace_id: string } & ReviewTarget, { put_back: string; left: string[] }];
+  "review.put_back": [{ workspace_id: string; put_back: string }, Record<string, never>];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
   /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
   "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];
@@ -4286,6 +4371,9 @@ export const MUTATING_OPS: ReadonlySet<OpName> = new Set<OpName>([
   "host.update.apply",
   "git.commit",
   "git.discard",
+  "review.keep",
+  "review.undo",
+  "review.put_back",
   "git.pr_merge",
   "git.pr_auto_merge",
   "git.push",

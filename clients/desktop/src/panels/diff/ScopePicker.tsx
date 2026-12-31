@@ -11,12 +11,15 @@ export function ScopePicker({
   label,
   detail,
   choices,
+  tight = false,
   onChange,
 }: {
   scope: DiffScope;
   label: string;
   detail: string;
   choices: ScopeChoice[];
+  /** In a narrow column: what it compares with is in its title and its menu, not cut off beside the name. */
+  tight?: boolean;
   onChange(scope: DiffScope): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -33,10 +36,11 @@ export function ScopePicker({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Compare: ${label} ${detail}`.trim()}
+        title={tight ? `${label} ${detail}`.trim() : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="min-w-8 truncate">{label}</span>
-        {detail && <span className="text-faint min-w-0 truncate font-mono text-xs">{detail}</span>}
+        {detail && !tight && <span className="text-faint min-w-0 truncate font-mono text-xs">{detail}</span>}
         <ChevronDown className="text-faint size-3 shrink-0" />
       </button>
       <Menu

@@ -50,6 +50,7 @@ function ctx(over: Partial<SettingsContext> = {}): SettingsContext {
     attachments: false,
     autoMerge: false,
     delegationSettings: false,
+    explainChanges: false,
     ...over,
   };
 }

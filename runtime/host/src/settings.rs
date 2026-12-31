@@ -76,6 +76,9 @@ pub const PLAYBOOKS_ENABLED: &str = "playbooks.enabled";
 /// as a setting: [`get`] reads that key and the protocol handler applies a
 /// change through the broker.
 pub const DELEGATION_ENABLED: &str = "delegation.enabled";
+/// Whether agents say what each of their changes does and why, off unless the
+/// person turns it on: every turn that changes files then costs more tokens.
+pub const EXPLAIN_CHANGES: &str = "review.explain_changes";
 
 /// Every setting the Host keeps.
 const KEYS: &[(&str, Kind)] = &[
@@ -103,6 +106,7 @@ const KEYS: &[(&str, Kind)] = &[
     (BROWSER_SEARCH_ENGINE, Kind::SearchEngine),
     (PLAYBOOKS_ENABLED, Kind::Bool),
     (DELEGATION_ENABLED, Kind::Bool),
+    (EXPLAIN_CHANGES, Kind::Bool),
 ];
 
 /// The search engines the browser's address bar offers; unset is Google.
@@ -255,6 +259,11 @@ pub async fn playbooks_enabled(db: &DatabaseConnection) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether agents explain their changes (off unless set).
+pub async fn explain_changes(db: &DatabaseConnection) -> bool {
+    read_bool(db, EXPLAIN_CHANGES).await
+}
+
 async fn read_value(db: &DatabaseConnection, key: &str) -> Option<Value> {
     let raw = app_metadata_service::get_value(db, &storage_key(key)).await.ok()??;
     serde_json::from_str(&raw).ok()
@@ -387,6 +396,7 @@ pub async fn user_preferences(db: &DatabaseConnection) -> crate::harness::UserPr
     crate::harness::UserPreferences {
         pull_request: read_prompt(db, PROMPT_PULL_REQUEST).await,
         branch_name: read_prompt(db, PROMPT_BRANCH_NAME).await,
+        explain_changes: explain_changes(db).await,
     }
 }
 

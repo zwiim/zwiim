@@ -5,9 +5,9 @@ import { ZwiimClientError, type AgentRequest, type SessionSnapshot } from "@zwii
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
+import { DockLead } from "@/panels/editor/DockStrip";
 import { diffLayout, rememberPanel, rememberWelcomed } from "@/lib/prefs";
-import { undo } from "@codemirror/commands";
-import { caretOf, caretTo, codeText, codeView, typeCode } from "./code";
+import { caretOf, caretTo, codeEditor, codeInput, codeLines, codeText, drawnBy, drawnLines, drawnText, focusCode, marked, selectCode, selectedIn, typeCode, undoCode, wraps } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost, ws } from "./workbench";
 
@@ -38,7 +38,12 @@ async function click(el: Element) {
   await tick();
 }
 const openEditor = () => click(button("Editor"));
-const backToChat = () => click(button("Back to chat"));
+/** The title row's switch while the Editor shows; null in the Chat view. */
+const chatChoice = () => screen.queryByRole("radio", { name: "Chat" });
+const backToChat = () => click(chatChoice()!);
+const title = () => within(screen.getByRole("banner"));
+/** The title row's button for one of the Editor's parts, which says whether it shows. */
+const panel = (name: string) => title().getByRole("button", { name });
 const OUT_OF_VIEW = '[aria-hidden="true"], [inert], .invisible';
 const inView = (el: Element) => el.closest(OUT_OF_VIEW) === null;
 /** Open a file from the list on screen: the panel's, or the Explorer's (the panel stays mounted behind the Editor). */
@@ -86,19 +91,27 @@ const permission: AgentRequest = {
   ],
 };
 
-/** The line over the docked composer, which opens the conversation. */
-const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /(Show|Hide) conversation$/ });
+/** Something in the conversation that takes focus. */
+const inConversation = () => {
+  const at = screen.getByTestId("transcript");
+  at.tabIndex = -1;
+  return at;
+};
+
+/** The button on the docked composer's row that opens the conversation, named with how it stands. */
+const strip = () => within(screen.getByTestId("dock-strip")).getByRole("button", { name: /^(Show|Hide) conversation/ });
+const stands = () => strip().getAttribute("aria-label");
 
 describe("switching a worktree between Chat and Editor", () => {
-  it("opens from the panel's tab row and comes back from the same corner", async () => {
+  it("opens from the panel's tab row and comes back from the title row", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     expect(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: "Editor" })).toBeTruthy();
     await openEditor();
-    expect(button("Back to chat")).toBe(document.activeElement);
+    expect(screen.getByRole("radio", { name: "Editor" })).toBe(document.activeElement);
     expect(noButton("Editor")).toBeNull();
     await backToChat();
     expect(button("Editor")).toBe(document.activeElement);
-    expect(noButton("Back to chat")).toBeNull();
+    expect(chatChoice()).toBeNull();
     c.dispose();
   });
 
@@ -107,7 +120,7 @@ describe("switching a worktree between Chat and Editor", () => {
     await press({ key: "∫", code: "KeyB", altKey: true, ...MOD });
     expect(within(screen.getByRole("navigation", { name: "Open tabs" })).getByRole("button", { name: "Editor" })).toBeTruthy();
     await toggleEditor();
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     await toggleEditor();
     expect(button("Editor")).toBeTruthy();
     c.dispose();
@@ -119,12 +132,12 @@ describe("switching a worktree between Chat and Editor", () => {
     await click(screen.getByTestId("workspace-w2").querySelector("button")!);
     expect(button("Editor")).toBeTruthy();
     await click(screen.getByTestId("workspace-w1").querySelector("button")!);
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     expect(JSON.parse(localStorage.getItem("zwiim.desktop.in-editor.h1")!)).toEqual(["w1"]);
     c.dispose();
     cleanup();
     c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     c.dispose();
   });
 
@@ -156,14 +169,14 @@ describe("switching a worktree between Chat and Editor", () => {
     // The caret came along, and so does undo on the way back.
     expect(text().selectionStart).toBe(14);
     await openEditor();
-    act(() => void undo(codeView("Code of a.txt")));
+    undoCode("Code of a.txt");
     expect(codeText("Code of a.txt")).toBe("hello from me");
     await click(button("Close a.txt"));
     expect(screen.getByRole("dialog", { name: "Discard unsaved edits?" })).toBeTruthy();
     c.dispose();
   });
 
-  it("shows the chat again on Back to chat, and the same file on the way in", async () => {
+  it("shows the chat again on Chat, and the same file on the way in", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
     expect(screen.getByText("No file open")).toBeTruthy();
@@ -186,24 +199,51 @@ describe("switching a worktree between Chat and Editor", () => {
     await openEditor();
     await t.feedEvent("workspace.changed", { workspace: { ...ws("w2"), removed: true } });
     await tick();
-    expect(noButton("Back to chat")).toBeNull();
+    expect(chatChoice()).toBeNull();
     expect(noButton("Editor")).toBeNull();
     expect(composer().disabled).toBe(true);
     c.dispose();
   });
 });
 
+describe("the Editor's title row", () => {
+  it("shows and hides each part, and says which show", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    const explorer = () => screen.queryByRole("complementary", { name: "Explorer" });
+    expect(explorer()).toBeTruthy();
+    await click(panel("Explorer"));
+    expect(explorer()).toBeNull();
+    expect(panel("Explorer").getAttribute("aria-pressed")).toBe("false");
+    await click(panel("Explorer"));
+    expect(explorer()).toBeTruthy();
+    // Too narrow for a column of its own, the conversation is not offered one.
+    await resize(850);
+    expect(title().queryByRole("button", { name: "Conversation" })).toBeNull();
+    expect(title().getByRole("radio", { name: "Chat" })).toBeTruthy();
+    c.dispose();
+  });
+
+  it("goes to a file", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await click(title().getByRole("button", { name: "Go to file" }));
+    expect(screen.getByRole("combobox")).toBe(document.activeElement);
+    c.dispose();
+  });
+});
+
 describe("the composer in the Editor", () => {
-  it.each([720, 900, 1127, 1128, 1440])("shows at %ipx", async (width) => {
+  it.each([720, 859, 860, 1199, 1200, 1440])("shows at %ipx", async (width) => {
     await resize(width);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await toggleEditor();
-    expect(button("Back to chat")).toBeTruthy();
+    expect(chatChoice()).toBeTruthy();
     expect(inView(composer())).toBe(true);
     c.dispose();
   });
 
-  it("keeps a half-typed message, its files and focus from Chat to Editor and across 1128px", async () => {
+  it("keeps a half-typed message, its files and focus from Chat to Editor and across 860px", async () => {
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     const box = composer();
     fireEvent.change(box, { target: { value: "half" } });
@@ -218,7 +258,7 @@ describe("the composer in the Editor", () => {
     };
     await toggleEditor();
     same();
-    for (const width of [1100, 1440, 850]) {
+    for (const width of [1100, 1440, 850, 720]) {
       await resize(width);
       same();
     }
@@ -228,7 +268,7 @@ describe("the composer in the Editor", () => {
   });
 
   it("opens the conversation over the code and closes it with Esc, the composer staying put", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
@@ -240,20 +280,43 @@ describe("the composer in the Editor", () => {
     expect(inView(transcript)).toBe(true);
     expect(composer()).toBe(box);
     expect(screen.getByTestId("transcript")).toBe(transcript);
-    act(() => button("Delete old task").focus());
+    act(() => inConversation().focus());
     await press({ key: "Escape" });
     expect(inView(transcript)).toBe(false);
     expect(document.activeElement).toBe(strip());
     // Its own Hide does the same.
     await click(strip());
-    act(() => button("Hide conversation").focus());
+    await click(strip());
+    expect(inView(transcript)).toBe(false);
+    c.dispose();
+  });
+
+  it("hides an opened conversation with its button, room for a column or not", async () => {
+    const onOpen = vi.fn();
+    const onShowBeside = vi.fn();
+    const dock = { onOpen, onShowBeside, sessions: null };
+    const c = await mount(workbenchHost(), <DockLead workspaceId="w1" sessionId={null} dock={{ ...dock, open: true }} />);
     await click(button("Hide conversation"));
-    expect(document.activeElement).toBe(strip());
+    expect(onOpen).toHaveBeenCalledWith(false);
+    expect(onShowBeside).not.toHaveBeenCalled();
+    c.dispose();
+  });
+
+  it("has the session, the conversation's button and the message on one row", async () => {
+    await resize(720);
+    const t = workbenchHost();
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    const row = screen.getByTestId("dock-strip").parentElement!;
+    expect(row.contains(button("Session: old task"))).toBe(true);
+    expect(row.contains(composer())).toBe(true);
+    expect(strip().compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     c.dispose();
   });
 
   it("closes the conversation when the code is pressed", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
@@ -268,35 +331,34 @@ describe("the composer in the Editor", () => {
   });
 
   it("shows a permission card over the docked composer with the conversation closed", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t, { status: "prompting", pending_request: permission });
     await openEditor();
     expect(inView(button(/^Allow/))).toBe(true);
-    expect(strip().textContent).toContain("Needs you");
-    expect(strip().textContent).toContain("Run cargo test");
+    expect(stands()).toBe("Show conversation. Needs you: Run cargo test");
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
     c.dispose();
   });
 
   it("closes an open conversation with Esc before the card under it is denied", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.respond"] = () => ({});
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t, { status: "prompting", pending_request: permission });
     await openEditor();
     await click(strip());
-    act(() => button("Delete old task").focus());
+    act(() => inConversation().focus());
     await press({ key: "Escape" });
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
     expect(t.calls.some((x) => x.op === "session.respond")).toBe(false);
     c.dispose();
   });
 
-  it("says on the strip what the agent is doing, else what was said last", async () => {
-    await resize(1000);
+  it("says on its button what the agent is doing, else what was said last", async () => {
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.history"] = (p) => ({
       session_id: p.session_id,
@@ -308,8 +370,7 @@ describe("the composer in the Editor", () => {
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openSession(t);
     await openEditor();
-    expect(strip().textContent).toContain("Claude Code");
-    expect(strip().textContent).toContain("Fixed it in auth.rs.");
+    expect(stands()).toBe("Show conversation. Claude Code: Fixed it in auth.rs.");
     c.dispose();
   });
 
@@ -319,24 +380,60 @@ describe("the composer in the Editor", () => {
     await openSession(t);
     await openEditor();
     expect(inView(screen.getByTestId("transcript"))).toBe(true);
-    await click(button("Hide conversation"));
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("true");
+    act(() => panel("Conversation").focus());
+    await click(panel("Conversation"));
     expect(inView(screen.getByTestId("transcript"))).toBe(false);
-    expect(document.activeElement).toBe(composer());
-    await click(button("Show conversation beside the code"));
+    expect(inView(composer())).toBe(true);
+    expect(document.activeElement).toBe(panel("Conversation"));
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("false");
+    // With room for it, the foot's button gives it its column back.
+    await click(strip());
+    expect(panel("Conversation").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("dock-strip")).toBeNull();
+    await click(panel("Conversation"));
+    // Its key does the same, and gives the composer the focus the conversation had.
+    act(() => (document.activeElement as HTMLElement).blur());
+    await press({ key: "∫", code: "KeyB", altKey: true, ...MOD });
     expect(inView(screen.getByTestId("transcript"))).toBe(true);
     expect(document.activeElement).toBe(composer());
     c.dispose();
   });
 
+  it("names the session that shows, and lists them all to go to", async () => {
+    const t = workbenchHost();
+    const list = t.handlers["session.list"]!;
+    const long = "Move every refund to minor units, and say why in the README";
+    t.handlers["session.list"] = (p) => {
+      const own = list(p) as { session_id: string; title: string }[];
+      return own[0]?.title === "old task" ? [...own, { ...own[0], session_id: "s8", title: long }] : own;
+    };
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openSession(t);
+    await openEditor();
+    for (const width of [1440, 850]) {
+      await resize(width);
+      await click(button("Session: old task"));
+      const all = screen.getAllByRole("menuitemradio");
+      expect(all.map((x) => x.title)).toEqual(["old task", long]);
+      expect(all.map((x) => x.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+      await click(all[1]!);
+      expect(button(`Session: ${long}`)).toBeTruthy();
+      await click(button(`Session: ${long}`));
+      await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
+    }
+    c.dispose();
+  });
+
   it("starts a session from the docked composer in a worktree that has none", async () => {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.start"] = () => ({ session_id: "s1" });
     const c = await mount(t, <Workbench bridge={bridge()} />);
     await openEditor();
     expect(screen.queryByText(/^New session in/)).toBeNull();
     expect(screen.queryByRole("group", { name: "Starters" })).toBeNull();
-    expect(strip().textContent).toContain("New session");
+    expect(button("Session: New session")).toBeTruthy();
     fireEvent.change(composer(), { target: { value: "Fix it" } });
     fireEvent.keyDown(composer(), { key: "Enter" });
     await act(() => new Promise((done) => setTimeout(done, 200)));
@@ -385,24 +482,24 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith();
     const tabs = rail().getByRole("tablist", { name: "Explorer" });
     expect(tabs.getAttribute("aria-orientation")).toBe("vertical");
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Changes2", "Files", "Search"]);
-    for (const name of ["Worktrees", "Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
-    expect(tool(/^Changes/).getAttribute("aria-selected")).toBe("true");
-    act(() => tool(/^Changes/).focus());
-    await press({ key: "ArrowDown" });
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Files and changes2", "Search"]);
+    for (const name of ["Keyboard shortcuts", "Settings"]) expect(rail().getByRole("button", { name })).toBeTruthy();
     expect(tool(/^Files/).getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(tool(/^Files/));
-    await click(tool(/^Files/));
+    act(() => tool(/^Files/).focus());
+    await press({ key: "ArrowDown" });
+    expect(tool(/^Search/).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tool(/^Search/));
+    await click(tool(/^Search/));
     expect(explorer()).toBeNull();
-    await click(tool(/^Files/));
+    await click(tool(/^Search/));
     expect(explorer()).toBeTruthy();
     c.dispose();
   });
 
-  it("opens the worktrees as a drawer from the rail", async () => {
+  it("opens the worktrees as a drawer from the title row", async () => {
     const c = await openWith();
     expect(screen.queryByRole("dialog", { name: "Sidebar" })).toBeNull();
-    await click(rail().getByRole("button", { name: "Worktrees" }));
+    await click(title().getByRole("button", { name: /^Worktrees, / }));
     expect(screen.getByRole("dialog", { name: "Sidebar" })).toBeTruthy();
     c.dispose();
   });
@@ -410,15 +507,15 @@ describe("the Editor's rail and Explorer", () => {
   it("opens a changed file in its changes, and marks it viewed from the list", async () => {
     const c = await openWith();
     await click(row("a.rs"));
-    expect(screen.getByTestId("file-changes-view").textContent).toContain("old a.rs");
+    expect(drawnText("Changes to a.rs")).toContain("old a.rs");
     await click(screen.getByRole("radio", { name: "Edit" }));
     // Chosen again, its changes show again.
     await click(row("a.rs"));
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
-    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 2 files not viewed");
+    expect(tool(/^Files/).getAttribute("aria-label")).toBe("Files and changes, 2 files not viewed");
     await click(button("Viewed: a.rs"));
     expect(button("Viewed: a.rs").getAttribute("aria-pressed")).toBe("true");
-    expect(tool(/^Changes/).getAttribute("aria-label")).toBe("Changes, 1 file not viewed");
+    expect(tool(/^Files/).getAttribute("aria-label")).toBe("Files and changes, 1 file not viewed");
     expect(noButton(/^Review all/)).toBeNull();
     c.dispose();
   });
@@ -445,7 +542,7 @@ describe("the Editor's rail and Explorer", () => {
     const c = await openWith(t);
     await click(row("gone.rs"));
     await tick();
-    expect(screen.getByTestId("file-changes-view").textContent).toContain("old gone.rs");
+    expect(drawnText("Changes to gone.rs")).toContain("old gone.rs");
     expect(screen.queryByText(/No such file/)).toBeNull();
     c.dispose();
   });
@@ -471,7 +568,7 @@ describe("the Editor's rail and Explorer", () => {
     expect(within(explorer()!).getByRole("status").textContent).toBe("1 matching line in 1 file");
     await click(button("a.txt line 12: line 12"));
     expect(caretOf("Code of a.txt").line).toBe(12);
-    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')!.textContent).toBe("line 12");
+    expect(marked("Code of a.txt", "code-here")).toHaveLength(1);
     c.dispose();
   });
 
@@ -487,7 +584,7 @@ describe("the Editor's rail and Explorer", () => {
     expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
     expect(document.activeElement).toBe(tool(/^Files/));
     // Choosing a file is done with it.
-    await click(tool(/^Changes/));
+    await click(tool(/^Files/));
     await click(within(screen.getByRole("dialog", { name: "Explorer" })).getByRole("button", { name: /^a\.rs, / }));
     expect(screen.queryByRole("dialog", { name: "Explorer" })).toBeNull();
     expect(screen.getByTestId("file-changes-view")).toBeTruthy();
@@ -499,31 +596,110 @@ describe("the Editor's rail and Explorer", () => {
     t.handlers["workspace.list"] = () => [{ ...ws("w1"), is_git_repo: false }];
     const c = await openWith(t);
     expect(within(explorer()!).getByText("Not a Git repository")).toBeTruthy();
-    await click(tool(/^Files/));
     expect(within(explorer()!).getByText("a.txt")).toBeTruthy();
     c.dispose();
   });
 
-  it("shows Files, Changes and Search with ⌘⇧E, ⌘⇧R and ⌘⇧F", async () => {
+  /** The Explorer's list with focus in it. */
+  const inList = () => document.activeElement?.closest<HTMLElement>("[data-explorer-section]")?.dataset.explorerSection;
+  const heading = (name: RegExp) => within(explorer()!).getByRole("button", { name });
+
+  it("shows the files over the changes, and goes to each with ⌘⇧E and ⌘⇧R, and to Search with ⌘⇧F", async () => {
     const c = await openWith();
-    for (const [key, name] of [
-      ["E", /^Files/],
-      ["R", /^Changes/],
-      ["F", /^Search/],
-    ] as const) {
-      await press({ key, code: `Key${key}`, shiftKey: true, ...MOD });
-      expect(tool(name).getAttribute("aria-selected")).toBe("true");
-    }
+    expect(within(explorer()!).getByText("a.txt")).toBeTruthy();
+    expect(row("a.rs")).toBeTruthy();
+    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    expect(inList()).toBe("files");
+    await press({ key: "R", code: "KeyR", shiftKey: true, ...MOD });
+    expect(inList()).toBe("changes");
+    await press({ key: "F", code: "KeyF", shiftKey: true, ...MOD });
+    expect(tool(/^Search/).getAttribute("aria-selected")).toBe("true");
     c.dispose();
   });
 
-  it("goes to the Chat view's Git tab with ⌘⇧G", async () => {
+  it("folds each list, remembered, and unfolds the one that is asked for", async () => {
+    let c = await openWith();
+    await click(heading(/^Changes, 2 files$/));
+    await click(heading(/^Files$/));
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("false");
+    expect(within(explorer()!).queryByRole("tree")).toBeNull();
+    c.dispose();
+    cleanup();
+    c = await mount(changedHost(), <Workbench bridge={bridge()} />);
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("false");
+    await press({ key: "R", code: "KeyR", shiftKey: true, ...MOD });
+    expect(heading(/^Changes/).getAttribute("aria-expanded")).toBe("true");
+    expect(inList()).toBe("changes");
+    expect(heading(/^Files$/).getAttribute("aria-expanded")).toBe("false");
+    c.dispose();
+  });
+
+  /** A repository with one commit, which changed a.rs. */
+  function commitHost() {
     const t = changedHost();
-    t.handlers["git.log"] = () => ({ entries: [] });
+    const sha = "c".repeat(40);
+    const diffOf = t.handlers["git.diff"]!;
+    t.handlers["git.log"] = () => ({
+      entries: [{ hash: "ccccccc", full_hash: sha, author: "A", date: "2026-09-24T00:00:00Z", message: "Fix", files: [], pushed: true, parents: [], refs: [] }],
+      has_upstream: true,
+    });
+    t.handlers["git.diff"] = (p) => ({
+      ...(diffOf(p) as object),
+      ...(p.scope === "commit" ? { base_commit: null, commit: { sha: p.commit, subject: "Fix" }, files: [change("a.rs")] } : {}),
+    });
+    return t;
+  }
+  const openTabs = () => within(screen.getByRole("navigation", { name: "Open files" }));
+  const shownTab = (name: string) => openTabs().queryByRole("button", { name })?.getAttribute("aria-current");
+  const git = () => screen.queryAllByRole("toolbar", { name: "Git" }).filter(inView);
+
+  it.each([
+    ["the branch in the status bar", () => click(within(screen.getByRole("contentinfo")).getByRole("button", { name: "Git, on main" }))],
+    ["its icon on the rail", () => click(rail().getByRole("button", { name: "Git" }))],
+    ["⌘⇧G", () => press({ key: "G", code: "KeyG", shiftKey: true, ...MOD })],
+  ])("opens Git as a tab of the Editor, from %s", async (_, ask) => {
+    const c = await openWith(commitHost());
+    await click(row("a.rs"));
+    await ask();
+    await tick();
+    expect(chatChoice()).toBeTruthy();
+    expect(shownTab("Git")).toBe("page");
+    expect(git()).toHaveLength(1);
+    // Asked for again it is the same tab, and closed it gives the file back.
+    await ask();
+    expect(openTabs().getAllByRole("button", { name: "Git" })).toHaveLength(1);
+    await click(button("Close Git"));
+    expect(shownTab("Git")).toBeUndefined();
+    expect(shownTab("a.rs")).toBe("page");
+    expect(git()).toHaveLength(0);
+    c.dispose();
+  });
+
+  it("reviews a commit's file in the Editor's Git tab, and goes back to the commit", async () => {
+    const t = commitHost();
     const c = await openWith(t);
-    await press({ key: "G", code: "KeyG", shiftKey: true, ...MOD });
-    expect(button("Editor")).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: "Views" })).getByRole("button", { name: "Git" }).getAttribute("aria-current")).toBe("page");
+    await click(rail().getByRole("button", { name: "Git" }));
+    await tick();
+    await click(screen.getAllByRole("option", { name: /^Fix/ }).find(inView)!);
+    const details = () => screen.queryAllByRole("dialog", { name: "Commit details" }).find(inView);
+    await click(within(details()!).getByRole("button", { name: /a\.rs/ }));
+    await tick();
+    expect(chatChoice()).toBeTruthy();
+    expect(shownTab("Git")).toBe("page");
+    expect(details()).toBeUndefined();
+    const review = screen.getAllByTestId("diff-review").find(inView)!;
+    expect(t.calls.filter((x) => x.op === "git.diff").map((x) => x.params)).toContainEqual(expect.objectContaining({ scope: "commit", commit: "c".repeat(40) }));
+    await click(within(review).getByRole("button", { name: "Back to the list" }));
+    expect(details()).toBeTruthy();
+    expect(details()!.contains(document.activeElement)).toBe(true);
+    c.dispose();
+  });
+
+  it("gives the Explorer's file filter the row, with the changes listed under it", async () => {
+    const c = await openWith();
+    const bar = within(explorer()!).getByRole("toolbar", { name: "Files" });
+    expect(within(bar).getByRole("textbox", { name: "Filter files" })).toBeTruthy();
+    expect(within(bar).queryByRole("button", { name: /Changed/ })).toBeNull();
     c.dispose();
   });
 
@@ -608,12 +784,14 @@ describe("the Editor's terminal and browser", () => {
     await openEditor();
     expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     expect(screen.getByTestId("center-layout").contains(screen.getByTestId("terminal"))).toBe(true);
-    // Folded and unfolded from the rail.
-    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
-    await click(rail().getByRole("button", { name: "Terminal" }));
-    expect(screen.getByRole("region", { name: "Terminal" }).style.height).toBe("2.25rem");
+    // Folded and unfolded from the title row.
+    expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
+    await click(panel("Terminal"));
+    // Away it leaves no bar behind, and its shell stays mounted.
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     await press({ key: "`", code: "Backquote", ctrlKey: true });
-    expect(rail().getByRole("button", { name: "Terminal" }).getAttribute("aria-pressed")).toBe("true");
+    expect(panel("Terminal").getAttribute("aria-pressed")).toBe("true");
     await backToChat();
     expect(screen.getAllByTestId("terminal")).toHaveLength(1);
     expect(screen.getByTestId("workspace-panel").contains(screen.getByTestId("terminal"))).toBe(true);
@@ -663,6 +841,60 @@ describe("the Editor's terminal and browser", () => {
   });
 });
 
+describe("the Editor's status bar", () => {
+  const status = () => within(screen.getByRole("contentinfo"));
+
+  it("says the branch, and how the file on screen stands", async () => {
+    const t = workbenchHost();
+    t.handlers["workspace.tree"] = () => ["a.txt", "b.ts"].map((name) => ({ name, path: name, kind: "file" }));
+    t.handlers["files.read"] = (p) => ({ path: p.path, content: p.path === "b.ts" ? "if (a) {\n    b();\n}\n" : "hello from a", etag: "e", truncated: false, binary: false, size: 12 });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await openEditor();
+    expect(status().queryByTestId("file-status")).toBeNull();
+    await openFile("a.txt");
+    expect(status().getByTestId("file-status").textContent).toBe("Ln 1, Col 12 spacesLF");
+    await openFile("b.ts");
+    expect(status().getByTestId("file-status").textContent).toContain("4 spaces");
+    // One file speaks at a time, and nowhere else.
+    expect(screen.getAllByTestId("file-status")).toHaveLength(1);
+    c.dispose();
+  });
+
+  it("gives the focus to the code when the terminal is put away from inside it", async () => {
+    const t = workbenchHost();
+    t.handlers["terminal.snapshot"] = (p) => ({ terminal_id: p.terminal_id, alive: true, data: "", seq: 0 });
+    const c = await mount(t, <Workbench bridge={bridge()} />);
+    await t.feedEvent("terminal.changed", { terminal: { terminal_id: "t1", title: "zsh", workspace_id: "w1" } });
+    await openEditor();
+    await openFile("a.txt");
+    const hide = within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "Hide terminal" });
+    act(() => hide.focus());
+    await click(hide);
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(document.activeElement?.closest("[data-editor-area]")?.getAttribute("data-editor-area")).toBe("code");
+    c.dispose();
+  });
+});
+
+describe("the overview beside the code", () => {
+  it("is drawn from 1200 up, is not told to a screen reader, and goes with the room", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    await openFile("a.txt");
+    const text = codeEditor("Code of a.txt");
+    const small = () => text.getContainerDomNode().querySelector(".minimap");
+    act(() => text.render(true));
+    expect(small()!.getAttribute("aria-hidden")).toBe("true");
+    const width = () => (text as unknown as { getLayoutInfo(): { minimap: { minimapWidth: number } } }).getLayoutInfo().minimap.minimapWidth;
+    expect(width()).toBeGreaterThan(0);
+    await resize(1199);
+    expect(width()).toBe(0);
+    // The same editor, with its caret and undo.
+    expect(codeEditor("Code of a.txt")).toBe(text);
+    c.dispose();
+  });
+});
+
 describe("the Editor from the keyboard", () => {
   const area = () => document.activeElement?.closest<HTMLElement>("[data-editor-area]")?.dataset.editorArea;
   async function openWithFile(t = workbenchHost()) {
@@ -676,6 +908,19 @@ describe("the Editor from the keyboard", () => {
 
   it("visits every area on screen with F6, and none that is not", async () => {
     const c = await openWithFile();
+    // With no terminal its bar comes when asked for, focus on New terminal, and goes the same way.
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    const terminalKey = { key: "`", code: "Backquote", ctrlKey: true };
+    await press(terminalKey);
+    expect(document.activeElement).toBe(within(screen.getByRole("region", { name: "Terminal" })).getByRole("button", { name: "New terminal" }));
+    const onRail = () => panel("Terminal").getAttribute("aria-pressed");
+    expect(onRail()).toBe("true");
+    await press(terminalKey);
+    expect(screen.queryByRole("region", { name: "Terminal" })).toBeNull();
+    expect(area()).toBe("code");
+    expect(onRail()).toBe("false");
+    await press(terminalKey);
+    await click(button("Skip to code"));
     const round = async (n: number, init: KeyboardEventInit = {}) => {
       const seen: (string | undefined)[] = [];
       for (let i = 0; i < n; i++) {
@@ -685,11 +930,11 @@ describe("the Editor from the keyboard", () => {
       return seen;
     };
     expect(area()).toBe("code");
-    expect(await round(6)).toEqual(["composer", "terminal", "rail", "explorer", "tabs", "code"]);
+    expect(await round(7)).toEqual(["terminal", "composer", "title", "rail", "explorer", "tabs", "code"]);
     expect(await round(1, { shiftKey: true })).toEqual(["tabs"]);
-    await press({ key: "E", code: "KeyE", shiftKey: true, ...MOD });
+    await click(panel("Explorer"));
     await click(button("Skip to code"));
-    expect(await round(5)).toEqual(["composer", "terminal", "rail", "tabs", "code"]);
+    expect(await round(6)).toEqual(["terminal", "composer", "title", "rail", "tabs", "code"]);
     c.dispose();
   });
 
@@ -740,6 +985,7 @@ describe("the Editor from the keyboard", () => {
   it("names its parts, and heads the page with the open file", async () => {
     const c = await openWithFile();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("a.txt");
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
     for (const name of ["Code", "Conversation", "Terminal"]) expect(screen.getByRole("region", { name })).toBeTruthy();
     c.dispose();
   });
@@ -770,15 +1016,15 @@ describe("the Editor from the keyboard", () => {
     const separator = (name: string) => screen.getByRole("separator", { name });
     const now = (name: string) => Number(separator(name).getAttribute("aria-valuenow"));
     fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
-    expect(now("Resize Explorer")).toBe(280);
-    expect(JSON.parse(localStorage.getItem("zwiim.desktop.editor")!).explorer).toBe(280);
+    expect(now("Resize Explorer")).toBe(268);
+    expect(JSON.parse(localStorage.getItem("zwiim.desktop.editor")!).explorer).toBe(268);
     for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize conversation"), { key: "ArrowLeft" });
     expect(now("Resize conversation")).toBe(560);
     expect(separator("Resize conversation").getAttribute("aria-valuemax")).toBe("560");
     for (let i = 0; i < 20; i++) fireEvent.keyDown(separator("Resize Explorer"), { key: "ArrowRight" });
-    // 1440 − the rail − 420 − 480 leaves the conversation 476.
+    // 1440 − the rail − 420 − 480 leaves the conversation 496.
     expect(now("Resize Explorer")).toBe(420);
-    expect(now("Resize conversation")).toBe(476);
+    expect(now("Resize conversation")).toBe(496);
     c.dispose();
   });
 
@@ -787,8 +1033,8 @@ describe("the Editor from the keyboard", () => {
     const c = await openWithFile();
     const edge = screen.getByRole("separator", { name: "Resize Explorer" });
     for (let i = 0; i < 20; i++) fireEvent.keyDown(edge, { key: "ArrowRight" });
-    // 1200 − 64 − 480 − the conversation's 320.
-    expect(edge.getAttribute("aria-valuenow")).toBe("336");
+    // 1200 − 44 − 480 − the conversation's 320.
+    expect(edge.getAttribute("aria-valuenow")).toBe("356");
     expect(screen.getByRole("separator", { name: "Resize conversation" })).toBeTruthy();
     c.dispose();
   });
@@ -802,7 +1048,7 @@ describe("the Editor's edges", () => {
   const transcript = () => screen.getByTestId("transcript");
   const responded = (t: FakeTransport) => t.calls.some((x) => x.op === "session.respond");
   async function docked(patch: Partial<SessionSnapshot> = {}) {
-    await resize(1000);
+    await resize(850);
     const t = workbenchHost();
     t.handlers["session.respond"] = () => ({});
     const c = await mount(t, <Workbench bridge={bridge()} />);
@@ -831,10 +1077,41 @@ describe("the Editor's edges", () => {
     c.dispose();
   });
 
+  it("never answers a waiting card with a key meant for the session's menu or its delete question", async () => {
+    const { t, c } = await docked({ status: "prompting", pending_request: permission });
+    const picker = () => button("Session: old task, needs you");
+    await click(picker());
+    await press({ key: "1" });
+    await press({ key: "Escape" });
+    expect(screen.queryByRole("menuitemradio")).toBeNull();
+    await click(picker());
+    await click(screen.getByRole("menuitem", { name: "Delete this session…" }));
+    await press({ key: "1" });
+    await press({ key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(responded(t)).toBe(false);
+    c.dispose();
+  });
+
+  it("makes way for the terminal when it is asked for, and keeps focus as sessions are picked", async () => {
+    const { c } = await docked();
+    await click(strip());
+    await press({ key: "`", code: "Backquote", ctrlKey: true });
+    expect(inView(transcript())).toBe(false);
+    await click(button("Session: old task"));
+    await click(screen.getByRole("menuitem", { name: /^New session/ }));
+    expect(document.activeElement).toBe(composer());
+    await click(button("Session: New session"));
+    await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
+    expect(document.activeElement).toBe(button("Session: old task"));
+    c.dispose();
+  });
+
   it("closes only the delete question with Esc, and answers nothing", async () => {
     const { t, c } = await docked({ status: "prompting", pending_request: permission });
     await click(strip());
-    await click(button("Delete old task"));
+    await click(button("Session: old task, needs you"));
+    await click(screen.getByRole("menuitem", { name: "Delete this session…" }));
     await press({ key: "Escape" });
     expect(inView(transcript())).toBe(true);
     expect(responded(t)).toBe(false);
@@ -859,7 +1136,8 @@ describe("the Editor's edges", () => {
     const shown = () => files().getByRole("button", { name: "Browser" }).getAttribute("aria-current");
     await press({ key: "n", ...MOD });
     expect(shown()).toBe("page");
-    await click(button("old task"));
+    await click(button("Session: New session"));
+    await click(screen.getByRole("menuitemradio", { name: /^old task/ }));
     expect(shown()).toBe("page");
     c.dispose();
   });
@@ -879,13 +1157,23 @@ describe("the Editor's edges", () => {
     c.dispose();
   });
 
+  it("says beside an icon on the rail what it is and its key", async () => {
+    const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
+    await openEditor();
+    const files = rail().getByRole("tab", { name: "Files and changes" });
+    expect(files.querySelector(".sr-only")!.textContent).toBe("Files and changes");
+    fireEvent.pointerEnter(files.parentElement!);
+    expect((await screen.findByRole("tooltip")).textContent).toMatch(/^Files and changes \(.+\)$/);
+    c.dispose();
+  });
+
   it("narrows a wide Explorer rather than the code", async () => {
-    localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 400 }));
-    await resize(950);
+    localStorage.setItem("zwiim.desktop.editor", JSON.stringify({ explorer: 420, chat: 372, chatHidden: true }));
+    await resize(930);
     const c = await mount(workbenchHost(), <Workbench bridge={bridge()} />);
     await openEditor();
     const edge = screen.getByRole("separator", { name: "Resize Explorer" });
-    // 950 − 64 − 480.
+    // 930 − 44 − 480.
     expect(edge.getAttribute("aria-valuenow")).toBe("406");
     expect(edge.getAttribute("aria-valuemax")).toBe("406");
     c.dispose();
@@ -943,7 +1231,7 @@ describe("a file in the Editor", () => {
     expect(screen.queryByTestId("editing-pill")).toBeNull();
     expect(button("Save")).toBeTruthy();
     expect(button("Revert")).toBeTruthy();
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "s", ...MOD });
     expect(file.content).toBe("one!\n");
     expect(noButton("Save")).toBeNull();
@@ -959,7 +1247,7 @@ describe("a file in the Editor", () => {
     typeCode(CODE, "!", 3);
     await click(button("Revert"));
     expect(codeText(CODE)).toBe("one\n");
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe("one\n");
     c.dispose();
   });
@@ -971,7 +1259,7 @@ describe("a file in the Editor", () => {
     expect(codeText(CODE)).toBe("one!\n");
     await click(within(screen.getByTestId("agent-edit-banner")).getByRole("button", { name: "Use agent's version" }));
     expect(codeText(CODE)).toBe("agent\n");
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe("agent\n");
     c.dispose();
   });
@@ -979,13 +1267,15 @@ describe("a file in the Editor", () => {
   it("shows what the agent writes, keeping the caret and what was typed before undoable", async () => {
     const { c, agent, file } = await withCode("one\ntwo\n");
     typeCode(CODE, "!", 7);
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "s", ...MOD });
     await agent(`zero\n${file.content}`);
     expect(codeText(CODE)).toBe("zero\none\ntwo!\n");
     expect(caretOf(CODE)).toEqual({ line: 3, column: 5 });
-    act(() => void undo(codeView(CODE)));
-    expect(codeText(CODE)).toBe("zero\none\ntwo\n");
+    undoCode(CODE);
+    expect(codeText(CODE)).toBe("one\ntwo!\n");
+    undoCode(CODE);
+    expect(codeText(CODE)).toBe("one\ntwo\n");
     c.dispose();
   });
 
@@ -1014,7 +1304,7 @@ describe("a file in the Editor", () => {
 
   it("is read with a caret when it cannot be written", async () => {
     const { c } = await withCode("one\n", { readonly: true });
-    expect(codeView(CODE).contentDOM.getAttribute("aria-readonly")).toBe("true");
+    expect(codeInput(CODE).hasAttribute("readonly")).toBe(true);
     expect(screen.getByText("Read only")).toBeTruthy();
     c.dispose();
   });
@@ -1051,29 +1341,29 @@ describe("a file's changes in the Editor", () => {
     };
     return { c, agent, t };
   }
-  const rowNow = () => codeView(CHANGES).state.doc.line(caretOf(CHANGES).line).text;
+  const rowNow = () => codeLines(CHANGES)[caretOf(CHANGES).line - 1];
 
   it("goes to Edit and back with ⌘E, on the same line", async () => {
     const { c } = await withChanges();
-    expect(rowNow()).toBe("old");
-    caretTo(CHANGES, caretOf(CHANGES).line + 1, 2);
-    act(() => codeView(CHANGES).focus());
+    expect(rowNow()).toBe("new");
+    caretTo(CHANGES, caretOf(CHANGES).line, 2);
+    focusCode(CHANGES);
     await press({ key: "e", ...MOD });
     await frame();
     expect(caretOf(CODE)).toEqual({ line: 41, column: 2 });
-    expect(document.activeElement).toBe(codeView(CODE).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CODE));
     expect(screen.getByRole("radio", { name: "Edit" }).getAttribute("aria-checked")).toBe("true");
     caretTo(CODE, 42);
     await press({ key: "e", ...MOD });
     await frame();
     expect(rowNow()).toBe("end");
-    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CHANGES));
     c.dispose();
   });
 
   it("finds in every line, and Replace goes to the file's text", async () => {
     const { c } = await withChanges();
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "f", ...MOD });
     fireEvent.change(screen.getByRole("textbox", { name: "Find" }), { target: { value: "old" } });
     await tick();
@@ -1086,7 +1376,7 @@ describe("a file's changes in the Editor", () => {
     await click(button("Replace all"));
     expect(codeText(CODE)).toBe(now.replace("new", "newer"));
     // One undo takes the Replace back.
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now);
     c.dispose();
   });
@@ -1108,9 +1398,8 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await agent(now.replace("line 1\n", "agent 1\n"));
     await click(button("Compare"));
-    const compare = screen.getByTestId("file-compare");
-    expect(compare.textContent).toContain("agent 1");
-    expect(compare.textContent).toContain("mine line 1");
+    expect(screen.getByTestId("file-compare")).toBeTruthy();
+    expect(drawnLines(CHANGES).slice(0, 2)).toEqual(["agent 1", "mine line 1"]);
     expect(rowNow()).toBe("mine line 1");
     c.dispose();
   });
@@ -1153,7 +1442,7 @@ describe("a file's changes in the Editor", () => {
     const { c } = await withChanges();
     await goToLine("12");
     expect(rowNow()).toBe("line 12");
-    expect(document.activeElement).toBe(codeView(CHANGES).contentDOM);
+    expect(document.activeElement).toBe(codeInput(CHANGES));
     await click(screen.getByRole("radio", { name: "Edit" }));
     expect(caretOf(CODE).line).toBe(12);
     typeCode(CODE, "mine ");
@@ -1161,7 +1450,7 @@ describe("a file's changes in the Editor", () => {
     expect(caretOf(CODE)).toEqual({ line: 30, column: 1 });
     expect(codeText(CODE)).toContain("mine line 12");
     await goToLine("999");
-    expect(caretOf(CODE).line).toBe(codeView(CODE).state.doc.lines);
+    expect(caretOf(CODE).line).toBe(codeLines(CODE).length);
     c.dispose();
   });
 
@@ -1180,14 +1469,13 @@ describe("a file's changes in the Editor", () => {
   it("wraps long lines from the header, remembered, and with ⌥Z where nothing is typed", async () => {
     const { c } = await withChanges();
     const wrap = () => button("Wrap long lines").getAttribute("aria-pressed");
-    const wraps = (name: string) => codeView(name).contentDOM.classList.contains("cm-lineWrapping");
     expect([wrap(), wraps(CHANGES)]).toEqual(["false", false]);
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await press({ key: "Ω", code: "KeyZ", altKey: true });
     expect([wrap(), wraps(CHANGES)]).toEqual(["true", true]);
     await click(screen.getByRole("radio", { name: "Edit" }));
     expect(wraps(CODE)).toBe(true);
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await press({ key: "Ω", code: "KeyZ", altKey: true });
     act(() => composer().focus());
     await press({ key: "ż", code: "KeyZ", altKey: true });
@@ -1212,15 +1500,15 @@ describe("a file's changes in the Editor", () => {
   it("undoes a Replace that brought the saved text back", async () => {
     const { c } = await withChanges();
     await click(screen.getByRole("radio", { name: "Edit" }));
-    act(() => codeView(CODE).focus());
+    focusCode(CODE);
     await find("new");
     await click(button("Show replace"));
     await replaceAll("new", "bar");
     await replaceAll("bar", "new");
     expect(codeText(CODE)).toBe(now);
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now.replace("new", "bar"));
-    act(() => void undo(codeView(CODE)));
+    undoCode(CODE);
     expect(codeText(CODE)).toBe(now);
     c.dispose();
   });
@@ -1231,7 +1519,7 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await agent(now.replace("line 1\n", "agent 1\n"));
     await click(button("Compare"));
-    act(() => codeView(CHANGES).focus());
+    focusCode(CHANGES);
     await find("mine");
     await click(button("Show replace"));
     await replaceAll("mine", "ours");
@@ -1245,7 +1533,7 @@ describe("a file's changes in the Editor", () => {
     typeCode(CODE, "mine ", 0);
     await click(screen.getByRole("radio", { name: "Changes" }));
     await agent(`top\n${now}`, "@@ -0,0 +1 @@\n+top\n@@ -41 +42 @@\n-old\n+new\n");
-    const text = codeView(CHANGES).state.doc.toJSON();
+    const text = drawnLines(CHANGES);
     expect(text.slice(0, 2)).toEqual(["top", "line 1"]);
     expect(text.slice(-4)).toEqual(["line 40", "old", "new", "end"]);
     c.dispose();
@@ -1265,19 +1553,19 @@ describe("a file's changes in the Editor", () => {
     await act(async () => answer());
     await tick();
     await tick();
-    expect(rowNow()).toBe("old");
+    expect(rowNow()).toBe("new");
     c.dispose();
   });
 
   it("leaves what is selected and shown alone when another file changes", async () => {
     const { c, agent } = await withChanges();
-    const view = codeView(CHANGES);
-    act(() => view.dispatch({ selection: { anchor: 0, head: 5 }, userEvent: "select" }));
-    const before = view.state;
+    const drawn = drawnBy(CHANGES);
+    selectCode(CHANGES, [1, 1], [1, 6]);
+    const before = codeText(CHANGES);
     await agent(now);
-    expect(codeView(CHANGES)).toBe(view);
-    expect(view.state.doc).toBe(before.doc);
-    expect(view.state.selection.main.toJSON()).toEqual({ anchor: 0, head: 5 });
+    expect(drawnBy(CHANGES)).toBe(drawn);
+    expect(codeText(CHANGES)).toBe(before);
+    expect(selectedIn(CHANGES)).toEqual([[1, 1], [1, 6]]);
     c.dispose();
   });
 
@@ -1290,7 +1578,7 @@ describe("a file's changes in the Editor", () => {
     await act(() => new Promise((done) => setTimeout(done, 200)));
     await click(button("a.txt line 12: line 12"));
     expect(caretOf(CODE).line).toBe(12);
-    expect(screen.getByTestId("file-content").querySelector('[aria-current="true"]')?.textContent).toBe("line 12");
+    expect(marked("Code of a.txt", "code-here")).toHaveLength(1);
     c.dispose();
   });
 

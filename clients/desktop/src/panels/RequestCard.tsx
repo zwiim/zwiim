@@ -93,7 +93,8 @@ export function RequestCard({
                 key={o.option_id}
                 ref={ref(i)}
                 size="sm"
-                variant={o.kind.startsWith("allow") ? "brand" : "outline"}
+                // One answer stands out: allowing this once, not allowing it for good.
+                variant={o.kind === "allow_once" ? "brand" : "outline"}
                 disabled={busy}
                 onClick={() => answerAt(i)}
               >
@@ -155,6 +156,9 @@ function useAnswerKeys({
       if (target?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
       // Only from the session the card asks in (or nothing focused): never from another panel.
       if (target && target !== document.body && !target.closest("[data-answer-keys]")) return;
+      // Nor from a menu or a question open in the session: their keys are about something else.
+      const popup = target?.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]');
+      if (popup && !buttons.current.some((b) => b && popup.contains(b))) return;
       // In the Editor nothing focused is most often code that just went from under the caret: a key meant for it is no answer.
       if ((!target || target === document.body) && document.querySelector("[data-editor-area]")) return;
       const { count, pick, enter, escape } = latest.current;

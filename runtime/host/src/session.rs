@@ -2232,10 +2232,10 @@ pub(crate) mod orchestration_tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// Every `refs/zwiim` ref in `dir`'s repository, sorted.
+    /// Every checkpoint ref in `dir`'s repository, sorted.
     pub(crate) fn zwiim_refs(dir: &Path) -> Vec<String> {
         let mut refs: Vec<String> =
-            fixture_git(dir, &["for-each-ref", "--format=%(refname)", "refs/zwiim"])
+            fixture_git(dir, &["for-each-ref", "--format=%(refname)", "refs/zwiim/checkpoints"])
                 .lines()
                 .map(str::to_string)
                 .collect();
@@ -2294,6 +2294,114 @@ pub(crate) mod orchestration_tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         false
+    }
+
+    /// The paths workspace `wid` has to review.
+    async fn to_review(dir: &Path, wid: &str) -> Vec<String> {
+        crate::git_harness::review::to_review(dir, wid, None)
+            .await
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// Start a session of `agent`; its connection is the launcher's next.
+    async fn begin(
+        db: &AppDatabase,
+        mgr: &ConnectionManager,
+        launcher: &FakeLauncher,
+        wid: &str,
+        agent: AgentType,
+    ) -> String {
+        let sid = start(db, mgr, launcher, wid, agent, text("go"), None, &Default::default())
+            .await
+            .unwrap();
+        settle().await;
+        sid
+    }
+
+    #[tokio::test]
+    async fn any_agent_leaves_a_review_a_custom_one_too() {
+        let agents = crate::models::agent::BUILTIN_AGENT_TYPES
+            .iter()
+            .copied()
+            .chain([AgentType::Custom("my-agent")]);
+        for agent in agents {
+            let db = fresh_in_memory_db().await;
+            let (wid, dir) = git_workspace(&db).await;
+            let mgr = ConnectionManager::new();
+            let launcher = FakeLauncher::new(mgr.clone_ref());
+            std::fs::write(dir.join("mine.txt"), "mine\n").unwrap();
+            let sid = begin(&db, &mgr, &launcher, &wid, agent).await;
+            // No tool call says so: only the file does.
+            std::fs::write(dir.join("a.txt"), "agent\n").unwrap();
+            assert_eq!(to_review(&dir, &wid).await, ["a.txt"], "{agent:?}");
+            end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
+            assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 1, "end")).await);
+            assert_eq!(to_review(&dir, &wid).await, ["a.txt"], "{agent:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn two_sessions_in_a_workspace_share_one_review() {
+        let db = fresh_in_memory_db().await;
+        let (wid, dir) = git_workspace(&db).await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let first = begin(&db, &mgr, &launcher, &wid, AgentType::Codex).await;
+        std::fs::write(dir.join("a.txt"), "first\n").unwrap();
+        let second = begin(&db, &mgr, &launcher, &wid, AgentType::ClaudeCode).await;
+        end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
+        assert!(wait_for_ref(&dir, &checkpoint_ref(&first, 1, "end")).await);
+        // The second still works: this is its own, not the person's.
+        std::fs::write(dir.join("b.txt"), "second\n").unwrap();
+        end_turn_observed(&mgr, "fake-conn-2", "cancelled").await;
+        assert!(wait_for_ref(&dir, &checkpoint_ref(&second, 1, "end")).await);
+        assert_eq!(to_review(&dir, &wid).await, ["a.txt", "b.txt"]);
+        // With both done, this is the person's.
+        std::fs::write(dir.join("mine.txt"), "mine\n").unwrap();
+        assert_eq!(to_review(&dir, &wid).await, ["a.txt", "b.txt"]);
+    }
+
+    #[tokio::test]
+    async fn a_host_that_stopped_mid_turn_still_has_the_review() {
+        let db = fresh_in_memory_db().await;
+        let (wid, dir) = git_workspace(&db).await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = begin(&db, &mgr, &launcher, &wid, AgentType::Codex).await;
+        std::fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        // A new Host over the same repository.
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        send(&db, &mgr, &launcher, &sid, text("again"), None).await.unwrap();
+        settle().await;
+        std::fs::write(dir.join("b.txt"), "agent\n").unwrap();
+        end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
+        assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 2, "end")).await);
+        assert_eq!(to_review(&dir, &wid).await, ["a.txt", "b.txt"]);
+    }
+
+    #[tokio::test]
+    async fn a_review_that_cannot_be_read_never_stops_a_prompt() {
+        let db = fresh_in_memory_db().await;
+        let (wid, dir) = git_workspace(&db).await;
+        let mgr = ConnectionManager::new();
+        let launcher = FakeLauncher::new(mgr.clone_ref());
+        let sid = begin(&db, &mgr, &launcher, &wid, AgentType::Codex).await;
+        std::fs::write(dir.join("a.txt"), "agent\n").unwrap();
+        end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
+        assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 1, "end")).await);
+        std::fs::write(dir.join(".git/index.lock"), "").unwrap();
+        send(&db, &mgr, &launcher, &sid, text("again"), None).await.unwrap();
+        settle().await;
+        assert_eq!(launcher.prompts_for("fake-conn-1").len(), 2);
+        std::fs::remove_file(dir.join(".git/index.lock")).unwrap();
+        // What that turn changes is not taken for the person's.
+        std::fs::write(dir.join("b.txt"), "agent\n").unwrap();
+        end_turn_observed(&mgr, "fake-conn-1", "end_turn").await;
+        assert!(wait_for_ref(&dir, &checkpoint_ref(&sid, 2, "end")).await);
+        assert_eq!(to_review(&dir, &wid).await, ["a.txt", "b.txt"]);
     }
 
     #[tokio::test]

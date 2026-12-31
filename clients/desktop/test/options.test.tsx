@@ -127,6 +127,12 @@ describe("plan banner", () => {
 });
 
 describe("full access banner", () => {
+  it("only tells a screen reader over a docked composer, where the chip shows it", () => {
+    render(<FullAccessBanner modes={{ ...CLAUDE_MODES, current: "bypassPermissions" }} disabled={false} quiet onChange={vi.fn()} />);
+    expect(screen.getByRole("status").className).toBe("sr-only");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("makes the agent's full-access mode obvious and easy to leave", () => {
     const onChange = vi.fn();
     render(<FullAccessBanner modes={{ ...CLAUDE_MODES, current: "bypassPermissions" }} disabled={false} onChange={onChange} />);
@@ -467,6 +473,13 @@ describe("open session options", () => {
     await tick();
     expect(t.calls.find((c) => c.op === "session.set_options")!.params).toEqual({ session_id: "s1", model: "opus" });
     expect(chip().getAttribute("aria-label")).toContain("Opus");
+    controller.dispose();
+  });
+
+  it("says Plan on the chip while Codex's plan switch is on", async () => {
+    const { controller, frame } = await open(new FakeTransport());
+    await frame({ type: "snapshot", epoch: "e", event_seq: 1, snapshot: snapshot({ ...opts(), plan: true } as never, "idle") });
+    expect(chip().getAttribute("aria-label")).toMatch(/^Plan mode, /);
     controller.dispose();
   });
 

@@ -641,6 +641,12 @@ async fn async_main() -> Exit {
         // `show_ui`'s surfaces go to the one Agent UI the host feed and the
         // protocol read.
         listener.set_agent_ui(state.agent_ui());
+        // What an agent says of its changes goes to the review it is of.
+        listener.set_explainer(zwiim_host::review::Explainer::new(
+            state.db.conn.clone(),
+            state.reviews().clone(),
+            state.host_feed.clone(),
+        ));
         // Connector proxies are answered once the Host's connectors are
         // made (finishing revocations a Host exit interrupted, r3 §4.4).
         {

@@ -1,6 +1,6 @@
 // The Agents & models page (spec §9.1): which of the host's agents are ready,
 // "Manage agents…" for the Agents library (setting up, signing in, keys and
-// adding agents), whether agents may delegate, and what a new chat starts with.
+// adding agents), whether agents may delegate, whether they explain their changes, and what a new chat starts with.
 
 import { useEffect } from "react";
 import { AgentIcon } from "@/components/AgentIcon";
@@ -18,7 +18,20 @@ export const DELEGATION_DESCRIPTION =
   "An agent can hand a task to another agent on this Mac, such as Codex to Claude. Each runs in its own chat and " +
   "uses its own account. Applies to chats started after you change it.";
 
-export function AgentsPage({ hostSettings, delegation }: { hostSettings: boolean; delegation: boolean }) {
+export const EXPLAIN_CHANGES_TITLE = "Explain each change";
+export const EXPLAIN_CHANGES_DESCRIPTION =
+  "The agent says what each change does and why, beside it in the Editor. Uses more tokens: a few hundred on every " +
+  "turn that changes files. Turning it on applies to chats started after.";
+
+export function AgentsPage({
+  hostSettings,
+  delegation,
+  explainChanges,
+}: {
+  hostSettings: boolean;
+  delegation: boolean;
+  explainChanges: boolean;
+}) {
   const controller = useController();
   const agents = useHost((s) => s.agents);
   const openAgents = useOpenAgents();
@@ -63,6 +76,7 @@ export function AgentsPage({ hostSettings, delegation }: { hostSettings: boolean
         </div>
       </section>
       {delegation && <DelegationSwitch />}
+      {explainChanges && <ExplainChangesSwitch />}
       {hostSettings && <ModelsSettings />}
     </>
   );
@@ -82,6 +96,28 @@ function DelegationSwitch() {
           checked={values["delegation.enabled"] === true}
           disabled={!online}
           onChange={(on) => update({ "delegation.enabled": on })}
+        />
+      ) : (
+        <LoadError error={error} />
+      )}
+    </>
+  );
+}
+
+/** Whether agents explain their changes (`review.explain_changes`, unset is off). */
+function ExplainChangesSwitch() {
+  const online = useOnline();
+  const { values, error, update } = useHostSettings();
+  return (
+    <>
+      <SettingGroup title="Review" />
+      {values ? (
+        <SwitchRow
+          setting={{ id: "explain-changes", title: EXPLAIN_CHANGES_TITLE, description: EXPLAIN_CHANGES_DESCRIPTION }}
+          testId="explain-changes"
+          checked={values["review.explain_changes"] === true}
+          disabled={!online}
+          onChange={(on) => update({ "review.explain_changes": on })}
         />
       ) : (
         <LoadError error={error} />

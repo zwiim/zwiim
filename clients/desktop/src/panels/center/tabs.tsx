@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, MessageSquare, Plus, SquareTerminal, X } from "lucide-react";
 import { hasCapability, type DiffRequest, type SessionSummary } from "@zwiim/sdk";
@@ -31,6 +32,8 @@ export interface OpenDoc {
 export interface OpenAt {
   view?: "file" | "changes" | "same";
   line?: number;
+  /** Which of the changes left to review, for one stepped to from another file. */
+  change?: "first" | "last";
   n: number;
 }
 
@@ -42,6 +45,11 @@ const NO_SESSIONS: SessionSummary[] = [];
 export const TERMINAL_TAB = "terminal";
 /** The Editor's tab for the browser, beside its files'. */
 export const BROWSER_TAB = "browser";
+/** The Editor's tab for Git: the commits and the commit form. */
+export const GIT_TAB = "git";
+/** The Editor's tabs that are not files, in the order they were opened. */
+export type PageTab = typeof BROWSER_TAB | typeof GIT_TAB;
+export const PAGE_NAMES: Record<PageTab, string> = { [BROWSER_TAB]: "Browser", [GIT_TAB]: "Git" };
 
 /** ⌘1 to ⌘9: ⌘9 goes to the last tab. */
 export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` as ShortcutId);
@@ -49,7 +57,7 @@ export const TAB_SHORTCUTS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `tab-${n}` a
 /** A center tab (mockup v24 `.tab`): a 28px pill, filled and medium when it is the one shown. */
 export const tabClass = (selected: boolean) =>
   cn(
-    "group flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-control px-2.5 text-ui transition-colors",
+    "group relative flex h-7 max-w-56 shrink-0 items-center gap-2 rounded-control px-2.5 text-ui transition-colors",
     selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-muted hover:text-foreground",
   );
 
@@ -57,7 +65,8 @@ export const tabClass = (selected: boolean) =>
 export const tabClose = (selected: boolean) =>
   cn(
     "hover:bg-muted -mr-1 rounded-sm p-0.5 opacity-0 transition-[opacity,background-color] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100",
-    selected && "opacity-100",
+    // On another tab it lies over the end of the name, so no gap waits for it.
+    selected ? "opacity-100" : "bg-background absolute right-2.5 bg-[linear-gradient(var(--muted),var(--muted))]",
   );
 
 /**
@@ -319,6 +328,9 @@ export function useDeleteSession(onDeleted: (id: string) => void, tabs = OPEN_TA
   };
 }
 
+/** What the question takes under what asked it, at its tallest (px). */
+const ROOM_UNDER = 160;
+
 /**
  * Confirm deleting a session, under its tab. The host refuses while the
  * agent is working; nothing is retried.
@@ -379,7 +391,8 @@ export function DeleteSession({
     }
   }
 
-  return (
+  // In the window, not in the bar that asked: that may be a container, which `fixed` would be placed in.
+  return createPortal(
     <>
       {open && <div className="fixed inset-0 z-40" onPointerDown={() => !pending && onClose()} />}
       <div
@@ -391,6 +404,12 @@ export function DeleteSession({
         inert={!open}
         // Tab stays on its two buttons, never into the chat behind it.
         onKeyDown={(e) => {
+          // Its Esc closes it, and nothing it was asked from.
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!pending) onClose();
+          }
           if (e.key !== "Tab") return;
           const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
           const edge = e.shiftKey ? buttons[0] : buttons[buttons.length - 1];
@@ -399,7 +418,8 @@ export function DeleteSession({
           (e.shiftKey ? buttons[buttons.length - 1] : buttons[0])?.focus();
         }}
         style={{
-          top: anchor.bottom + 6,
+          // Asked from the foot of the window, it opens upward.
+          ...(anchor.bottom + ROOM_UNDER > window.innerHeight ? { bottom: window.innerHeight - anchor.top + 6 } : { top: anchor.bottom + 6 }),
           left: Math.max(8, Math.min(anchor.right - 288, window.innerWidth - 296)),
         }}
       >
@@ -418,6 +438,7 @@ export function DeleteSession({
           </Button>
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }

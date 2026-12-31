@@ -35,6 +35,24 @@ const run = (frames: SessionFrame[], view: SessionView = initialSessionView("s1"
   frames.reduce(reduceSession, view);
 
 describe("session view", () => {
+  it("adds up what the agent writes, until its call or turn is over", () => {
+    const start = (seq: number, id = "w1") => ev(seq, "agent.writing", { tool_call_id: id, path: "a.ts", start: true, old_text: "x", append: "one" });
+    const more = (seq: number, append: string, id = "w1") => ev(seq, "agent.writing", { tool_call_id: id, path: "a.ts", start: false, old_text: null, append });
+    const status = (seq: number, status: string) => ev(seq, "agent.tool_call_update", { tool_call_id: "w1", title: null, status, content: null });
+    const at = (...events: SessionEvent[]) =>
+      run([{ type: "attaching" }, { type: "snapshot", epoch: "e1", seq: 5, snapshot: baseSnapshot }, ...events.map((event) => ({ type: "event" as const, event }))]).writing;
+    expect(at()).toBeNull();
+    // Joined halfway, the start is not known.
+    expect(at(more(6, "two"))).toBeNull();
+    const all = { tool_call_id: "w1", path: "a.ts", old_text: "x", text: "one two", done: false };
+    expect(at(start(6), more(7, " two"), more(8, "?", "other"))).toEqual(all);
+    expect(at(start(6), more(7, " two"), status(8, "in_progress"))).toEqual(all);
+    expect(at(start(6), more(7, " two"), status(8, "completed"))).toEqual({ ...all, done: true });
+    expect(at(start(6), status(7, "failed"))).toBeNull();
+    expect(at(start(6), ev(7, "agent.turn_complete", { stop_reason: "cancelled" }))).toBeNull();
+    expect(at(start(6), start(7, "w2"))?.tool_call_id).toBe("w2");
+  });
+
   it("rebuilds the live turn from a snapshot plus later events", () => {
     const v = run([
       { type: "attaching" },

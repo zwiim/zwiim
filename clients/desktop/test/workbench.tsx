@@ -50,7 +50,7 @@ export async function mount(t: FakeTransport, ui: React.ReactNode) {
 export function workbenchHost() {
   const t = new FakeTransport();
   t.handlers["host.hello"] = () =>
-    hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.publish") });
+    hostHello({ capabilities: CLIENT_CAPABILITIES.filter((c) => c !== "workspace.publish" && c !== "workspace.review") });
   t.handlers["workspace.list"] = () => [ws("w1"), ws("w2")];
   t.handlers["session.list"] = (p) =>
     p.workspace_id === "w2"

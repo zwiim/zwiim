@@ -26,6 +26,7 @@ import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
 import type { Place } from "./place";
 import type { Drive } from "../editor/drive/attach";
+import type { Marks } from "../editor/review/marks";
 import type { Shown } from "./use-file-load";
 
 /**
@@ -94,6 +95,9 @@ export function PreviewBody({
   return null;
 }
 
+/** Said over a comparison with the disk while there is typing. */
+export const NOT_SAVED_NOTE = "Your edits are not saved, so they are not shown here";
+
 const changesTo = (path: string) => `${CHANGES_LABEL} to ${basename(path)}`;
 
 /** A line diff with its folds, opened per fold. */
@@ -124,32 +128,33 @@ function Changes({ path, lines, layout, testId, note }: { path: string; lines: F
 /** Text: compared with the agent's version, as the branch changed it, as a page, as lines, or page and lines side by side. */
 export function TextBody({
   path,
-  text,
+  text = "",
   layout,
   result = null,
-  compare,
-  changes,
-  markdown,
-  book,
+  compare = null,
+  changes = null,
+  markdown = null,
+  book = false,
   lines,
-  editable,
+  editable = null,
   place,
   code = null,
   unsaved = false,
   drive = null,
 }: {
   path: string;
-  text: string;
+  /** Not needed for lines drawn in its place. */
+  text?: string;
   layout: DiffLayout;
   /** What the agent did, or proposes, to the file. */
-  result?: { lines: FileLine[]; testId: string; note?: string } | null;
+  result?: { lines: FileLine[]; testId: string; note?: string; marks?: Marks | null } | null;
   /** Your typing against the file as it is now. */
-  compare: FileLine[] | null;
+  compare?: FileLine[] | null;
   /** The branch's change to the file, for the Changes view. */
-  changes: FileLine[] | null;
+  changes?: FileLine[] | null;
   /** Markdown's view, or null for any other text. */
-  markdown: "preview" | "source" | "split" | null;
-  book: boolean;
+  markdown?: "preview" | "source" | "split" | null;
+  book?: boolean;
   lines: {
     changes?: LineChanges;
     bars: boolean;
@@ -161,7 +166,7 @@ export function TextBody({
     goTo?: { line: number; n: number };
   };
   /** Double-click starts editing; null while editing or when it can't be edited. */
-  editable: (() => void) | null;
+  editable?: (() => void) | null;
   /** Where the person is in the file, whichever way it is drawn. */
   place: RefObject<Place | null>;
   /** Drawn by the Editor's code surface (`CodeText`), rather than as the viewer's lines. */
@@ -172,10 +177,10 @@ export function TextBody({
   drive?: Drive | null;
 }) {
   const drawn = result
-    ? { lines: result.lines, testId: result.testId, note: result.note }
+    ? { lines: result.lines, testId: result.testId, note: result.note, marks: result.marks }
     : compare
     ? { lines: compare, testId: "file-compare", note: "Your edits, against the file as the agent left it" }
-    : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? "Your edits are not saved, so they are not shown here" : undefined };
+    : changes && { lines: changes, testId: "file-changes-view", note: unsaved ? NOT_SAVED_NOTE : undefined };
   if (drawn && code) {
     const { matches, current, goTo, onCaret } = lines;
     return (

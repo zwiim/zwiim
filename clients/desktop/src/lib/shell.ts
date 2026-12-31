@@ -51,21 +51,20 @@ export function shellMode({ window, sidebar, panel }: { window: number; sidebar:
 }
 
 /** The Editor's tool rail. */
-export const EDITOR_RAIL = 64;
+export const EDITOR_RAIL = 44;
 /** The Editor's Explorer: where its width starts, and how far a drag takes it. */
-export const EXPLORER = { initial: 264, min: 200, max: 420 } as const;
+export const EXPLORER = { initial: 252, min: 200, max: 420 } as const;
 /** The conversation beside the Editor's code. */
-export const EDITOR_CHAT = { initial: 400, min: 320, max: 560 } as const;
-/** Under this the Explorer has no column: it opens as a drawer from the rail. */
-export const EXPLORER_DOCKS = 900;
+export const EDITOR_CHAT = { initial: 372, min: 320, max: 560 } as const;
+/** Under this the conversation has no column: a row at the foot has its session, the message and the way to it. */
+export const CHAT_BESIDE = 860;
+/** Under this the Explorer opens as a drawer: beside the conversation, and with the conversation hidden. */
+export const EXPLORER_DOCKS = { beside: 1200, alone: 900 } as const;
 
 /**
- * The Editor's width table. The conversation sits beside the code while the
- * code keeps `CENTER_MIN` next to a conversation of its minimum or more, at its
- * stored width or the room, whichever is less; otherwise only the composer
- * docks, under the code. `chatWidth` is the width it shows at (docked under
- * the code, the stored width, for a wider window), and `explorerWidth` the
- * Explorer's: a wide one gives way before the code does.
+ * The Editor's width table. The code keeps `CENTER_MIN`; the conversation has its room next, and the Explorer what is left:
+ * as the window narrows it is the Explorer that goes, since the rail and a key bring it back. `chatWidth` is the width the
+ * conversation shows at (at the foot, the stored width, for a wider window), and `explorerWidth` the Explorer's.
  */
 export function editorMode({
   window,
@@ -80,12 +79,11 @@ export function editorMode({
   explorerHidden: boolean;
   chatHidden: boolean;
 }): { explorer: "docked" | "drawer"; chat: "side" | "dock"; chatWidth: number; explorerWidth: number } {
-  const docks = window >= EXPLORER_DOCKS;
+  const beside = window >= CHAT_BESIDE && !chatHidden;
+  const docks = window >= (beside ? EXPLORER_DOCKS.beside : EXPLORER_DOCKS.alone);
   const beyond = window - EDITOR_RAIL - CENTER_MIN;
-  const explorerWidth = docks ? Math.max(EXPLORER.min, Math.min(explorer, beyond)) : explorer;
+  const explorerWidth = docks ? Math.max(EXPLORER.min, Math.min(explorer, beyond - (beside ? EDITOR_CHAT.min : 0))) : explorer;
   const room = beyond - (docks && !explorerHidden ? explorerWidth : 0);
-  // Too narrow for the Explorer is too narrow for the conversation, though its column went.
-  const beside = docks && !chatHidden && room >= EDITOR_CHAT.min;
   return {
     explorer: docks ? "docked" : "drawer",
     chat: beside ? "side" : "dock",

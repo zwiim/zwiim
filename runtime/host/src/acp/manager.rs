@@ -918,6 +918,12 @@ impl ConnectionManager {
             Some(db) => crate::settings::user_preferences(db).await,
             None => Default::default(),
         };
+        let delegation = self.delegation_snapshot().map(|injection| {
+            crate::acp::connection::DelegationInjection {
+                explain_changes: preferences.explain_changes,
+                ..injection
+            }
+        });
         let session_started_rx = spawn_agent_connection(
             connection_id.clone(),
             agent_type,
@@ -930,7 +936,7 @@ impl ConnectionManager {
             self.connections.clone(),
             preferred_mode_id,
             preferred_config_values,
-            self.delegation_snapshot(),
+            delegation,
             self.terminal_shell_config.clone(),
             preferences,
             engine,

@@ -211,6 +211,8 @@ struct Shared {
     prs: mpsc::UnboundedSender<PrCmd>,
     /// `(workspace_id, session_id)` of each resolve turn sent.
     resolves: mpsc::UnboundedSender<(String, String)>,
+    /// Workspaces whose review a person decided on.
+    reviews: mpsc::UnboundedSender<String>,
 }
 
 /// The host's feed. Started by its first subscriber; runs for the life of
@@ -309,6 +311,14 @@ impl HostFeed {
         }
     }
 
+    /// What is to review in `workspace_id` moved, maybe with no file: tell
+    /// clients to read it again. Nobody to tell before the feed has started.
+    pub fn review_changed(&self, workspace_id: &str) {
+        if let Some(shared) = self.shared.get() {
+            let _ = shared.reviews.send(workspace_id.to_string());
+        }
+    }
+
     /// Session `session_id` was sent a turn resolving `workspace_id`'s
     /// conflicts: publish it as resolving them until that turn ends.
     pub async fn resolve_started(&self, state: &Arc<AppState>, workspace_id: &str, session_id: &str) {
@@ -397,11 +407,13 @@ async fn start(
 
     let (tx, _) = broadcast::channel(SUBSCRIBER_CAPACITY);
     let (resolves, resolve_rx) = mpsc::unbounded_channel();
+    let (reviews, review_rx) = mpsc::unbounded_channel();
     let shared = Arc::new(Shared {
         projection: Mutex::new(task.projection.clone()),
         tx,
         prs: pr_cmd,
         resolves,
+        reviews,
     });
     tokio::spawn(task.run(
         shared.clone(),
@@ -410,6 +422,7 @@ async fn start(
         pr_rx,
         conflict_rx,
         resolve_rx,
+        review_rx,
         clones_rx,
         keep_awake_rx,
         downloads_rx,
@@ -738,6 +751,7 @@ impl FeedTask {
         mut pr_rx: mpsc::UnboundedReceiver<PrResult>,
         mut conflict_rx: mpsc::UnboundedReceiver<ConflictResult>,
         mut resolve_rx: mpsc::UnboundedReceiver<(String, String)>,
+        mut review_rx: mpsc::UnboundedReceiver<String>,
         mut clones_rx: tokio::sync::watch::Receiver<u64>,
         mut keep_awake_rx: tokio::sync::watch::Receiver<Option<KeepAwakeStatus>>,
         mut downloads_rx: tokio::sync::watch::Receiver<u64>,
@@ -775,6 +789,11 @@ impl FeedTask {
                 }
                 Some(result) = conflict_rx.recv() => {
                     self.apply_conflicts(&shared, result);
+                    continue;
+                }
+                Some(workspace_id) = review_rx.recv() => {
+                    let changed = json!({ "workspace_id": workspace_id });
+                    self.publish(&shared, vec![("workspace.diff_changed", changed)]);
                     continue;
                 }
                 Some((workspace_id, session_id)) = resolve_rx.recv() => {

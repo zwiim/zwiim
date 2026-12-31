@@ -9,7 +9,7 @@ use super::checkpoint::{self, CheckpointKey, Phase, Saved, SkipReason};
 // ── fixtures ────────────────────────────────────────────────────────────
 
 /// `git <args>` in `dir`, isolated from the user's Git config. Its stdout.
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_raw(dir, args);
     assert!(
         out.status.success(),
@@ -33,7 +33,7 @@ fn git_raw(dir: &Path, args: &[&str]) -> std::process::Output {
         .expect("run git")
 }
 
-fn write(dir: &Path, rel: &str, text: &str) {
+pub(super) fn write(dir: &Path, rel: &str, text: &str) {
     let path = dir.join(rel);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -42,7 +42,7 @@ fn write(dir: &Path, rel: &str, text: &str) {
 }
 
 /// A repository with one commit holding `a.txt` and a `.gitignore`.
-fn repo() -> (TempDir, std::path::PathBuf) {
+pub(super) fn repo() -> (TempDir, std::path::PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("repo");
     std::fs::create_dir_all(&root).unwrap();
@@ -83,7 +83,7 @@ fn tree_files(root: &Path, rev: &str) -> Vec<String> {
         .collect()
 }
 
-fn zwiim_refs(root: &Path) -> Vec<String> {
+pub(super) fn zwiim_refs(root: &Path) -> Vec<String> {
     git(
         root,
         &["for-each-ref", "--format=%(refname)", "refs/zwiim/"],

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GitBranch, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import { hasCapability, type GitLogEntry, type GitLogResult, type GitStatusEntry, type WorkspaceInfo } from "@zwiim/sdk";
 import { ListSkeleton, NotGitRepository } from "@/panels/DiffPanel";
@@ -10,6 +10,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { layoutGraph } from "@/lib/git-graph";
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { cn } from "@/lib/utils";
+import { useReview } from "./editor/review/store";
 import { CommitSheetBody } from "./git/CommitSheet";
 import { DetailSheetBody } from "./git/DetailSheet";
 import { GraphList, type GitRow } from "./git/GraphList";
@@ -40,11 +41,14 @@ type Sheet = { kind: "commit" } | { kind: "detail"; sha: string } | null;
  */
 export function GitPanel({
   workspace,
+  editor = false,
   wide = false,
   onWide,
   onOpenDiff,
 }: {
   workspace: WorkspaceInfo;
+  /** In the Editor, which is for reviewing: what is still to review is left out of a commit unless ticked. */
+  editor?: boolean;
   /** The panel is widened beside a narrow chat; rows show their author. */
   wide?: boolean;
   onWide?(wide: boolean): void;
@@ -69,6 +73,13 @@ export function GitPanel({
   // The commit draft lives here, so closing the sheet keeps it.
   const [message, setMessage] = useState("");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const review = useReview(isRepo ? workspaceId : null);
+  const reviewFiles = review?.files;
+  /** The person keeps and undoes here: what they have not got to yet is left out. In the Chat view, someone who does not loses nothing. */
+  const reviews = editor || !!review?.decisions;
+  /** What was left out for being not reviewed, not by the person. */
+  const leftOut = useRef<ReadonlySet<string>>(new Set());
+  const toReview = useMemo(() => new Map(reviewFiles?.map((f) => [f.path, f.changes])), [reviewFiles]);
   const list = useRef<HTMLDivElement | null>(null);
   const lastDetail = useRef<GitLogEntry | undefined>(undefined);
   const loads = useRef(0);
@@ -101,6 +112,7 @@ export function GitPanel({
     setStatus(null);
     setLog(null);
     setExcluded(new Set());
+    leftOut.current = new Set();
     setMessage("");
     setNotice(null);
     setSheet(null);
@@ -127,6 +139,17 @@ export function GitPanel({
     return layoutGraph(changed > 0 ? [{ id: WIP, parents: head ? [head] : [] }, ...commits] : commits);
   }, [graph, entries, changed, head]);
   const ahead = useMemo(() => aheadOf(entries, head), [entries, head]);
+
+  // What an agent changed and nobody looked at is not committed by default. Once it is, it is again.
+  const committing = sheet?.kind === "commit";
+  useLayoutEffect(() => {
+    if (!committing) return;
+    const { current: before } = leftOut;
+    const left = new Set(reviews ? toReview.keys() : []);
+    leftOut.current = left;
+    // One ticked again by hand stays so.
+    setExcluded((was) => new Set([...[...was].filter((f) => !before.has(f) || left.has(f)), ...[...left].filter((f) => !before.has(f))]));
+  }, [committing, reviews, toReview]);
 
   // Nothing left to commit: the commit sheet has no work.
   useEffect(() => {
@@ -259,8 +282,11 @@ export function GitPanel({
             message={message}
             onMessage={setMessage}
             excluded={excluded}
+            toReview={toReview}
             onExcluded={setExcluded}
             onCommitted={(n) => {
+              // The next one is ticked afresh.
+              leftOut.current = new Set();
               setNotice(`Committed ${n} ${n === 1 ? "file" : "files"}.`);
               closeSheet();
             }}

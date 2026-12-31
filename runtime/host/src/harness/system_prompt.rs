@@ -22,6 +22,9 @@ pub enum Layer {
     /// L2c: when to show a working tool (Agent UI) instead of text, for an
     /// agent that has Zwiim's tools.
     AgentUi,
+    /// How the agent says why it changed something, for the review, when the
+    /// user asked for that.
+    Explain,
     /// L3: the origin's default branch and the Git workflow around it.
     Git,
     /// L4: the user's own instructions from their Zwiim settings, Host-wide
@@ -47,12 +50,13 @@ pub enum Authority {
 }
 
 impl Layer {
-    pub const ORDER: [Layer; 9] = [
+    pub const ORDER: [Layer; 10] = [
         Layer::Runtime,
         Layer::Rules,
         Layer::Workspace,
         Layer::Browser,
         Layer::AgentUi,
+        Layer::Explain,
         Layer::Git,
         Layer::ProjectInstructions,
         Layer::Skills,
@@ -65,6 +69,7 @@ impl Layer {
             Layer::Rules
             | Layer::Browser
             | Layer::AgentUi
+            | Layer::Explain
             | Layer::Git
             | Layer::ProjectInstructions
             | Layer::Skills
@@ -79,6 +84,7 @@ impl Layer {
             Layer::Workspace => Some(workspace(input)),
             Layer::Browser => browser(input),
             Layer::AgentUi => agent_ui(input),
+            Layer::Explain => explain(input),
             Layer::Git => git(input),
             Layer::ProjectInstructions => user(input),
             Layer::Skills => None,
@@ -122,6 +128,7 @@ fn rules() -> String {
         "Rules",
         &[
             "Inspect before changing. Make the smallest correct change. Keep unrelated user changes.".into(),
+            "Change files with your file-editing tool when you have one, not with `sed`, a script or other terminal commands: the user watches each edit as you write it.".into(),
             "Ask before destructive or irreversible actions: discarding changes, reset --hard, force-push, deleting branches or data.".into(),
             "Commit, push, open a PR or merge only when asked. Never commit secrets.".into(),
             "Never expose, print, commit, or persist credentials, API keys, tokens, private keys, or other secrets.".into(),
@@ -144,6 +151,14 @@ fn agent_ui(input: &HarnessInput) -> Option<String> {
         .map(|l| l.to_string())
         .collect();
     input.tools.then(|| section("Agent UI", &lines))
+}
+
+fn explain(input: &HarnessInput) -> Option<String> {
+    let lines: Vec<String> = super::EXPLAIN_LINES.iter().map(|l| l.to_string()).collect();
+    // The tool is there where the review is.
+    let reviewed = input.git.as_ref().is_some_and(|git| git.top);
+    (input.tools && reviewed && input.preferences.explain_changes)
+        .then(|| section("Changes", &lines))
 }
 
 /// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
@@ -290,6 +305,7 @@ mod tests {
         HarnessInput {
             cwd: "/w/repo/pune".into(),
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: Some("pune".into()),
@@ -309,6 +325,7 @@ mod tests {
         let root = HarnessInput {
             cwd: "/w/repo".into(),
             git: Some(GitFacts {
+                top: true,
                 worktree: false,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
@@ -401,6 +418,38 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_is_told_to_explain_only_when_the_user_asked_for_it() {
+        assert!(!render(&worktree()).contains(crate::constants::EXPLAIN_TOOL));
+        let asked = HarnessInput {
+            preferences: UserPreferences {
+                explain_changes: true,
+                ..Default::default()
+            },
+            ..worktree()
+        };
+        let text = render(&asked);
+        assert_eq!(
+            sections(&text),
+            [
+                "Runtime",
+                "Rules",
+                "Workspace",
+                "Agent UI",
+                "Changes",
+                "Git"
+            ]
+        );
+        for line in super::super::EXPLAIN_LINES {
+            assert!(text.contains(&format!("- {line}\n")), "{line}");
+        }
+        let toolless = render(&HarnessInput {
+            tools: false,
+            ..asked
+        });
+        assert!(!toolless.contains(crate::constants::EXPLAIN_TOOL));
+    }
+
+    #[test]
     fn an_agent_without_zwiims_tools_is_told_git_and_gh() {
         let text = render(&HarnessInput {
             tools: false,
@@ -476,6 +525,7 @@ mod tests {
                 Layer::Rules,
                 Layer::Workspace,
                 Layer::AgentUi,
+                Layer::Explain,
                 Layer::Git,
             ]
             .iter()
@@ -542,6 +592,7 @@ mod tests {
     fn the_default_branch_is_whatever_origin_names() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/master".into()),
                 placeholder_branch: None,
@@ -558,6 +609,7 @@ mod tests {
     fn a_root_checkout_has_no_worktree_lines() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: false,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
@@ -573,6 +625,7 @@ mod tests {
     fn without_a_remote_nothing_names_a_default_branch() {
         let text = render(&HarnessInput {
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: None,
                 placeholder_branch: None,
@@ -624,6 +677,7 @@ mod tests {
         UserPreferences {
             pull_request: set(pull_request),
             branch_name: set(branch_name),
+            ..Default::default()
         }
     }
 

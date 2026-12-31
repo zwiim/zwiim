@@ -8,6 +8,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { errorMessage, useController, useOnline } from "@/lib/host-context";
 import { handToChat } from "@/lib/page-handoff";
 import { shortcut, useShortcut, type ShortcutId } from "@/lib/shortcuts";
+import type { OpenAt } from "../../center/tabs";
 import type { Drive, Picked } from "./attach";
 import { linesName, linesText, reference, type Lines } from "./lines";
 import { letLinesGo, setAsking, setSelected } from "./selection";
@@ -50,10 +51,14 @@ export const LINE_BOX = "data-line-box";
 export interface DriveTo {
   /** The worktree's session on screen; null without one. */
   sessionId: string | null;
+  /** Its agent's name. */
+  agent: string;
   /** A question went to it: its conversation shows. */
   onAsked(): void;
   /** Show another file of the worktree, in its changes. */
   onOpen(path: string): void;
+  /** The person goes on to another file to review, at a change of it when they stepped there. */
+  onReview(path: string, change?: OpenAt["change"]): void;
   /** The proposal (its request) drawn in place of the file on screen; null when it is not. */
   onProposal(requestId: string | null): void;
   /** Goes up when the card asks to show it, over typing too. */
@@ -230,7 +235,7 @@ export function useSelectionBox({
             role="group"
             aria-label={`${asked.label} about ${name}`}
             {...{ [LINE_BOX]: "" }}
-            className="bg-popover shadow-pop rounded-card sticky left-[calc(var(--numbers)+0.5rem)] ml-2 flex w-[min(36rem,calc(100cqw-var(--numbers)-1.5rem))] flex-col gap-2 border p-2 font-sans whitespace-normal"
+            className="bg-popover shadow-pop rounded-card sticky left-[calc(var(--numbers)+0.5rem)] ml-2 flex w-[min(36rem,calc(100cqw-var(--numbers)-var(--overview,0px)-1.5rem))] flex-col gap-2 border p-2 font-sans whitespace-normal"
             onKeyDown={(e) => {
               if (e.key !== "Escape" || e.defaultPrevented) return;
               e.preventDefault();

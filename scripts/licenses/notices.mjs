@@ -63,7 +63,7 @@ function licenseOf(pkg) {
 function licenseText(dir) {
   const files = fs
     .readdirSync(dir)
-    .filter((f) => /^(licen[cs]e|copying|notice)(\b|[-_.]|$)/i.test(f))
+    .filter((f) => /^(licen[cs]e|copying|notice|third-?party-?notices)(\b|[-_.]|$)/i.test(f))
     .sort();
   return files.map((f) => fs.readFileSync(path.join(dir, f), "utf8").trim()).join("\n\n");
 }
@@ -152,6 +152,12 @@ function incorporated() {
       id: "Codeg 0.31.1 (https://github.com/xintaofei/codeg)",
       license: "Apache-2.0",
       text: `Portions of the Zwiim Host and Desktop UI are derived from Codeg and were modified by Zwiim.\n\n${codeg}`,
+    },
+    {
+      // Monaco ships the font without naming it in its own notices.
+      id: "Codicons (https://github.com/microsoft/vscode-codicons), in monaco-editor",
+      license: "CC-BY-4.0",
+      text: "Copyright (c) Microsoft Corporation. The icon font is used unmodified, under the Creative Commons\nAttribution 4.0 International License: https://creativecommons.org/licenses/by/4.0/",
     },
   ];
 }

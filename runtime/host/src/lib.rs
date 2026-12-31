@@ -62,6 +62,7 @@ pub mod protocol;
 pub mod redact;
 pub mod follow_ups;
 pub mod session;
+pub mod review;
 pub mod session_checkpoints;
 pub mod session_commands;
 pub mod session_options;

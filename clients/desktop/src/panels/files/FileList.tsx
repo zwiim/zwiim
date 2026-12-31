@@ -57,6 +57,7 @@ export function FilesPanel({
   onMoved,
   reveal,
   active = true,
+  place = "panel",
 }: {
   workspaceId: string;
   /** Git can say what changed. */
@@ -72,6 +73,8 @@ export function FilesPanel({
   reveal?: { path: string; n: number } | null;
   /** Its tab is the one showing. */
   active?: boolean;
+  /** In the Editor's Explorer the changes are a list of their own under the files: no filter for them here. */
+  place?: "panel" | "editor";
 }) {
   const controller = useController();
   const compat = useHost((s) => s.connection.compat);
@@ -507,7 +510,7 @@ export function FilesPanel({
     <div className="flex h-full min-h-0 flex-col">
       <PanelToolbar label="Files">
         {can.find && (
-          <label className="bg-muted focus-within:ring-ring/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 focus-within:ring-2">
+          <label className="bg-muted @container/filter focus-within:ring-ring/50 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 focus-within:ring-2">
             <Search className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
             <input
               className="text-ui placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent outline-none"
@@ -536,14 +539,15 @@ export function FilesPanel({
               </button>
             ) : (
               // Quick open by name from anywhere (mockup v24 `.fsearch kbd`).
-              <span aria-hidden>
+              // It gives way first: the box says what it is at any width.
+              <span className="@max-[136px]/filter:hidden" aria-hidden>
                 <Kbd keys={shortcut("open-file").combo} />
               </span>
             )}
           </label>
         )}
         {!can.find && <span className="text-muted-foreground flex-1 text-xs">Workspace files</span>}
-        {isGitRepo && (
+        {isGitRepo && place === "panel" && (
           <Tooltip content="Only the files this branch changed">
             <Button
               size="xs"

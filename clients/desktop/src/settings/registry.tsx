@@ -45,7 +45,7 @@ import {
   ZoomSetting,
 } from "@/settings/appearance";
 import { AdvancedSettings } from "@/settings/advanced";
-import { AgentsPage, DELEGATION_DESCRIPTION } from "@/settings/agents";
+import { AgentsPage, DELEGATION_DESCRIPTION, EXPLAIN_CHANGES_DESCRIPTION, EXPLAIN_CHANGES_TITLE } from "@/settings/agents";
 import {
   AlwaysShowContextToggle,
   FollowUpModeSetting,
@@ -136,6 +136,8 @@ export interface SettingsContext {
   autoMerge: boolean;
   /** The host lets agents hand tasks to other agents, on asking (capability `settings.delegation`). */
   delegationSettings: boolean;
+  /** The host can have agents explain their changes (capability `workspace.review_reasons`). */
+  explainChanges: boolean;
   /** What the window shows, whose repository the Repository page opens on. */
   workspaceId?: string | null;
   /** The setting a link or a search opened, so a page can open what holds it. */
@@ -235,8 +237,12 @@ export const TABS: readonly TabDef[] = [
       "delegate",
       "delegation",
       "subagent",
+      "explain",
+      "why",
     ],
-    panel: (ctx) => <AgentsPage hostSettings={ctx.hostSettings} delegation={ctx.delegationSettings} />,
+    panel: (ctx) => (
+      <AgentsPage hostSettings={ctx.hostSettings} delegation={ctx.delegationSettings} explainChanges={ctx.explainChanges} />
+    ),
   },
   {
     id: "instructions",
@@ -553,6 +559,14 @@ export const SETTINGS: readonly SettingDef[] = [
       description: DELEGATION_DESCRIPTION,
       keywords: ["delegate", "delegation", "subagent", "hand off", "multi-agent"],
       available: (ctx) => ctx.delegationSettings,
+    },
+    {
+      id: "explain-changes",
+      group: "Review",
+      title: EXPLAIN_CHANGES_TITLE,
+      description: EXPLAIN_CHANGES_DESCRIPTION,
+      keywords: ["why", "reason", "explain", "review", "editor", "tokens"],
+      available: (ctx) => ctx.explainChanges,
     },
     {
       id: "default-agent",

@@ -6,10 +6,11 @@
 // (`--tok-light`, `--tok-dark`), and styles.css picks one by the window's
 // theme, so switching light and dark never re-colors anything.
 
-import { Fragment, useEffect, useMemo, useState } from "react";
-import type { HighlighterCore, ThemedToken, ThemeRegistration } from "shiki/core";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import type { Grammar, GrammarState, HighlighterCore, ThemedToken, ThemeRegistration } from "shiki/core";
 import { bundledLanguages } from "shiki/langs";
 import { bundledThemes } from "shiki/themes";
+import { Coloring } from "@/lib/coloring";
 import { codeTheme, type CodeTheme } from "@/lib/prefs";
 import { usePref } from "@/lib/use-pref";
 
@@ -94,6 +95,8 @@ function core(): Promise<HighlighterCore> {
 /** What is loaded: kept apart from the highlighter so a render can ask without waiting. */
 let ready: HighlighterCore | null = null;
 const loading = new Map<string, Promise<void>>();
+/** Goes up as a language loads: that may make others anew (Markdown, for a language in it), and where they stood means nothing after. */
+let grammars = 0;
 
 function load(key: string, run: (h: HighlighterCore) => Promise<void>): Promise<void> {
   let p = loading.get(key);
@@ -117,7 +120,10 @@ function themesOf(theme: CodeTheme): CodeThemeDef {
 export async function prepare(lang: string, theme: CodeTheme): Promise<void> {
   const def = themesOf(theme);
   await Promise.all([
-    load(`lang:${lang}`, (h) => h.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages])),
+    load(`lang:${lang}`, async (h) => {
+      await h.loadLanguage(bundledLanguages[lang as keyof typeof bundledLanguages]);
+      grammars++;
+    }),
     ...[def.light, def.dark]
       .filter((t) => t !== "zwiim")
       .map((t) => load(`theme:${t}`, (h) => h.loadTheme(bundledThemes[t as keyof typeof bundledThemes]))),
@@ -128,6 +134,34 @@ function loaded(lang: string, def: CodeThemeDef): boolean {
   if (!ready) return false;
   const themes = ready.getLoadedThemes();
   return ready.getLoadedLanguages().includes(lang) && themes.includes(def.light) && themes.includes(def.dark);
+}
+
+/** One look of a theme and a language's grammar in it, for an editor that colors line by line. */
+export interface LineGrammar {
+  /** The look's name: tokens of another look number their colors differently. */
+  look: string;
+  /** The grammar to read a line with. Asked for before each line: other code may have been colored in between. */
+  grammar(): Grammar;
+  /** The color of each number in a token: a hex, or a `var()` of the app's own theme. */
+  colors: readonly string[];
+}
+
+/** Null until `prepare` has loaded both. */
+export function lineGrammar(lang: string, theme: CodeTheme, dark: boolean): LineGrammar | null {
+  const def = themesOf(theme);
+  if (!loaded(lang, def)) return null;
+  const h = ready!;
+  const look = dark ? def.dark : def.light;
+  const { theme: resolved, colorMap } = h.setTheme(look);
+  return {
+    look,
+    grammar: () => {
+      h.setTheme(look);
+      return h.getLanguage(lang);
+    },
+    // The app's theme has stand-ins where its variables go.
+    colors: colorMap.map((c) => (c && resolved.colorReplacements?.[c.toLowerCase()]) || c),
+  };
 }
 
 /** Whether code this size is colored at all. */
@@ -149,33 +183,105 @@ export function tokensNow(code: string, lang: string | null, theme: CodeTheme): 
   const def = themesOf(theme);
   if (!loaded(lang, def)) return null;
   try {
-    return ready!.codeToTokens(code, {
-      lang,
-      themes: { light: def.light, dark: def.dark },
-      defaultColor: false,
-      cssVariablePrefix: "--tok-",
-      tokenizeMaxLineLength: 1000,
-      tokenizeTimeLimit: 500,
-    }).tokens;
+    return colored(code, lang, def).tokens;
   } catch {
     return null;
   }
 }
 
+/** `code` in both of the theme's looks, from where `grammarState` left off. */
+function colored(code: string, lang: string, { light, dark }: CodeThemeDef, grammarState?: GrammarState) {
+  const { tokens, grammarState: after } = ready!.codeToTokens(code, {
+    lang,
+    // Each theme goes over the code again: one that is both is asked for once.
+    themes: light === dark ? { light } : { light, dark },
+    defaultColor: false,
+    cssVariablePrefix: "--tok-",
+    tokenizeMaxLineLength: 1000,
+    tokenizeTimeLimit: 500,
+    grammarState,
+  });
+  for (const line of tokens) for (const t of line) t.htmlStyle = lookOf(t.htmlStyle as Record<string, string>, light === dark);
+  return { tokens, after };
+}
+
+/** The looks tokens have: a few dozen, each kept once however many tokens have it. */
+const tokenLooks = new Map<string, Record<string, string>>();
+function lookOf(style: Record<string, string>, both: boolean): Record<string, string> {
+  const key = `${both} ${Object.entries(style).join()}`;
+  let look = tokenLooks.get(key);
+  if (!look) {
+    look = { ...style };
+    if (both) for (const k of Object.keys(style)) look[k.replace("--tok-light", "--tok-dark")] = style[k]!;
+    tokenLooks.set(key, look);
+  }
+  return look;
+}
+
+/** How long coloring keeps the window at once: as a text shows, and each time after. Half a frame, so the rest has the other. */
+const FIRST_MS = 12;
+const SLICE_MS = 8;
+/** How often what a long text has so far is drawn. */
+const DRAW_MS = 120;
+
+/** The texts last colored, each with its language and theme, and how many had loaded: the same file in another view has its colors at once. */
+let recent: { key: string; with: number; coloring: Coloring }[] = [];
+/** The characters they may have together, but for the last one. */
+const RECENT_CHARS = 500_000;
+/** A text shorter than this is colored as fast as it is found. */
+const WORTH_KEEPING = 4_000;
+
+function coloringOf(key: string, text: string, lang: string, def: CodeThemeDef): Coloring {
+  const at = recent.find((r) => r.key === key && r.with === grammars && r.coloring.text === text);
+  const coloring =
+    at?.coloring.copy() ??
+    new Coloring(text, (line, before) => {
+      const { tokens, after } = colored(line.replace(/\r$/, ""), lang, def, before);
+      return { tokens: tokens[0] ?? [], after };
+    });
+  if (text.length < WORTH_KEEPING) return coloring;
+  let room = RECENT_CHARS;
+  // The one it was copied from goes: they have the same lines.
+  recent = [{ key, with: grammars, coloring }, ...recent.filter((r) => r !== at && r.with === grammars && (room -= r.coloring.text.length) > 0)];
+  return coloring;
+}
+
+/** Each line's tokens; undefined for one not colored yet. */
+export type ColoredLines = readonly (readonly ThemedToken[] | undefined)[];
+
 /**
  * Colored lines for each text, in the chosen code theme, or null for one not
- * colored (yet). Re-renders once a language loads or the theme changes.
+ * colored (yet). What changes in a text is colored at once; a long one comes
+ * a stretch at a time, its other lines undefined until then. Re-renders as
+ * they come, once a language loads and when the theme changes.
  */
-export function useHighlighted(texts: readonly string[], lang: string | null): (ThemedToken[][] | null)[] {
+export function useHighlighted(texts: readonly string[], lang: string | null): (ColoredLines | null)[] {
   const theme = usePref(codeTheme);
   const [version, setVersion] = useState(0);
-  const wanted = lang !== null && texts.some(highlightable);
-  const tokens = useMemo(
-    () => texts.map((t) => tokensNow(t, lang, theme)),
-    // `version` re-reads once a load lands; texts compare by content.
+  const own = useRef<{ key: string; with: number; colorings: (Coloring | null)[] }>({ key: "", with: 0, colorings: [] });
+  const wanted = useMemo(() => lang !== null && texts.some(highlightable), [lang, texts]);
+  const { tokens, finished } = useMemo(() => {
+    const def = themesOf(theme);
+    const none = { tokens: texts.map((): ColoredLines | null => null), finished: true };
+    if (!lang || !loaded(lang, def)) return none;
+    const key = `${lang} ${def.id}`;
+    if (own.current.key !== key) own.current = { key, with: grammars, colorings: [] };
+    if (own.current.with !== grammars) own.current.colorings.forEach((c) => c?.forget());
+    own.current.with = grammars;
+    const { colorings } = own.current;
+    let finished = true;
+    const tokens = texts.map((text, i) => {
+      if (!highlightable(text)) return (colorings[i] = null);
+      const coloring = (colorings[i] ??= coloringOf(key, text, lang, def));
+      coloring.update(text);
+      coloring.work(FIRST_MS);
+      finished &&= coloring.finished;
+      return coloring.tokens;
+    });
+    return { tokens, finished };
+    // `version` re-reads once a load lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [texts.join("\u0000"), lang, theme, version],
-  );
+  }, [texts, lang, theme, version]);
   const missing = wanted && tokens.every((t) => t === null);
   useEffect(() => {
     if (!missing || !lang) return;
@@ -188,6 +294,21 @@ export function useHighlighted(texts: readonly string[], lang: string | null): (
       live = false;
     };
   }, [missing, lang, theme]);
+  // What is left, a slice at a time.
+  useEffect(() => {
+    if (finished) return;
+    const { colorings } = own.current;
+    const loadedThen = grammars;
+    const drawn = performance.now();
+    let timer = setTimeout(function slice() {
+      // With other grammars it begins again.
+      if (grammars === loadedThen) colorings.find((c) => c && !c.finished)?.work(SLICE_MS);
+      const over = grammars !== loadedThen || colorings.every((c) => !c || c.finished);
+      if (over || performance.now() - drawn > DRAW_MS) setVersion((v) => v + 1);
+      else timer = setTimeout(slice);
+    });
+    return () => clearTimeout(timer);
+  }, [tokens, finished]);
   return tokens;
 }
 
@@ -204,10 +325,10 @@ export function TokenLine({ tokens }: { tokens: readonly ThemedToken[] }) {
 export function HighlightedCode({ code, lang }: { code: string; lang: string | null }) {
   const [tokens] = useHighlighted([code], lang);
   if (!tokens) return code;
-  return tokens.map((line, i) => (
+  return code.split("\n").map((text, i) => (
     <Fragment key={i}>
       {i > 0 && "\n"}
-      <TokenLine tokens={line} />
+      {tokens[i] ? <TokenLine tokens={tokens[i]} /> : text}
     </Fragment>
   ));
 }

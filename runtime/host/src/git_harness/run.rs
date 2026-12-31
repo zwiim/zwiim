@@ -69,7 +69,25 @@ pub(super) async fn run(
     limit: Duration,
     what: &str,
 ) -> Result<Output, GitError> {
-    run_inner(cmd, None, limit, what).await
+    run_inner(cmd, None, limit, what).await.map(text)
+}
+
+/// As [`run`], its output as the bytes it is: a file's content need not be UTF-8.
+pub(super) async fn run_bytes(
+    cmd: tokio::process::Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+    what: &str,
+) -> Result<std::process::Output, GitError> {
+    run_inner(cmd, input, limit, what).await
+}
+
+fn text(out: std::process::Output) -> Output {
+    Output {
+        status: out.status,
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
 }
 
 /// As [`run`], with `input` written to the child's stdin (then closed).
@@ -79,7 +97,7 @@ pub(super) async fn run_with_input(
     limit: Duration,
     what: &str,
 ) -> Result<Output, GitError> {
-    run_inner(cmd, Some(input), limit, what).await
+    run_inner(cmd, Some(input), limit, what).await.map(text)
 }
 
 /// Spawn `cmd` in its own process group and wait for it within `limit`,
@@ -89,7 +107,7 @@ async fn run_inner(
     input: Option<&[u8]>,
     limit: Duration,
     what: &str,
-) -> Result<Output, GitError> {
+) -> Result<std::process::Output, GitError> {
     use tokio::io::AsyncWriteExt;
 
     cmd.stdin(if input.is_some() {
@@ -128,11 +146,7 @@ async fn run_inner(
     match finished {
         Ok(Ok(out)) => {
             group.disarm();
-            Ok(Output {
-                status: out.status,
-                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            })
+            Ok(out)
         }
         Ok(Err(e)) => Err(
             GitError::new(GitErrorCode::Failed, format!("{what}: failed"))

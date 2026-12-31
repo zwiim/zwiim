@@ -38,13 +38,15 @@ pub use user_instructions::InstructionTexts;
 
 /// The version of the instruction text. Bump it whenever the text rendered
 /// for the same facts changes.
-pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/7";
+pub const INSTRUCTIONS_VERSION: &str = "zwiim-instructions/9";
 
 /// Git facts about a session's working directory. The current branch is
 /// left out on purpose, except the placeholder a Host-made worktree starts
 /// on: the agent can switch branches mid-session, so it asks Git instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitFacts {
+    /// The working directory is the checkout's top, not a folder inside it.
+    pub top: bool,
     /// The working directory is a linked worktree, not a main checkout.
     pub worktree: bool,
     /// The origin's default branch, e.g. `origin/main`.
@@ -55,15 +57,17 @@ pub struct GitFacts {
     pub placeholder_branch: Option<String>,
 }
 
-/// What the user asked of every agent about Git, in their own words, from
-/// the Host's settings. Each is trimmed and non-empty when present. Their
-/// general instructions are [`InstructionTexts`].
+/// What the user asked of every agent, from the Host's settings: about Git in
+/// their own words, each trimmed and non-empty when present, and whether to
+/// explain changes. Their general instructions are [`InstructionTexts`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserPreferences {
     /// For opening pull requests.
     pub pull_request: Option<String>,
     /// For naming branches.
     pub branch_name: Option<String>,
+    /// Say why each change was made, with `explain_changes`.
+    pub explain_changes: bool,
 }
 
 /// What the harness knows about a session when it opens.
@@ -100,6 +104,14 @@ pub const AGENT_UI_LINES: [&str; 3] = [
     "When the person wants something to use rather than read (a calculator, converter, planner, form, or a comparison or data to explore), show it in the chat with the `show_ui` tool from zwiim-mcp instead of describing it. Answer in text for explanations, facts, short answers and code.",
     "Put the math in the UI with `calc` and `series` bound to its inputs, so it updates as they change; never fill in numbers you worked out.",
     "If the person asks for text only, or `show_ui` isn't available, answer in text.",
+];
+
+/// When an agent with Zwiim's tools says why it changed what it changed, told
+/// in its session instructions and by the tool server when it connects. The
+/// person reads it beside each change, in the Editor.
+pub const EXPLAIN_LINES: [&str; 2] = [
+    "When a turn changed files, call `explain_changes` from zwiim-mcp once, after your last edit and before your final reply. The person reads it beside each change while deciding to keep or undo it. When no file changed, call it only if the person asks why.",
+    "Say what the code doesn't show, in few words, and leave out a part with nothing to say. Don't mention the call in your reply.",
 ];
 
 /// The instructions an agent session runs with, and their identity for logs.
@@ -147,6 +159,7 @@ async fn git_facts(cwd: &Path) -> Option<GitFacts> {
         None
     };
     Some(GitFacts {
+        top: crate::git_repo::is_git_repo(cwd),
         worktree,
         default_branch,
         placeholder_branch,
@@ -674,6 +687,7 @@ mod tests {
         HarnessInput {
             cwd: "/w/repo/pune".into(),
             git: Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: Some("pune".into()),
@@ -730,12 +744,12 @@ mod tests {
     /// on purpose, bump `INSTRUCTIONS_VERSION` and update the digest.
     #[test]
     fn the_version_names_the_text() {
+        let mut input = worktree();
+        input.preferences.explain_changes = true;
+        let made = instruct(&input);
         assert_eq!(
-            (
-                instruct(&worktree()).version,
-                instruct(&worktree()).digest.as_str()
-            ),
-            ("zwiim-instructions/7", "2aa654f7a4de")
+            (made.version, made.digest.as_str()),
+            ("zwiim-instructions/9", "742545f20474")
         );
     }
 
@@ -1264,6 +1278,7 @@ mod tests {
         assert_eq!(
             gather(&repo, Default::default()).await.git,
             Some(GitFacts {
+                top: true,
                 worktree: false,
                 default_branch: None,
                 placeholder_branch: None,
@@ -1289,6 +1304,7 @@ mod tests {
         assert_eq!(
             input.git,
             Some(GitFacts {
+                top: true,
                 worktree: true,
                 default_branch: Some("origin/main".into()),
                 placeholder_branch: None,
