@@ -1289,6 +1289,10 @@ worktree that is archived, or a read-only repository root, has no Editor.
     choice. A new or deleted file is one tinted text. Typing that is not saved is not in Changes, and a line over it says so.
 12. ⌃G, or `:12` in ⌘P, goes to a line, opening its fold. Wrap long lines is a button, remembered; ⌥Z does it where
     nothing is typed, because it is a letter on some keyboards.
+    **Format file** (⇧⌥F with the caret in the file, and ⌘K) lays the file out as one step of undo, not saved; today JSON has a formatter. What it did,
+    or why not, stands in the status bar for six seconds. A file with changes left to review is not formatted ("Review the 3 changes first"), and
+    nothing is formatted by itself: laid out anew, what an agent changed could not be told apart. A JSON file's mistakes are marked as it is typed.
+    **Snippets** of the extensions that are on are among the suggestions, each with what it is beside it.
 13. **Selected lines.** A bar (`popover`, 28px buttons) stands by where the selecting ended, once the mouse is up: Edit
     ⌘I, Ask ⌘L, Note ⌘⇧M, Copy reference. Each opens the box under the lines, up to 576 wide and past the line numbers; the
     three are one control in it, and what was typed stays through all of them and through Esc. With nothing selected the
@@ -2132,3 +2136,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-29 | Desktop: explaining each change is a setting, off at first | User call: a few hundred tokens on every turn that changes files is too much to spend unasked. Off, the agent has neither the tool nor the instruction, so it costs nothing |
 | 2026-12-30 | Desktop: the Editor's code and changes are Monaco, not CodeMirror; this reverses 2026-12-27 | User call: most people who open an editor know VS Code, and Monaco brings its habits at once. Its diff takes our own comparison, so what is drawn is still what Keep and Undo act on. Given up: walking removed lines in one column (side by side they can be), and an undo free of the agent's writes, which Monaco cannot do without damaging the text. It costs about 80 MB of memory and loads only when the Editor shows code. Its TypeScript help stays off: it cannot see the project, and called 303 things wrong in one correct file |
 | 2026-12-31 | Desktop: the Editor can have a theme of its own, for its code area only | Asked for by the user, who chose the code area over the whole view, to look at first: the window keeps one look, and nothing changes color between Chat and Editor. The code theme stays for the transcript, where a page of another color in each block would be noise |
+| 2026-12-31 | Desktop: extensions for the Editor, from a list of ours, run by a bridge of ours | User call, over VS Code's own engine: agents do most of the work, so an extension is a light helper for a person's small edits, and must cost nothing while it is not used. "Extension" is what helps a person in the Editor; "Connector" stays what gives agents tools. Snippets come first, as they are data and run no code |
