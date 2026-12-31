@@ -58,7 +58,10 @@ impl Explanation {
     /// The line it is near; empty without one.
     fn line(&self) -> String {
         let lines = self.near.as_deref().unwrap_or_default().lines();
-        lines.map(one_line).find(|l| !l.is_empty()).unwrap_or_default()
+        lines
+            .map(one_line)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
     }
 }
 
@@ -72,12 +75,14 @@ impl Words {
             }
             let kept: String = line.chars().take(most - 1).collect();
             // At a word's end, unless that leaves half of it.
-            let end = kept.rfind(' ').filter(|end| *end * 2 > kept.len()).unwrap_or(kept.len());
+            let end = kept
+                .rfind(' ')
+                .filter(|end| *end * 2 > kept.len())
+                .unwrap_or(kept.len());
             format!("{}…", kept[..end].trim_end_matches([' ', ',', ';', ':']))
         };
-        let part = |text: Option<String>| {
-            text.map(|t| cut(t, REASON_CHARS)).filter(|t| !t.is_empty())
-        };
+        let part =
+            |text: Option<String>| text.map(|t| cut(t, REASON_CHARS)).filter(|t| !t.is_empty());
         Self {
             what: cut(self.what, REASON_WHAT_CHARS),
             why: part(self.why),
@@ -159,8 +164,11 @@ pub async fn explain(
     files.dedup();
     for file in files {
         let changes = changed(root, &now, file).await?;
-        let (mut near, whole): (Vec<_>, Vec<_>) =
-            said.iter().copied().filter(|(_, e)| e.file == file).partition(|(_, e)| !e.line().is_empty());
+        let (mut near, whole): (Vec<_>, Vec<_>) = said
+            .iter()
+            .copied()
+            .filter(|(_, e)| e.file == file)
+            .partition(|(_, e)| !e.line().is_empty());
         let (old, others): (Vec<Said>, Vec<Said>) = all.into_iter().partition(|s| s.file == file);
         all = others;
         let before = matched(&old, &changes);
@@ -183,15 +191,18 @@ pub async fn explain(
             placed[*n] = true;
         }
         let of_file = said.iter().filter(|(_, e)| e.file == file);
-        done.missed.extend(of_file.map(|(n, _)| *n).filter(|n| !placed[*n]));
+        done.missed
+            .extend(of_file.map(|(n, _)| *n).filter(|n| !placed[*n]));
 
         let spoken: BTreeSet<usize> = (0..changes.len()).filter(|k| words[*k].is_some()).collect();
         let kept: BTreeSet<usize> = (0..changes.len())
             .filter(|k| !spoken.contains(k))
             .filter_map(|k| before[k].map(|(n, _)| n))
             .collect();
-        let replaced: BTreeSet<usize> =
-            spoken.iter().filter_map(|k| before[*k].map(|(n, _)| n)).collect();
+        let replaced: BTreeSet<usize> = spoken
+            .iter()
+            .filter_map(|k| before[*k].map(|(n, _)| n))
+            .collect();
         all.extend(old.into_iter().enumerate().filter_map(|(n, s)| {
             let stays = kept.contains(&n) || (held.contains(file) && !replaced.contains(&n));
             stays.then_some(s)
@@ -228,11 +239,17 @@ fn place<'a>(
     let fits = |e: &Explanation| -> Vec<usize> {
         let near = e.line();
         let those = |has: fn(&str, &str) -> bool| -> Vec<usize> {
-            (0..changes.len()).filter(|k| changes[*k].has(|line| has(line, &near))).collect()
+            (0..changes.len())
+                .filter(|k| changes[*k].has(|line| has(line, &near)))
+                .collect()
         };
         // A whole line before a part of one.
         let whole = those(|line, near| line == near);
-        if whole.is_empty() { those(|line, near| line.contains(near)) } else { whole }
+        if whole.is_empty() {
+            those(|line, near| line.contains(near))
+        } else {
+            whole
+        }
     };
     let mut lost = Vec::new();
     let mut alike: BTreeMap<(usize, Vec<usize>), Vec<(usize, &Explanation)>> = BTreeMap::new();
@@ -243,7 +260,11 @@ fn place<'a>(
         }
     }
     for ((_, found), entries) in alike {
-        let mut free = found.into_iter().filter(|k| words[*k].is_none()).collect::<Vec<_>>().into_iter();
+        let mut free = found
+            .into_iter()
+            .filter(|k| words[*k].is_none())
+            .collect::<Vec<_>>()
+            .into_iter();
         let last = entries.len() - 1;
         for (i, (n, e)) in entries.into_iter().enumerate() {
             let take = if i == last { usize::MAX } else { 1 };
@@ -315,7 +336,11 @@ async fn changed(root: &str, now: &Now, path: &str) -> Result<Vec<Changed>, Skip
     let mut out: Vec<Changed> = Vec::new();
     for line in patch.lines() {
         if let Some(change) = hunk(line) {
-            out.push(Changed { at: change.new[0], lines: Vec::new(), marks: Vec::new() });
+            out.push(Changed {
+                at: change.new[0],
+                lines: Vec::new(),
+                marks: Vec::new(),
+            });
         } else if let (Some(last), true) = (out.last_mut(), line.starts_with(['+', '-'])) {
             last.lines.push(line.to_string());
         }
@@ -324,7 +349,11 @@ async fn changed(root: &str, now: &Now, path: &str) -> Result<Vec<Changed>, Skip
         let mark = |line: &String| {
             let text = format!("{}{}", &line[..1], line[1..].trim());
             let plain = !text.contains(char::is_alphanumeric);
-            format!("{}{}", if plain { PLAIN } else { "" }, &format!("{:x}", Sha256::digest(text))[..12])
+            format!(
+                "{}{}",
+                if plain { PLAIN } else { "" },
+                &format!("{:x}", Sha256::digest(text))[..12]
+            )
         };
         let told = change.lines.iter().filter(|l| !l[1..].trim().is_empty());
         change.marks = told.take(MAX_MARKS).map(mark).collect();
@@ -383,7 +412,12 @@ fn shared(a: &[&String], b: &[&String]) -> usize {
 /// The files the last decision was on, which can be put back.
 async fn last_paths(root: &str, id: &str) -> Result<BTreeSet<String>, SkipReason> {
     let name = ref_name(id, "last");
-    let out = git_ok(root, &["for-each-ref", "--format=%(objectname)", &name], "read review").await?;
+    let out = git_ok(
+        root,
+        &["for-each-ref", "--format=%(objectname)", &name],
+        "read review",
+    )
+    .await?;
     let oid = out.stdout.trim();
     if oid.is_empty() {
         return Ok(BTreeSet::new());
@@ -394,12 +428,21 @@ async fn last_paths(root: &str, id: &str) -> Result<BTreeSet<String>, SkipReason
     };
     let paths = cat(root, paths).await?;
     let paths = String::from_utf8_lossy(&paths);
-    Ok(paths.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+    Ok(paths
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 async fn load(root: &str, id: &str) -> Result<Vec<Said>, SkipReason> {
     let name = ref_name(id, "reasons");
-    let out = git_ok(root, &["for-each-ref", "--format=%(objectname)", &name], "read reasons").await?;
+    let out = git_ok(
+        root,
+        &["for-each-ref", "--format=%(objectname)", &name],
+        "read reasons",
+    )
+    .await?;
     let oid = out.stdout.trim();
     if oid.is_empty() {
         return Ok(Vec::new());
@@ -409,8 +452,14 @@ async fn load(root: &str, id: &str) -> Result<Vec<Said>, SkipReason> {
 }
 
 async fn save(root: &str, id: &str, all: &[Said]) -> Result<(), SkipReason> {
-    let json = serde_json::to_vec(all).map_err(|e| SkipReason::Failed(format!("write reasons: {e}")))?;
+    let json =
+        serde_json::to_vec(all).map_err(|e| SkipReason::Failed(format!("write reasons: {e}")))?;
     let oid = hash(root, &json).await?;
-    git_ok(root, &["update-ref", &ref_name(id, "reasons"), &oid], "store reasons").await?;
+    git_ok(
+        root,
+        &["update-ref", &ref_name(id, "reasons"), &oid],
+        "store reasons",
+    )
+    .await?;
     Ok(())
 }

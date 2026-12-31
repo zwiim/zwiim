@@ -157,7 +157,8 @@ fn explain(input: &HarnessInput) -> Option<String> {
     let lines: Vec<String> = super::EXPLAIN_LINES.iter().map(|l| l.to_string()).collect();
     // The tool is there where the review is.
     let reviewed = input.git.as_ref().is_some_and(|git| git.top);
-    (input.tools && reviewed && input.preferences.explain_changes).then(|| section("Changes", &lines))
+    (input.tools && reviewed && input.preferences.explain_changes)
+        .then(|| section("Changes", &lines))
 }
 
 /// How the agent pushes and opens a PR: with Zwiim's Git tools when it has
@@ -429,12 +430,22 @@ mod tests {
         let text = render(&asked);
         assert_eq!(
             sections(&text),
-            ["Runtime", "Rules", "Workspace", "Agent UI", "Changes", "Git"]
+            [
+                "Runtime",
+                "Rules",
+                "Workspace",
+                "Agent UI",
+                "Changes",
+                "Git"
+            ]
         );
         for line in super::super::EXPLAIN_LINES {
             assert!(text.contains(&format!("- {line}\n")), "{line}");
         }
-        let toolless = render(&HarnessInput { tools: false, ..asked });
+        let toolless = render(&HarnessInput {
+            tools: false,
+            ..asked
+        });
         assert!(!toolless.contains(crate::constants::EXPLAIN_TOOL));
     }
 

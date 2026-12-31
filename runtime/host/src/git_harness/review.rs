@@ -177,7 +177,10 @@ pub async fn wrote(
     let mut theirs = delta(root, before, &now).await?;
     theirs.retain(|path, _| {
         paths.iter().any(|p| {
-            path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/'))
+            path == p
+                || path
+                    .strip_prefix(p.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
     });
     fold(root, &mut record, before, theirs).await?;
@@ -213,7 +216,11 @@ pub async fn renamed(
         record.seen = snapshot(root).await?.worktree_tree;
     }
     record.kept = moved(root, &record.kept, from, to).await?;
-    record.yours = record.yours.iter().map(|p| rebased(p, from, to).unwrap_or(p.clone())).collect();
+    record.yours = record
+        .yours
+        .iter()
+        .map(|p| rebased(p, from, to).unwrap_or(p.clone()))
+        .collect();
     save(root, id, &record).await?;
     super::review_reasons::renamed(root, id, from, to).await
 }
@@ -229,7 +236,12 @@ pub(super) fn rebased(path: &str, from: &str, to: &str) -> Option<String> {
 /// `tree` with `from` at `to`.
 async fn moved(root: &str, tree: &str, from: &str, to: &str) -> Result<String, SkipReason> {
     let spec = format!(":(literal){from}");
-    let out = git_ok(root, &["ls-tree", "-r", "-z", "--full-tree", tree, "--", &spec], "read kept files").await?;
+    let out = git_ok(
+        root,
+        &["ls-tree", "-r", "-z", "--full-tree", tree, "--", &spec],
+        "read kept files",
+    )
+    .await?;
     let mut entries = BTreeMap::new();
     for line in out.stdout.split('\0').filter(|l| !l.is_empty()) {
         let Some((meta, path)) = line.split_once('\t') else {
@@ -243,7 +255,13 @@ async fn moved(root: &str, tree: &str, from: &str, to: &str) -> Result<String, S
             continue;
         };
         entries.insert(path.to_string(), None);
-        entries.insert(now, Some(Entry { mode: mode.to_string(), oid: oid.to_string() }));
+        entries.insert(
+            now,
+            Some(Entry {
+                mode: mode.to_string(),
+                oid: oid.to_string(),
+            }),
+        );
     }
     with_entries(root, tree, &entries).await
 }
@@ -254,7 +272,13 @@ pub async fn forget(root: &Path, id: &str) {
         return;
     };
     let prefix = format!("{NAMESPACE}/{id}/");
-    match git_ok(root, &["for-each-ref", "--format=%(refname)", &prefix], "list reviews").await {
+    match git_ok(
+        root,
+        &["for-each-ref", "--format=%(refname)", &prefix],
+        "list reviews",
+    )
+    .await
+    {
         Ok(out) => {
             let refs: Vec<String> = out.stdout.lines().map(str::to_string).collect();
             delete_refs(root, &refs).await;
@@ -280,7 +304,11 @@ pub(super) async fn load(root: &str, id: &str) -> Result<Option<Record>, SkipRea
     let name = ref_name(id, "state");
     let out = git_ok(
         root,
-        &["for-each-ref", "--format=%(objectname)%00%(contents)", &name],
+        &[
+            "for-each-ref",
+            "--format=%(objectname)%00%(contents)",
+            &name,
+        ],
         "read review",
     )
     .await?;
@@ -331,7 +359,12 @@ pub(super) async fn save(root: &str, id: &str, record: &Record) -> Result<(), Sk
     }
     let new = commit(root, &tree, &format!("zwiim review {id}"), &trailers).await?;
     let old = record.oid.as_deref().unwrap_or("");
-    git_ok(root, &["update-ref", &ref_name(id, "state"), &new, old], "store review").await?;
+    git_ok(
+        root,
+        &["update-ref", &ref_name(id, "state"), &new, old],
+        "store review",
+    )
+    .await?;
     Ok(())
 }
 
@@ -413,7 +446,16 @@ pub(super) async fn hash(root: &str, bytes: &[u8]) -> Result<String, SkipReason>
 pub(super) async fn delta(root: &str, from: &str, to: &str) -> Result<Deltas, SkipReason> {
     let out = git_ok(
         root,
-        &["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", from, to],
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            from,
+            to,
+        ],
         "compare files",
     )
     .await?;
@@ -454,8 +496,8 @@ pub(super) async fn with_entries(
     if entries.is_empty() {
         return Ok(tree.to_string());
     }
-    let scratch = tempfile::tempdir()
-        .map_err(|e| SkipReason::Failed(format!("scratch index: {e}")))?;
+    let scratch =
+        tempfile::tempdir().map_err(|e| SkipReason::Failed(format!("scratch index: {e}")))?;
     let index = scratch.path().join("index");
     let index = index
         .to_str()
@@ -626,11 +668,7 @@ async fn merge(
 
 /// The paths to review now, and which of them hold the person's lines too.
 #[cfg(test)]
-pub(crate) async fn to_review(
-    root: &Path,
-    id: &str,
-    base: Option<&str>,
-) -> Vec<(String, bool)> {
+pub(crate) async fn to_review(root: &Path, id: &str, base: Option<&str>) -> Vec<(String, bool)> {
     let root = review_root(root, id).unwrap();
     let Some(record) = load(root, id).await.unwrap() else {
         return Vec::new();

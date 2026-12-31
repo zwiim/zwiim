@@ -176,7 +176,10 @@ pub(super) async fn git_ok(root: &str, args: &[&str], what: &str) -> Result<Outp
     checked(run(cmd, BUDGET, what).await, what)
 }
 
-pub(super) fn checked(out: Result<Output, super::error::GitError>, what: &str) -> Result<Output, SkipReason> {
+pub(super) fn checked(
+    out: Result<Output, super::error::GitError>,
+    what: &str,
+) -> Result<Output, SkipReason> {
     match out {
         Ok(out) if out.status.success() => Ok(out),
         Ok(out) => Err(SkipReason::Failed(format!("{what}: {}", out.text().trim()))),

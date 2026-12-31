@@ -24,11 +24,18 @@ async fn end(root: &Path) {
     review::end(root, W, None).await.unwrap();
 }
 async fn paths(root: &Path) -> Vec<String> {
-    to_review(root, W, None).await.into_iter().map(|(p, _)| p).collect()
+    to_review(root, W, None)
+        .await
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect()
 }
 /// `path` as last kept.
 fn kept(root: &Path, path: &str) -> String {
-    git(root, &["show", &format!("refs/zwiim/reviews/{W}/state:kept/{path}")])
+    git(
+        root,
+        &["show", &format!("refs/zwiim/reviews/{W}/state:kept/{path}")],
+    )
 }
 
 #[tokio::test]
@@ -55,7 +62,11 @@ async fn what_the_person_changes_between_turns_is_kept() {
     write(&root, "mine.txt", "mine\n");
     assert_eq!(to_review(&root, W, None).await, [("a.txt".into(), false)]);
     start(&root).await;
-    write(&root, "a.txt", &lines(&[(1, "agent"), (20, "mine"), (28, "agent")]));
+    write(
+        &root,
+        "a.txt",
+        &lines(&[(1, "agent"), (20, "mine"), (28, "agent")]),
+    );
     end(&root).await;
     assert_eq!(paths(&root).await, ["a.txt"]);
     assert_eq!(kept(&root, "a.txt"), lines(&[(20, "mine")]).trim());
@@ -89,7 +100,9 @@ async fn a_write_through_the_host_during_a_turn_is_kept() {
     write(&root, "a.txt", &lines(&[(1, "agent"), (20, "mine")]));
     write(&root, "dir/mine.txt", "mine\n");
     write(&root, "agent.txt", "agent, at the same moment\n");
-    review::wrote(&root, W, &before, &["a.txt".into(), "dir".into()]).await.unwrap();
+    review::wrote(&root, W, &before, &["a.txt".into(), "dir".into()])
+        .await
+        .unwrap();
     end(&root).await;
     assert_eq!(paths(&root).await, ["a.txt", "agent.txt"]);
     assert_eq!(kept(&root, "a.txt"), lines(&[(20, "mine")]).trim());
@@ -143,7 +156,10 @@ async fn what_the_base_branch_brings_is_not_to_review() {
     let during = to_review(&root, W, Some("main")).await;
     review::end(&root, W, Some("main")).await.unwrap();
     // A file both sides changed is the agent's merge: it is shown.
-    let expected = [("agent.txt".to_string(), false), ("both.txt".to_string(), false)];
+    let expected = [
+        ("agent.txt".to_string(), false),
+        ("both.txt".to_string(), false),
+    ];
     assert_eq!(during, expected);
     review::start(&root, W, Some("main")).await.unwrap();
     assert_eq!(to_review(&root, W, Some("main")).await, expected);
@@ -154,10 +170,16 @@ async fn a_busy_or_plain_directory_is_skipped() {
     let (tmp, root) = repo();
     let plain = tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    assert_eq!(review::start(&plain, W, None).await, Err(SkipReason::NotGit));
+    assert_eq!(
+        review::start(&plain, W, None).await,
+        Err(SkipReason::NotGit)
+    );
     write(&root, ".git/index.lock", "");
     let index = std::fs::read(root.join(".git/index")).unwrap();
-    assert_eq!(review::start(&root, W, None).await, Err(SkipReason::Busy("index_lock")));
+    assert_eq!(
+        review::start(&root, W, None).await,
+        Err(SkipReason::Busy("index_lock"))
+    );
     assert!(zwiim_refs(&root).is_empty());
     assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
 }

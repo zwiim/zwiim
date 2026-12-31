@@ -113,8 +113,7 @@ pub const EXPLAIN_TOOL_TITLE: &str = "mcp__zwiim-mcp__explain_changes";
 /// is read in the Editor, beside the changes.
 pub fn is_unshown_tool(title: &str) -> bool {
     // Codex's transcript may name a tool without its server.
-    title.trim() == EXPLAIN_TOOL
-        || crate::acp::question::is_zwiim_tool_name(title, EXPLAIN_TOOL)
+    title.trim() == EXPLAIN_TOOL || crate::acp::question::is_zwiim_tool_name(title, EXPLAIN_TOOL)
 }
 
 /// The same of a call with its input: Codex's own reviewer shows each call it

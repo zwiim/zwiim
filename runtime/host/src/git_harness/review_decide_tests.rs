@@ -35,7 +35,10 @@ async fn turn(root: &Path, work: impl FnOnce()) {
 /// `(path, changes)` of what is to review.
 async fn left(root: &Path) -> Vec<(String, usize)> {
     let files = list(root, W, None).await.unwrap().files;
-    files.into_iter().map(|f| (f.file.path, f.changes)).collect()
+    files
+        .into_iter()
+        .map(|f| (f.file.path, f.changes))
+        .collect()
 }
 
 fn all() -> Target {
@@ -77,7 +80,11 @@ async fn keeping_one_change_leaves_the_others() {
     let change = |old, new| ReviewChange { old, new };
     assert_eq!(
         d.changes,
-        [change([2, 1], [2, 1]), change([15, 1], [15, 2]), change([28, 1], [29, 1])]
+        [
+            change([2, 1], [2, 1]),
+            change([15, 1], [15, 2]),
+            change([28, 1], [29, 1])
+        ]
     );
     assert!(d.patch.unwrap().contains("\n line 9\n"));
     keep(&root, nth(&root, "a.txt", 1).await).await.unwrap();
@@ -93,7 +100,10 @@ async fn keeping_one_change_leaves_the_others() {
 async fn undoing_one_change_leaves_the_others_and_the_persons_lines() {
     let (_t, root) = repo();
     write(&root, "a.txt", &lines(&[]));
-    turn(&root, || write(&root, "a.txt", &lines(&[(2, "A"), (28, "C")]))).await;
+    turn(&root, || {
+        write(&root, "a.txt", &lines(&[(2, "A"), (28, "C")]))
+    })
+    .await;
     write(&root, "a.txt", &lines(&[(2, "A"), (15, "mine"), (28, "C")]));
     undo(&root, nth(&root, "a.txt", 0).await).await.unwrap();
     assert_eq!(read(&root, "a.txt"), lines(&[(15, "mine"), (28, "C")]));
@@ -118,7 +128,10 @@ async fn a_change_that_moved_is_refused_and_nothing_is_written() {
     moved(undo(&root, seen.clone()).await);
     moved(keep(&root, seen).await);
     let mut made_up = nth(&root, "a.txt", 0).await;
-    made_up.change = Some(ReviewChange { old: [1, 9], new: [1, 1] });
+    made_up.change = Some(ReviewChange {
+        old: [1, 9],
+        new: [1, 1],
+    });
     moved(undo(&root, made_up).await);
     for path in ["../out.txt", ".git/config", "/etc/hosts", "nothing.txt", ""] {
         moved(undo(&root, file(path)).await);
@@ -143,7 +156,8 @@ async fn whole_files_of_every_kind_go_back() {
         std::fs::remove_file(root.join("gone.txt")).unwrap();
         std::fs::rename(root.join("dir/moved.txt"), root.join("moved.txt")).unwrap();
         std::fs::remove_dir(root.join("dir")).unwrap();
-        std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(root.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
         std::fs::write(root.join("bin.dat"), [0, 1, 2]).unwrap();
         std::fs::remove_file(root.join("link")).unwrap();
         symlink("run.sh", root.join("link")).unwrap();
@@ -166,8 +180,14 @@ async fn whole_files_of_every_kind_go_back() {
     assert_eq!(read(&root, "gone.txt"), "gone\n");
     assert_eq!(read(&root, "dir/moved.txt"), "moved\n");
     assert_eq!(mode(&root.join("run.sh")), 0);
-    assert_eq!(std::fs::read(root.join("bin.dat")).unwrap(), [0, 159, 146, 150]);
-    assert_eq!(std::fs::read_link(root.join("link")).unwrap(), Path::new("a.txt"));
+    assert_eq!(
+        std::fs::read(root.join("bin.dat")).unwrap(),
+        [0, 159, 146, 150]
+    );
+    assert_eq!(
+        std::fs::read_link(root.join("link")).unwrap(),
+        Path::new("a.txt")
+    );
     assert_eq!(read(&root, "empty.txt"), "");
     assert!(!root.join("new").exists() && !root.join("moved.txt").exists());
 
@@ -184,7 +204,14 @@ async fn line_endings_and_a_missing_last_newline_come_back_as_they_were() {
     let (_t, root) = repo();
     let before = "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix";
     write(&root, "crlf.txt", before);
-    turn(&root, || write(&root, "crlf.txt", "ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n")).await;
+    turn(&root, || {
+        write(
+            &root,
+            "crlf.txt",
+            "ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n",
+        )
+    })
+    .await;
     undo(&root, nth(&root, "crlf.txt", 1).await).await.unwrap();
     assert_eq!(read(&root, "crlf.txt"), before.replace("one", "ONE"));
     undo(&root, nth(&root, "crlf.txt", 0).await).await.unwrap();
@@ -214,9 +241,15 @@ async fn a_file_of_both_line_endings_keeps_those_of_the_lines_left_alone() {
     let (_t, root) = repo();
     write(&root, ".gitattributes", "* text=auto\n");
     write(&root, "both.txt", "one\ntwo\r\nthree\r\nfour\r\nfive\n");
-    turn(&root, || write(&root, "both.txt", "one\ntwo\r\nTHREE\r\nfour\r\nfive\n")).await;
+    turn(&root, || {
+        write(&root, "both.txt", "one\ntwo\r\nTHREE\r\nfour\r\nfive\n")
+    })
+    .await;
     undo(&root, nth(&root, "both.txt", 0).await).await.unwrap();
-    assert_eq!(read(&root, "both.txt"), "one\ntwo\r\nthree\r\nfour\r\nfive\n");
+    assert_eq!(
+        read(&root, "both.txt"),
+        "one\ntwo\r\nthree\r\nfour\r\nfive\n"
+    );
 }
 
 #[tokio::test]
@@ -225,7 +258,14 @@ async fn lines_left_alone_between_two_changes_keep_their_endings_too() {
     write(&root, ".gitattributes", "* text=auto\n");
     let before = "one\r\ntwo\r\nthree\nfour\r\nfive\r\n";
     write(&root, "both.txt", before);
-    turn(&root, || write(&root, "both.txt", &before.replace("one", "ONE").replace("five", "FIVE"))).await;
+    turn(&root, || {
+        write(
+            &root,
+            "both.txt",
+            &before.replace("one", "ONE").replace("five", "FIVE"),
+        )
+    })
+    .await;
     undo(&root, file("both.txt")).await.unwrap();
     assert_eq!(read(&root, "both.txt"), before);
 }
@@ -235,7 +275,15 @@ async fn unix_line_endings_stay_where_git_would_write_windows_ones() {
     for (key, value) in [("core.autocrlf", "true"), ("core.eol", "crlf")] {
         let (_t, root) = repo();
         git(&root, &["config", key, value]);
-        write(&root, ".gitattributes", if key == "core.eol" { "* text=auto\n" } else { "" });
+        write(
+            &root,
+            ".gitattributes",
+            if key == "core.eol" {
+                "* text=auto\n"
+            } else {
+                ""
+            },
+        );
         write(&root, "unix.txt", &lines(&[]));
         write(&root, "both.txt", "one\ntwo\r\nthree\n");
         turn(&root, || {
@@ -246,7 +294,10 @@ async fn unix_line_endings_stay_where_git_would_write_windows_ones() {
         undo(&root, nth(&root, "unix.txt", 0).await).await.unwrap();
         assert_eq!(read(&root, "unix.txt"), lines(&[(28, "C")]), "{key}");
         undo(&root, file("both.txt")).await.unwrap();
-        assert!(read(&root, "both.txt").starts_with("one\ntwo\r\nthree"), "{key}");
+        assert!(
+            read(&root, "both.txt").starts_with("one\ntwo\r\nthree"),
+            "{key}"
+        );
         assert_eq!(left(&root).await, [("unix.txt".into(), 1)], "{key}");
     }
 }
@@ -286,10 +337,18 @@ async fn what_is_put_back_still_says_the_persons_lines_are_in_it() {
     for decision in [Decision::Keep, Decision::Undo] {
         let (_t, root) = repo();
         both_wrote_one_line(&root).await;
-        let done = decide(&root, W, None, &file("a.txt"), decision).await.unwrap();
+        let done = decide(&root, W, None, &file("a.txt"), decision)
+            .await
+            .unwrap();
         put_back(&root, W, None, &done.put_back).await.unwrap();
-        assert!(list(&root, W, None).await.unwrap().files[0].yours, "{decision:?}");
-        assert!(detail(&root, W, None, "a.txt").await.unwrap().yours, "{decision:?}");
+        assert!(
+            list(&root, W, None).await.unwrap().files[0].yours,
+            "{decision:?}"
+        );
+        assert!(
+            detail(&root, W, None, "a.txt").await.unwrap().yours,
+            "{decision:?}"
+        );
         assert_eq!(read(&root, "a.txt"), lines(&[(2, "A and mine")]));
     }
 }
@@ -300,7 +359,10 @@ async fn bytes_that_are_not_utf8_survive_a_change_being_undone() {
     let before = b"caf\xe9\n1\n2\n3\n4\nend\n".to_vec();
     std::fs::write(root.join("latin.txt"), &before).unwrap();
     let after = b"caf\xe9\n1\n2\n3\n4\nEND\n".to_vec();
-    turn(&root, || std::fs::write(root.join("latin.txt"), &after).unwrap()).await;
+    turn(&root, || {
+        std::fs::write(root.join("latin.txt"), &after).unwrap()
+    })
+    .await;
     undo(&root, nth(&root, "latin.txt", 0).await).await.unwrap();
     assert_eq!(std::fs::read(root.join("latin.txt")).unwrap(), before);
 }
@@ -384,7 +446,10 @@ async fn a_name_changed_only_in_case_is_decided_on_together() {
     turn(&root, || {
         std::fs::remove_file(root.join("File.txt")).unwrap();
         write(&root, "file.txt", "agent\n");
-        git(&root, &["rm", "-q", "--cached", "--ignore-unmatch", "File.txt"]);
+        git(
+            &root,
+            &["rm", "-q", "--cached", "--ignore-unmatch", "File.txt"],
+        );
         git(&root, &["add", "-f", "file.txt"]);
     })
     .await;
@@ -405,7 +470,10 @@ async fn everything_is_decided_on_only_as_it_was_seen() {
     let id = seen().await;
     assert_eq!(id, seen().await);
     write(&root, "b.txt", "agent, since\n");
-    let as_seen = |id: String| Target { list_id: Some(id), ..Target::default() };
+    let as_seen = |id: String| Target {
+        list_id: Some(id),
+        ..Target::default()
+    };
     moved(keep(&root, as_seen(id)).await);
     assert_eq!(left(&root).await.len(), 2);
     keep(&root, as_seen(seen().await)).await.unwrap();
@@ -423,7 +491,10 @@ async fn a_file_that_became_a_link_is_whole_and_others_keep_their_counts() {
         write(&root, "b.txt", &lines(&[(3, "x"), (20, "y")]));
     })
     .await;
-    assert_eq!(left(&root).await, [("a.txt".into(), 0), ("b.txt".into(), 2)]);
+    assert_eq!(
+        left(&root).await,
+        [("a.txt".into(), 0), ("b.txt".into(), 2)]
+    );
     undo(&root, file("a.txt")).await.unwrap();
     assert_eq!(read(&root, "a.txt"), "one\n");
 }
@@ -444,13 +515,19 @@ async fn a_rename_takes_what_is_to_review_with_it() {
     write(&root, "dir/a.txt", &lines(&[(3, "agent")]));
     write(&root, "dir/new.txt", "agent\n");
     rename("dir", "moved").await;
-    let both = [("moved/a.txt".to_string(), 1), ("moved/new.txt".to_string(), 1)];
+    let both = [
+        ("moved/a.txt".to_string(), 1),
+        ("moved/new.txt".to_string(), 1),
+    ];
     assert_eq!(left(&root).await, both);
     review::end(&root, W, None).await.unwrap();
     // And between turns, with an edit of the person's before it.
     write(&root, "moved/a.txt", &lines(&[(3, "agent"), (20, "mine")]));
     rename("moved/a.txt", "moved/b.txt").await;
-    assert_eq!(left(&root).await, [("moved/b.txt".into(), 1), ("moved/new.txt".into(), 1)]);
+    assert_eq!(
+        left(&root).await,
+        [("moved/b.txt".into(), 1), ("moved/new.txt".into(), 1)]
+    );
     undo(&root, all()).await.unwrap();
     assert_eq!(read(&root, "moved/b.txt"), lines(&[(20, "mine")]));
     assert!(!root.join("moved/new.txt").exists());
@@ -502,7 +579,11 @@ async fn changes_are_counted_per_file() {
         write(&root, path, &lines(&[]));
     }
     turn(&root, || {
-        write(&root, "b.txt", &lines(&[(1, "@@ -1 +1 @@"), (9, "diff --git a b"), (20, "x")]));
+        write(
+            &root,
+            "b.txt",
+            &lines(&[(1, "@@ -1 +1 @@"), (9, "diff --git a b"), (20, "x")]),
+        );
         write(&root, "c d.txt", &lines(&[(1, "x")]));
         write(&root, "é.txt", &lines(&[(1, "x"), (9, "y")]));
         write(&root, "z/a.txt", &lines(&[(3, "x")]));
@@ -510,6 +591,11 @@ async fn changes_are_counted_per_file() {
     .await;
     assert_eq!(
         left(&root).await,
-        [("b.txt".into(), 3), ("c d.txt".into(), 1), ("z/a.txt".into(), 1), ("é.txt".into(), 2)]
+        [
+            ("b.txt".into(), 3),
+            ("c d.txt".into(), 1),
+            ("z/a.txt".into(), 1),
+            ("é.txt".into(), 2)
+        ]
     );
 }

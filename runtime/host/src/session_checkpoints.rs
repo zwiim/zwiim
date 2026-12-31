@@ -30,8 +30,8 @@ use crate::app_state::AppState;
 use crate::git_harness::checkpoint::{self, Checkpoint, CheckpointKey, Phase, Saved};
 use crate::git_harness::{self, ConflictState};
 use crate::harness::unresolved_notice;
-use crate::review::{ReviewTurn, Reviews};
 use crate::models::message::{ContentBlock, MessageTurn, TurnRole};
+use crate::review::{ReviewTurn, Reviews};
 use crate::workspace::resolve::RESOLVE_ACTION;
 
 /// Turns of checkpoints kept per session.
@@ -379,7 +379,12 @@ impl TurnCheckpoints {
         let reason = reason.to_string();
         let conversation_id = turn.conversation_id;
         let root = turn.root.clone();
-        let handle = tokio::spawn(end_turn(turn, reason, self.inner.clone(), self.reviews.clone()));
+        let handle = tokio::spawn(end_turn(
+            turn,
+            reason,
+            self.inner.clone(),
+            self.reviews.clone(),
+        ));
         let done = handle.map(|_| ()).boxed().shared();
         let mut inner = self.lock();
         inner.closing.retain(|c| c.done.peek().is_none());
@@ -416,12 +421,7 @@ impl TurnCheckpoints {
 /// Check a resolve turn's result, save `turn`'s end checkpoint and log what
 /// the turn changed. A resolve turn that left conflicts owes its
 /// conversation's next turn a check.
-async fn end_turn(
-    mut turn: OpenTurn,
-    reason: String,
-    inner: Arc<Mutex<Inner>>,
-    reviews: Reviews,
-) {
+async fn end_turn(mut turn: OpenTurn, reason: String, inner: Arc<Mutex<Inner>>, reviews: Reviews) {
     if reason != "not_sent" {
         if let Some(tag) = turn.tag.as_ref().filter(|t| t.action == RESOLVE_ACTION) {
             if unresolved_after(&turn.root, tag, true).await.is_some() {

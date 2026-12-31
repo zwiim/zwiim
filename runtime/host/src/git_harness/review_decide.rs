@@ -136,7 +136,11 @@ pub(super) fn other_kind(d: &Delta) -> bool {
 
 /// Workspace `id`'s record against the worktree now; `None` before its first
 /// turn.
-pub(super) async fn now(root: &str, id: &str, base: Option<&str>) -> Result<Option<Now>, SkipReason> {
+pub(super) async fn now(
+    root: &str,
+    id: &str,
+    base: Option<&str>,
+) -> Result<Option<Now>, SkipReason> {
     let Some(record) = load(root, id).await? else {
         return Ok(None);
     };
@@ -279,7 +283,10 @@ pub async fn decide(
         record.kept = with_entries(root, &record.kept, &entries).await?;
         let put_back = remember(root, id, &was, &record.kept, &was.tree, entries.keys()).await?;
         save(root, id, &record).await?;
-        return Ok(Decided { put_back, left: Vec::new() });
+        return Ok(Decided {
+            put_back,
+            left: Vec::new(),
+        });
     }
     // Held before the first file is written: whatever stops this halfway,
     // what it took away is not gone.
@@ -290,7 +297,11 @@ pub async fn decide(
     let mut touched = delta(root, &was.tree, &after).await?;
     touched.retain(|path, _| entries.contains_key(path));
     let missed = delta(root, &meant, &after).await?;
-    let left: Vec<String> = entries.keys().filter(|p| missed.contains_key(*p)).cloned().collect();
+    let left: Vec<String> = entries
+        .keys()
+        .filter(|p| missed.contains_key(*p))
+        .cloned()
+        .collect();
     if left.len() == entries.len() && touched.is_empty() {
         delete_refs(root, &[ref_name(id, "last")]).await;
         return Err(match written {
@@ -299,7 +310,9 @@ pub async fn decide(
         });
     }
     // Changed by someone else at that moment, a file is not this decision's.
-    let ours = entries.keys().filter(|p| !missed.contains_key(*p) || written.is_err());
+    let ours = entries
+        .keys()
+        .filter(|p| !missed.contains_key(*p) || written.is_err());
     let put_back = remember(root, id, &was, &record.kept, &after, ours).await?;
     if !record.open {
         record.seen = after;
@@ -310,10 +323,20 @@ pub async fn decide(
 
 /// Take back the decision `put_back` names, when it is the last one and none
 /// of its files has changed since.
-pub async fn put_back(root: &Path, id: &str, base: Option<&str>, put_back: &str) -> Result<(), ReviewError> {
+pub async fn put_back(
+    root: &Path,
+    id: &str,
+    base: Option<&str>,
+    put_back: &str,
+) -> Result<(), ReviewError> {
     let root = review_root(root, id)?;
     let last = ref_name(id, "last");
-    let out = git_ok(root, &["for-each-ref", "--format=%(objectname)", &last], "read review").await?;
+    let out = git_ok(
+        root,
+        &["for-each-ref", "--format=%(objectname)", &last],
+        "read review",
+    )
+    .await?;
     if out.stdout.trim() != put_back || put_back.is_empty() {
         return Err(ReviewError::Moved);
     }
@@ -387,9 +410,23 @@ async fn remember(
     )
     .await?;
     // Two decisions alike in one second must not share a name.
-    let trailers = format!("Zwiim-Workspace: {id}\nZwiim-Decision: {}\n", uuid::Uuid::new_v4());
-    let oid = commit(root, &tree, &format!("zwiim review decision {id}"), &trailers).await?;
-    git_ok(root, &["update-ref", &ref_name(id, "last"), &oid], "store review").await?;
+    let trailers = format!(
+        "Zwiim-Workspace: {id}\nZwiim-Decision: {}\n",
+        uuid::Uuid::new_v4()
+    );
+    let oid = commit(
+        root,
+        &tree,
+        &format!("zwiim review decision {id}"),
+        &trailers,
+    )
+    .await?;
+    git_ok(
+        root,
+        &["update-ref", &ref_name(id, "last"), &oid],
+        "store review",
+    )
+    .await?;
     Ok(oid)
 }
 
@@ -452,7 +489,15 @@ async fn write_out(
     }
     for (path, entry) in &writes {
         if let Some(entry) = entry {
-            let _ = keep_endings(root, expected, path, entry, &made.join(path), &dir.join(path)).await;
+            let _ = keep_endings(
+                root,
+                expected,
+                path,
+                entry,
+                &made.join(path),
+                &dir.join(path),
+            )
+            .await;
         }
     }
     // Everything is ready: from this look to the last move is a moment.
@@ -488,7 +533,10 @@ async fn keep_endings(
     if !is_file(made) || !is_file(disk) {
         return Ok(());
     }
-    let (new, old) = (std::fs::read(made).map_err(failed)?, std::fs::read(disk).map_err(failed)?);
+    let (new, old) = (
+        std::fs::read(made).map_err(failed)?,
+        std::fs::read(disk).map_err(failed)?,
+    );
     let windows = |bytes: &[u8]| bytes.windows(2).any(|w| w == b"\r\n");
     if !windows(&new) && !windows(&old) {
         return Ok(());
@@ -524,7 +572,10 @@ async fn keep_endings(
     }
     let mut cmd = git(root);
     cmd.args(["hash-object", "--stdin", &format!("--path={path}")]);
-    let oid = checked(run_with_input(cmd, &out, BUDGET, "check file").await, "check file")?;
+    let oid = checked(
+        run_with_input(cmd, &out, BUDGET, "check file").await,
+        "check file",
+    )?;
     if oid.stdout.trim() == entry.oid {
         std::fs::write(made, out).map_err(failed)?;
     }
@@ -556,7 +607,10 @@ fn with_endings_of(old: &[u8], new: &[u8], changes: &[ReviewChange]) -> Vec<u8> 
         let (gone, come) = (range(change.old, old.len()), range(change.new, new.len()));
         out.extend(old[at.min(gone.start)..gone.start].concat());
         for line in &new[come] {
-            match line.strip_suffix(b"\n").filter(|l| windows && !l.ends_with(b"\r")) {
+            match line
+                .strip_suffix(b"\n")
+                .filter(|l| windows && !l.ends_with(b"\r"))
+            {
                 Some(text) => out.extend([text, b"\r\n"].concat()),
                 None => out.extend(*line),
             }
@@ -569,7 +623,11 @@ fn with_endings_of(old: &[u8], new: &[u8], changes: &[ReviewChange]) -> Vec<u8> 
 
 /// One side of a change as indices into its `len` lines.
 fn range([start, count]: [usize; 2], len: usize) -> std::ops::Range<usize> {
-    let start = if count == 0 { start } else { start.saturating_sub(1) };
+    let start = if count == 0 {
+        start
+    } else {
+        start.saturating_sub(1)
+    };
     let start = start.min(len);
     start..(start + count).min(len)
 }
@@ -582,7 +640,10 @@ fn place(made: &Path, to: &Path) -> std::io::Result<()> {
     match std::fs::rename(made, to) {
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
             // The repository is on another disk: a copy beside it, then a move.
-            let beside = tempfile::Builder::new().prefix(".zwiim-edit-").suffix(".tmp").tempdir_in(folder)?;
+            let beside = tempfile::Builder::new()
+                .prefix(".zwiim-edit-")
+                .suffix(".tmp")
+                .tempdir_in(folder)?;
             let copy = beside.path().join("file");
             if std::fs::symlink_metadata(made)?.is_symlink() {
                 #[cfg(unix)]

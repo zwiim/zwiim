@@ -22,7 +22,10 @@ fn said(file: &str, near: Option<&str>, what: &str) -> Explanation {
     Explanation {
         file: file.into(),
         near: near.map(Into::into),
-        words: Words { what: what.into(), ..Words::default() },
+        words: Words {
+            what: what.into(),
+            ..Words::default()
+        },
     }
 }
 
@@ -36,7 +39,13 @@ async fn told(root: &Path, path: &str) -> Vec<String> {
         None => "-".to_string(),
         Some(r) => format!("{}{}", if r.edited { "~" } else { "" }, r.words.what),
     };
-    detail(root, W, None, path).await.unwrap().reasons.into_iter().map(shown).collect()
+    detail(root, W, None, path)
+        .await
+        .unwrap()
+        .reasons
+        .into_iter()
+        .map(shown)
+        .collect()
 }
 
 /// `a.txt` with these lines written by a turn that is still under way.
@@ -54,7 +63,10 @@ async fn decided(root: &Path, n: usize, decision: Decision) -> String {
         seen: Some((d.kept_id, d.now_id)),
         ..Target::default()
     };
-    decide(root, W, None, &target, decision).await.unwrap().put_back
+    decide(root, W, None, &target, decision)
+        .await
+        .unwrap()
+        .put_back
 }
 
 #[tokio::test]
@@ -71,8 +83,17 @@ async fn each_change_has_the_words_said_of_its_text() {
         ],
     )
     .await;
-    assert_eq!(done, Explained { recorded: 3, missed: vec![2, 3] });
-    assert_eq!(told(&root, "a.txt").await, ["First", "The rest", "The rest"]);
+    assert_eq!(
+        done,
+        Explained {
+            recorded: 3,
+            missed: vec![2, 3]
+        }
+    );
+    assert_eq!(
+        told(&root, "a.txt").await,
+        ["First", "The rest", "The rest"]
+    );
     // Said again of one: the others keep theirs, in the next turn too.
     review::end(&root, W, None).await.unwrap();
     review::start(&root, W, None).await.unwrap();
@@ -83,9 +104,21 @@ async fn each_change_has_the_words_said_of_its_text() {
 #[tokio::test]
 async fn words_stay_with_their_change_as_others_are_decided_on() {
     let (_t, root) = repo();
-    changed(&root, &[(2, "same\nsame"), (15, "same\nsame"), (28, "same\nsame")]).await;
+    changed(
+        &root,
+        &[(2, "same\nsame"), (15, "same\nsame"), (28, "same\nsame")],
+    )
+    .await;
     // Removed lines tell alike additions apart.
-    say(&root, &[said("a.txt", Some("line 2"), "One"), said("a.txt", Some("line 15"), "Two"), said("a.txt", Some("line 28"), "Three")]).await;
+    say(
+        &root,
+        &[
+            said("a.txt", Some("line 2"), "One"),
+            said("a.txt", Some("line 15"), "Two"),
+            said("a.txt", Some("line 28"), "Three"),
+        ],
+    )
+    .await;
     assert_eq!(told(&root, "a.txt").await, ["One", "Two", "Three"]);
     let back = decided(&root, 0, Decision::Undo).await;
     assert_eq!(told(&root, "a.txt").await, ["Two", "Three"]);
@@ -111,7 +144,15 @@ async fn an_edit_after_the_words_shows_and_another_change_has_none() {
 #[tokio::test]
 async fn words_go_where_they_fit_best() {
     let (_t, root) = repo();
-    changed(&root, &[(2, "let limit = 1;"), (15, "let limit = 1;\nlet limit_max = 2;"), (28, "end")]).await;
+    changed(
+        &root,
+        &[
+            (2, "let limit = 1;"),
+            (15, "let limit = 1;\nlet limit_max = 2;"),
+            (28, "end"),
+        ],
+    )
+    .await;
     let done = say(
         &root,
         &[
@@ -121,7 +162,13 @@ async fn words_go_where_they_fit_best() {
         ],
     )
     .await;
-    assert_eq!(done, Explained { recorded: 2, missed: vec![2] });
+    assert_eq!(
+        done,
+        Explained {
+            recorded: 2,
+            missed: vec![2]
+        }
+    );
     assert_eq!(told(&root, "a.txt").await, ["Both", "The most", "-"]);
     say(&root, &[said("a.txt", None, "Later")]).await;
     assert_eq!(told(&root, "a.txt").await, ["Both", "The most", "Later"]);
@@ -131,12 +178,26 @@ async fn words_go_where_they_fit_best() {
 async fn alike_changes_take_alike_words_in_turn() {
     let (_t, root) = repo();
     let with = |at: &[usize]| -> String {
-        (1..=30).map(|n| format!("line {n}\n{}", if at.contains(&n) { "log(x);\n" } else { "" })).collect()
+        (1..=30)
+            .map(|n| {
+                format!(
+                    "line {n}\n{}",
+                    if at.contains(&n) { "log(x);\n" } else { "" }
+                )
+            })
+            .collect()
     };
     write(&root, "a.txt", &with(&[]));
     review::start(&root, W, None).await.unwrap();
     write(&root, "a.txt", &with(&[2, 15, 28]));
-    say(&root, &[said("a.txt", Some("log(x);"), "One"), said("a.txt", Some("log(x);"), "Two")]).await;
+    say(
+        &root,
+        &[
+            said("a.txt", Some("log(x);"), "One"),
+            said("a.txt", Some("log(x);"), "Two"),
+        ],
+    )
+    .await;
     assert_eq!(told(&root, "a.txt").await, ["One", "Two", "Two"]);
 }
 
@@ -145,7 +206,11 @@ async fn changes_that_share_only_brackets_share_no_words() {
     let (_t, root) = repo();
     write(&root, "a.txt", &lines(&[]));
     review::start(&root, W, None).await.unwrap();
-    let with = |a: &str, b: &str| lines(&[]).replace("line 5\n", &format!("line 5\n{a}")).replace("line 20\n", &format!("line 20\n{b}"));
+    let with = |a: &str, b: &str| {
+        lines(&[])
+            .replace("line 5\n", &format!("line 5\n{a}"))
+            .replace("line 20\n", &format!("line 20\n{b}"))
+    };
     write(&root, "a.txt", &with("return a;\n}\n", ""));
     say(&root, &[said("a.txt", None, "Returns a")]).await;
     write(&root, "a.txt", &with("return a;\n}\n", "return b;\n}\n"));
@@ -169,7 +234,9 @@ async fn words_wait_for_what_can_be_put_back_and_follow_a_rename() {
 
     let before = review::before_rename(&root, W).await.unwrap().unwrap();
     std::fs::rename(root.join("b.txt"), root.join("c.txt")).unwrap();
-    review::renamed(&root, W, &before, "b.txt", "c.txt").await.unwrap();
+    review::renamed(&root, W, &before, "b.txt", "c.txt")
+        .await
+        .unwrap();
     assert_eq!(told(&root, "c.txt").await, ["Of b"]);
 }
 
@@ -187,22 +254,42 @@ async fn words_are_one_line_and_cut() {
         ..said("a.txt", None, "")
     };
     say(&root, &[long]).await;
-    let told = detail(&root, W, None, "a.txt").await.unwrap().reasons.remove(0).unwrap();
+    let told = detail(&root, W, None, "a.txt")
+        .await
+        .unwrap()
+        .reasons
+        .remove(0)
+        .unwrap();
     assert_eq!(told.agent, "claude_code");
     assert!(told.words.what.starts_with("Adds éé") && told.words.what.ends_with("é…"));
     assert_eq!(told.words.what.chars().count(), 120);
     assert_eq!(told.words.why.unwrap().len(), 280);
     assert_eq!(told.words.instead_of, None);
     let look_at = told.words.look_at.unwrap();
-    assert!(look_at.chars().count() <= 280 && look_at.ends_with("word, word…"), "{look_at}");
+    assert!(
+        look_at.chars().count() <= 280 && look_at.ends_with("word, word…"),
+        "{look_at}"
+    );
 }
 
 #[tokio::test]
 async fn nothing_is_said_without_a_review_or_words_and_they_go_with_it() {
     let (_t, root) = repo();
-    assert_eq!(say(&root, &[said("a.txt", None, "x")]).await, Explained { recorded: 0, missed: vec![0] });
+    assert_eq!(
+        say(&root, &[said("a.txt", None, "x")]).await,
+        Explained {
+            recorded: 0,
+            missed: vec![0]
+        }
+    );
     changed(&root, &[(2, "A")]).await;
-    assert_eq!(say(&root, &[said("a.txt", None, " ")]).await, Explained { recorded: 0, missed: vec![0] });
+    assert_eq!(
+        say(&root, &[said("a.txt", None, " ")]).await,
+        Explained {
+            recorded: 0,
+            missed: vec![0]
+        }
+    );
     say(&root, &[said("a.txt", None, "x")]).await;
     review::forget(&root, W).await;
     assert_eq!(git(&root, &["for-each-ref", "refs/zwiim/reviews"]), "");
