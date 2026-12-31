@@ -210,6 +210,7 @@ describe("settings registry", () => {
       "code-font",
       "code-ligatures",
       "code-theme",
+      "editor-theme",
       "terminal-font",
       "terminal-size",
       "markdown-style",

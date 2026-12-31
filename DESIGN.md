@@ -77,7 +77,8 @@ focus, selection, the primary action, the active tab and **needs you**. Working 
 not a color: it is a breathing neutral dot. Green and red mean done and failed.
 Amber and yellow are not used anywhere. **Exception: syntax colors inside code**
 (Desktop code blocks, file viewer, diffs) come from the chosen code theme and may
-use any hue; they never leave the `code` surface and never carry status.
+use any hue; they never leave the `code` surface and never carry status. An Editor
+theme also brings its own page, for the Editor's code only.
 
 | Token | Dark (default) | Light | Use |
 |---|---|---|---|
@@ -1273,8 +1274,8 @@ worktree that is archived, or a read-only repository root, has no Editor.
    named landmarks or regions, and the open file's name is the page's heading.
 9. **Git** is a tab over the code (⌘⇧G, the rail, or the branch in the status bar), with the graph and the commit form. A commit's
    files are reviewed in that tab, and back goes to the commit. Nothing in the Editor leads to the Chat view but the switch.
-10. **The code** is Monaco, the editor VS Code is made of, in the app's mono 13px on 21px lines (`text-code`), the person's code theme and the
-    app's own colors: `background`, `selection`, `popover` for what it opens. What people know from VS Code works as it does there: folding, the
+10. **The code** is Monaco, the editor VS Code is made of, in the app's mono 13px on 21px lines (`text-code`), the person's code theme (or the
+    Editor's own) and the app's own colors: `background`, `selection`, `popover` for what it opens. What people know from VS Code works as it does there: folding, the
     enclosing lines kept at the top, closing brackets, suggestions from words, colored bracket pairs, a hairline guide for each step of indent. A file that
     can be written is typed in at once: there is no Edit button, and Revert and Save show only while something is not saved.
     Undo lasts through a switch of view; what an agent writes is one step of it, never mixed with typing. Tab types
@@ -1365,7 +1366,7 @@ once and only its close fades (`Dialog instant`). Filter chips All / Actions / C
 Worktrees / Settings sit under the box; Tab and ⇧Tab move between them and ⌫ on an empty box goes
 back to All. Empty under All it shows "Suggested in <worktree>" (what needs you ⌘J, changes to
 review ⌘⇧R) and Recent chats. ⌘P is the same box on Files (`files.find`, at most 50); ⌘↵ adds the
-file to the chat. Agent and model, and Switch worktree, open in place as a chip in the box; ⌫ and
+file to the chat. Agent and model, Switch worktree and Editor theme open in place as a chip in the box; ⌫ and
 Esc go back. A chat with no workspace is a Chats row whose second line reads "No workspace"; opening one
 shows Chats, and ⌘J reaches those that wait after the worktrees' (before them while a chat is shown). In Chats the
 box has no files and no Ask: no match offers only "Start a new session with this task" (a new chat). When nothing matches it offers "Ask <agent> in <worktree>" (↵) and "Start a new
@@ -1965,6 +1966,14 @@ where one disagrees with the sections above, the sections above win.
      (light #767A7E for 4.5:1 on `code`), punctuation `mut`, names `prose-strong`.
      No amber or green in Zwiim's theme, so color still reads as status outside code.
      Code past 5,000 lines or 200k characters draws plain.
+  8. **Editor theme** (Same as Code theme, 43 dark, 21 light): a theme for the Editor's code alone, one for a light window
+     and one for a dark one. All that stands in the code (`[data-code]`: Monaco, the rows over changes, the box under
+     selected lines) takes it whole: page, selection, cursor, line numbers and brackets are the theme's; `card`, `popover`,
+     `border` and the rest are steps from its page to its text. Bars, tabs and panels stay the app's. Done, failed and the
+     accent keep their hue and move toward white or black until they are 4.5:1 on that theme; so does all other text of
+     ours, and line numbers to 3:1. The theme's own colors for code are never changed. In ⌘K, Editor theme opens as a step
+     that stands at the window's trailing edge (352 wide, no scrim) and shows each theme in the code as it is highlighted.
+     Each theme is listed by name, with a license the app may carry: `aurora-x` is GPL and stays out.
 - **Chats** (free sessions, revision 69; desktop). A chat is a session with no workspace, so it has no Files,
   Diff, Git or terminal.
   1. **List.** With Chats chosen in the sidebar's switch: New chat (⌘N), then Pinned, Today and Earlier (Pinned in
@@ -2122,3 +2131,4 @@ where one disagrees with the sections above, the sections above win.
 | 2026-12-28 | Desktop: every change can say why it was made, in the Editor only | Asked for by the user: Keep or Undo is a guess without knowing what a change is for and what else was considered. The agent is asked on every turn that changes files, wherever the message came from, so the reasons are there when the Editor opens; Chat stays as it was. It is a claim, so it is labelled as the agent's and kept apart from what Zwiim checked |
 | 2026-12-29 | Desktop: explaining each change is a setting, off at first | User call: a few hundred tokens on every turn that changes files is too much to spend unasked. Off, the agent has neither the tool nor the instruction, so it costs nothing |
 | 2026-12-30 | Desktop: the Editor's code and changes are Monaco, not CodeMirror; this reverses 2026-12-27 | User call: most people who open an editor know VS Code, and Monaco brings its habits at once. Its diff takes our own comparison, so what is drawn is still what Keep and Undo act on. Given up: walking removed lines in one column (side by side they can be), and an undo free of the agent's writes, which Monaco cannot do without damaging the text. It costs about 80 MB of memory and loads only when the Editor shows code. Its TypeScript help stays off: it cannot see the project, and called 303 things wrong in one correct file |
+| 2026-12-31 | Desktop: the Editor can have a theme of its own, for its code area only | Asked for by the user, who chose the code area over the whole view, to look at first: the window keeps one look, and nothing changes color between Chat and Editor. The code theme stays for the transcript, where a page of another color in each block would be noise |

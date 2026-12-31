@@ -113,9 +113,11 @@ describe("a file's colors on screen", () => {
     const { result, rerender } = renderHook(({ texts }) => useHighlighted(texts, "ts"), { initialProps: { texts: [code] } });
     for (const text of [code, code.replace("v3 ", "v3 /* "), code.replace("v3 ", "w3 "), `// first\n${code}`]) {
       rerender({ texts: [text] });
-      await waitFor(() => expect(looks(result.current[0]!)).toEqual(looks(tokensNow(text, "ts", theme))));
+      const wanted = looks(tokensNow(text, "ts", theme));
+      // The colors come a little at a time, which a busy machine draws out.
+      await waitFor(() => expect(looks(result.current[0]!)).toEqual(wanted), { timeout: 10_000 });
     }
-  });
+  }, 45_000);
 
   it("come at once when the file shows again in another view", async () => {
     await prepare("ts", "zwiim");

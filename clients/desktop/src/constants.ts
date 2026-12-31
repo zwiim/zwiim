@@ -81,6 +81,9 @@ export const CONNECTORS_AGENTS_IN_CHATS = "Agents in chats and every workspace";
 
 /** The view of a worktree around its code. */
 export const EDITOR_LABEL = "Editor";
+/** The setting for its code's colors, also a step of the palette; and the choice that has none of its own. */
+export const EDITOR_THEME = "Editor theme";
+export const SAME_AS_CODE_THEME = "Same as Code theme";
 /** The Editor's code area, and its strip of the worktree's sessions. */
 export const CODE_LABEL = "Code";
 export const SESSIONS_LABEL = "Sessions";

@@ -56,16 +56,18 @@ export function trapTab(e: React.KeyboardEvent, box: HTMLElement | null): void {
  * what had it once the dialog is gone. It renders into `body`, so no ancestor
  * stacking context or transform can trap it under the page. The parent unmounts it to close; a
  * still copy of it then plays the exit, so `onClose` stays immediate. An `instant` dialog (one
- * opened many times a day, like the palette) shows at once; only its close fades.
+ * opened many times a day, like the palette) shows at once; only its close fades. One that changes
+ * how the window looks as it is used stands `aside`, at its trailing edge, and the window is not dimmed.
  */
 export function Dialog({
   onClose,
   dismissible = true,
   instant = false,
+  aside = false,
   className,
   children,
   ...panel
-}: React.ComponentProps<"div"> & { onClose(): void; dismissible?: boolean; instant?: boolean }) {
+}: React.ComponentProps<"div"> & { onClose(): void; dismissible?: boolean; instant?: boolean; aside?: boolean }) {
   const overlay = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -120,7 +122,8 @@ export function Dialog({
     <div
       ref={overlay}
       className={cn(
-        "bg-scrim fixed inset-0 z-50 grid place-items-center p-6",
+        "fixed inset-0 z-50 grid place-items-center p-6",
+        aside ? "justify-items-end" : "bg-scrim",
         instant ? "data-[state=closed]:animate-fade-out" : "presence-fade",
       )}
       data-state="open"

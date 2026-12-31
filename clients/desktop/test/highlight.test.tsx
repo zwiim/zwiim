@@ -40,6 +40,13 @@ describe("which grammar code gets", () => {
     expect(languageFor("data.unknownext")).toBeNull();
   });
 
+  it("is none for a language whose grammar is under a copyleft license", () => {
+    for (const lang of ["ada", "ahk2", "gnuplot", "nginx", "org", "racket", "v"]) {
+      expect(languageId(lang), lang).toBeNull();
+      expect(languageFor(`file.${lang}`), lang).toBeNull();
+    }
+  });
+
   it("leaves code too long to color plain", () => {
     expect(highlightable("a\nb")).toBe(true);
     expect(highlightable("x\n".repeat(MAX_HIGHLIGHT_LINES))).toBe(false);

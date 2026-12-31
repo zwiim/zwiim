@@ -3,10 +3,14 @@
 
 import { INITIAL, type StateStack } from "shiki/textmate";
 import type { languages } from "monaco-editor/editor/editor.api.js";
-import { languageFor, lineGrammar, prepare, type LineGrammar } from "@/lib/highlight";
-import { codeTheme, onPrefsChange } from "@/lib/prefs";
+import { editorLooks, languageFor, lineGrammar, loadedTheme, loadTheme, ownEditorTheme, prepare, type LineGrammar } from "@/lib/highlight";
+import { onPrefsChange } from "@/lib/prefs";
+import { isDark } from "@/lib/theme";
 import type { Monaco } from "./monaco";
+import { colorsFrom, type ThemeColors } from "./theme-colors";
 
+/** What the code's own element carries (`data-code`): its keys are the code's, and its colors the Editor's theme's. */
+export const CODE = "data-code";
 const THEME = "zwiim";
 const PLAIN = "plaintext";
 /** A longer line stays plain, as it does elsewhere: a grammar can take seconds over one. */
@@ -20,7 +24,6 @@ const PLAIN_COLOR = 1 << 15;
 const BACKGROUND = 2;
 
 const root = document.documentElement;
-const isDark = () => root.classList.contains("dark");
 
 /** The editor's own colors, from the app's. */
 const PARTS: Record<string, string> = {
@@ -112,8 +115,8 @@ class State implements languages.IState {
   }
 }
 
-/** Each language in use, by its id here: the highlighter's name for it, and what reads it now. */
-const inUse = new Map<string, { lang: string; reads: LineGrammar | null }>();
+/** Each language in use, by its id here: the highlighter's name for it, and the look and grammar it is read with now. */
+const inUse = new Map<string, { lang: string; look: string; grammar: unknown }>();
 
 function provide(monaco: Monaco, id: string, reads: LineGrammar): void {
   const language = monaco.languages.getEncodedLanguageId(id);
@@ -134,41 +137,56 @@ function provide(monaco: Monaco, id: string, reads: LineGrammar): void {
   });
 }
 
+/** The app's variables as the Editor's own theme has them, for all that is drawn in the code. */
+let sheet: HTMLStyleElement | null = null;
+function setVars(own: ThemeColors | null): void {
+  sheet ??= document.head.appendChild(document.createElement("style"));
+  const vars = Object.entries(own?.vars ?? {}).map(([name, c]) => `${name}: ${c};`);
+  const rule = vars.length ? `[${CODE}] { ${vars.join(" ")} background-color: var(--background); }` : "";
+  if (sheet.textContent !== rule) sheet.textContent = rule;
+}
+
+let drawnOnce = false;
 /** Give Monaco the colors as they are now, and have each language read in the look they are of. */
 function restyle(monaco: Monaco): void {
+  const looks = editorLooks();
+  const id = ownEditorTheme(isDark());
+  const theme = id && loadedTheme(id);
+  // Until it has loaded, what is drawn stays: half of one theme and half of another is neither.
+  if (id && !theme && drawnOnce) return;
+  drawnOnce = true;
   const page = getComputedStyle(root);
   const probe = root.appendChild(document.createElement("span"));
   probe.hidden = true;
-  const color = (c: string) => hexOf(followed(c, page), probe);
+  const appColor = (c: string) => hexOf(followed(c, page), probe);
+  const own = theme ? colorsFrom(theme, isDark(), { done: appColor("var(--done)"), destructive: appColor("var(--destructive)"), brand: appColor("var(--brand)") }) : null;
+  setVars(own);
+  const color = (c: string) => appColor(c.replace(/var\((--[\w-]+)\)/g, (all, name: string) => own?.vars[name] ?? all));
   const parts = Object.entries(PARTS).map(([part, c]) => [part, color(c.startsWith("--") ? `var(${c})` : c)]);
   monaco.editor.defineTheme(THEME, {
     base: isDark() ? "vs-dark" : "vs",
     inherit: true,
     rules: [],
-    colors: Object.fromEntries([...parts, ...NOT_DRAWN.map((part) => [part, CLEAR])]),
+    colors: { ...Object.fromEntries([...parts, ...NOT_DRAWN.map((part) => [part, CLEAR])]), ...own?.parts },
   });
   monaco.editor.setTheme(THEME);
   let colors: readonly string[] | null = null;
   for (const [id, language] of inUse) {
-    const reads = lineGrammar(language.lang, codeTheme(), isDark());
+    const reads = lineGrammar(language.lang, looks, isDark());
     if (!reads) continue;
     colors = reads.colors;
     // A palette changes the colors, not the tokens; another look numbers them its own way, and a language loaded since may
     // have made this one's grammar anew.
-    if (language.reads?.look !== reads.look || !same(language.reads, reads)) provide(monaco, id, reads);
-    language.reads = reads;
+    const grammar = reads.grammar();
+    if (language.look !== reads.look || language.grammar !== grammar) provide(monaco, id, reads);
+    Object.assign(language, { look: reads.look, grammar });
   }
   if (colors) monaco.languages.setColorMap(colors.map((c, i) => (i === BACKGROUND ? color("var(--background)") : c ? color(c) : "")));
   probe.remove();
 }
-const grammars = new WeakMap<LineGrammar, unknown>();
-function same(a: LineGrammar, b: LineGrammar): boolean {
-  grammars.set(b, b.grammar());
-  return grammars.get(a) === grammars.get(b);
-}
 
 async function load(monaco: Monaco, lang: string): Promise<void> {
-  await prepare(lang, codeTheme());
+  await prepare(lang, editorLooks());
   restyle(monaco);
 }
 
@@ -179,12 +197,22 @@ export function startColors(monaco: Monaco): void {
   started = true;
   restyle(monaco);
   new MutationObserver(() => restyle(monaco)).observe(root, { attributes: true });
-  let theme = codeTheme();
-  onPrefsChange(() => {
-    if (codeTheme() === theme) return;
-    theme = codeTheme();
-    for (const { lang } of inUse.values()) load(monaco, lang).catch(() => {});
-  });
+  let drawn = "";
+  const follow = () => {
+    const looks = editorLooks();
+    if (`${looks.light} ${looks.dark}` === drawn) return;
+    drawn = `${looks.light} ${looks.dark}`;
+    // A file may have no language, so its own theme is asked for by itself.
+    const own = [ownEditorTheme(false), ownEditorTheme(true)].filter((t) => t !== null);
+    const langs = [...inUse.values()].map(({ lang }) => prepare(lang, looks));
+    void Promise.allSettled([...own.map(loadTheme), ...langs]).then(() => {
+      // One that could not be loaded is done without, which is another look.
+      follow();
+      restyle(monaco);
+    });
+  };
+  follow();
+  onPrefsChange(follow);
 }
 
 /** What a language Monaco has nothing on gets: enough to close and match brackets. */
@@ -200,7 +228,7 @@ export function languageOf(monaco: Monaco, path: string): string {
   // Its own id: Monaco has one language where the highlighter has several (ts and tsx), and none for some.
   const id = `${THEME}-${lang}`;
   if (inUse.has(id)) return id;
-  inUse.set(id, { lang, reads: null });
+  inUse.set(id, { lang, look: "", grammar: null });
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   // `loader` brings what Monaco knows of it: comments, brackets, when to indent.
   const known = monaco.languages.getLanguages().find(

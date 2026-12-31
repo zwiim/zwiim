@@ -6,8 +6,7 @@ import type { Monaco } from "./monaco";
 import { giveKeysBack } from "./app-keys";
 import { startColors } from "./coloring";
 
-/** The marks a code editor's own element carries: whose keys are the code's (`data-code`). */
-export const CODE = "data-code";
+export { CODE } from "./coloring";
 /** What the code itself is typed into, or read with: Monaco's boxes are inside its element too. */
 export const CODE_INPUT = ".inputarea, .native-edit-context";
 
