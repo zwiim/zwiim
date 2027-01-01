@@ -66,7 +66,7 @@ describe("the snippets suggested", () => {
 });
 
 it("knows a file's language as VS Code calls it", () => {
-  const ids = { "a.ts": "typescript", "a.tsx": "typescriptreact", "a.jsx": "javascriptreact", "a.mjs": "javascript", "a.py": "python", "a.rs": "rust", "a.sh": "shellscript", "a.html": "html", "a.vue": "vue", "a.go": "go", "a.php": "php", "a.blade.php": "php", "a.rb": "ruby", "a.dart": "dart", "a.swift": "swift", "a.bash": "shellscript", "a.md": "markdown", "a.txt": "plaintext" };
+  const ids = { "a.ts": "typescript", "a.tsx": "typescriptreact", "a.jsx": "javascriptreact", "a.mjs": "javascript", "a.py": "python", "a.rs": "rust", "a.sh": "shellscript", "a.html": "html", "a.htm": "html", "a.pcss": "postcss", "a.vue": "vue", "a.go": "go", "a.php": "php", "a.blade.php": "php", "a.rb": "ruby", "a.dart": "dart", "a.swift": "swift", "a.bash": "shellscript", "a.md": "markdown", "a.txt": "plaintext" };
   for (const [path, id] of Object.entries(ids)) expect(codeIdOf(path), path).toBe(id);
 });
 

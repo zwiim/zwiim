@@ -1,13 +1,13 @@
 // Extensions for the Editor: the page they are added on, and what they bring to the file that is typed in.
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { ZwiimClientError, type EditorExtension, type SnippetPack } from "@zwiim/sdk";
+import { ZwiimClientError, type EditorExtension, type FormatResult, type SnippetPack } from "@zwiim/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Workbench } from "@/App";
 import { platform } from "@/lib/platform";
 import { rememberWelcomed } from "@/lib/prefs";
 import { loadMonaco } from "@/panels/editor/code/monaco";
 import { snippetsAt } from "@/panels/editor/code/snippets";
-import { codeEditor, codeText, focusCode, typeCode, undoCode } from "./code";
+import { codeEditor, codeText, focusCode, selectLines, typeCode, undoCode } from "./code";
 import { type FakeTransport, tick } from "./fakes";
 import { bridge, mount, workbenchHost } from "./workbench";
 import { on, openSettings, settingRow } from "./ui";
@@ -32,8 +32,13 @@ const extension = (id: string, more: Partial<EditorExtension> = {}): EditorExten
   size: 10,
   license: "MIT",
   page: `https://open-vsx.org/extension/x/${id}`,
+  languages: [],
+  line_languages: [],
+  unsupported: null,
   ...more,
 });
+const prettier = (more: Partial<EditorExtension> = {}) =>
+  extension("prettier", { name: "Prettier", kind: "formatter", languages: ["typescript", "css", "json"], line_languages: ["typescript"], ...more });
 
 /** A Host that keeps `list`, and gives a snippet for each one that is on. */
 function withExtensions(t: FakeTransport, list: EditorExtension[]) {
@@ -174,11 +179,44 @@ describe("the Extensions page", () => {
   });
 
   it("offers a newer version, and leaves out a kind it does not know", async () => {
-    const { c } = await page([extension("a", { state: "on", update: "2.0.0" }), extension("z", { kind: "formatter" as never })]);
+    const { c } = await page([extension("a", { state: "on", update: "2.0.0" }), extension("z", { kind: "debugger" as never })]);
     expect(document.querySelector('[data-setting-id="extension-z"]')).toBeNull();
     await click(settingRow("extension-a").getByRole("button", { name: "Update A to 2.0.0" }));
     expect(settingRow("extension-a").queryByRole("button", { name: /^Update/ })).toBeNull();
     expect(settingRow("extension-a").getByText(/Version 2\.0\.0/)).toBeTruthy();
+    c.dispose();
+  });
+
+  const node = (state: "ready" | "missing") => ({ state, version: state === "ready" ? "24.5.0" : null, need: "Node 22.21 or later", found: null, done: null, total: null, error: null });
+  const runtimes = (t: FakeTransport, state: "ready" | "missing") => (t.handlers["connector.runtime.status"] = () => ({ supported: true, reason: null, node: node(state), uv: node("missing") }));
+
+  it("says what a formatter may do before it is added", async () => {
+    const { t, c } = await page([prettier()], (t) => runtimes(t, "ready"));
+    await click(settingRow("extension-prettier").getByRole("button", { name: "Add Prettier" }));
+    const ask = () => within(screen.getByRole("dialog", { name: "Add Prettier?" }));
+    expect(ask().getByText(/change your files, use the network, start programs/)).toBeTruthy();
+    await click(ask().getByRole("button", { name: "Cancel" }));
+    expect(t.calls.some((x) => x.op === "extensions.add")).toBe(false);
+    await click(settingRow("extension-prettier").getByRole("button", { name: "Add Prettier" }));
+    await click(ask().getByRole("button", { name: "Add" }));
+    expect(screen.queryByRole("dialog", { name: "Add Prettier?" })).toBeNull();
+    expect(on(settingRow("extension-prettier").getByRole("switch"))).toBe(true);
+    c.dispose();
+  });
+
+  it("offers Node where a formatter that is added has none", async () => {
+    const { t, c } = await page([prettier({ state: "on" })], (t) => runtimes(t, "missing"));
+    expect(settingRow("extension-prettier").getByText("Needs Node 22.21 or later")).toBeTruthy();
+    t.handlers["connector.runtime.install"] = () => ({ runtime: "node", state: node("ready") });
+    await click(settingRow("extension-prettier").getByRole("button", { name: "Install Node for Zwiim" }));
+    expect(settingRow("extension-prettier").queryByText(/Needs Node/)).toBeNull();
+    c.dispose();
+  });
+
+  it("does not add a formatter where it can't run", async () => {
+    const { c } = await page([prettier({ unsupported: "Needs a Mac" })], (t) => runtimes(t, "missing"));
+    expect(settingRow("extension-prettier").getByText(/Needs a Mac/)).toBeTruthy();
+    expect((settingRow("extension-prettier").getByRole("button", { name: "Add Prettier" }) as HTMLButtonElement).disabled).toBe(true);
     c.dispose();
   });
 
@@ -222,6 +260,11 @@ async function editor(path: string, content: string, { review = 0, list = [] as 
   return { t, c, name, left, press, ...host };
 }
 const said = () => screen.getByTestId("file-said").textContent;
+const palette = async (query: string) => {
+  fireEvent.keyDown(window, { key: "k", code: "KeyK", ...(platform() === "macos" ? { metaKey: true } : { ctrlKey: true }) });
+  await tick();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: query } });
+};
 
 describe("Format file", () => {
   it("lays out a JSON file as one step to take back, and does not save it", async () => {
@@ -308,12 +351,6 @@ describe("Format file", () => {
     c.dispose();
   });
 
-  const palette = async (query: string) => {
-    fireEvent.keyDown(window, { key: "k", code: "KeyK", ...(platform() === "macos" ? { metaKey: true } : { ctrlKey: true }) });
-    await tick();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: query } });
-  };
-
   it("runs from the palette too", async () => {
     const { c, name } = await editor("a.json", '{"a":1}');
     await palette("format");
@@ -340,6 +377,129 @@ describe("Format file", () => {
     expect(said()).toBe("No formatter for .rs files");
     await palette("format");
     expect(screen.queryByRole("option", { name: /Format file/ })).toBeNull();
+    c.dispose();
+  });
+});
+
+describe("Format file, by a formatter that was added", () => {
+  const by = { version: "3.5.3", own: true, wanted: false };
+  /** A file with Prettier on, which answers with `result`. */
+  async function withPrettier(path: string, content: string, result: Omit<FormatResult, "extension_id" | "name"> | (() => never)) {
+    const e = await editor(path, content, { list: [prettier({ state: "on" })] });
+    e.t.handlers["extensions.format"] = () => (typeof result === "function" ? result() : { extension_id: "prettier", name: "Prettier", ...result });
+    focusCode(e.name);
+    const asked = () => e.t.calls.filter((x) => x.op === "extensions.format").map((x) => x.params);
+    return { ...e, asked };
+  }
+
+  it("types what it made of the file, as one step to take back", async () => {
+    const { c, name, press, asked } = await withPrettier("a.ts", "let a=1", { outcome: "formatted", text: "let a = 1;\n", by } as never);
+    await press();
+    expect(asked()).toEqual([{ workspace_id: "w2", path: "a.ts", language: "typescript", text: "let a=1" }]);
+    expect(codeText(name)).toBe("let a = 1;\n");
+    expect(said()).toBe("Formatted with Prettier 3.5.3");
+    undoCode(name);
+    expect(codeText(name)).toBe("let a=1");
+    c.dispose();
+  });
+
+  it("is used for JSON too, in place of the one that is built in", async () => {
+    const { c, name, press } = await withPrettier("a.json", '{"a":1}', { outcome: "formatted", text: '{ "a": 1 }\n', by } as never);
+    await press();
+    expect(codeText(name)).toBe('{ "a": 1 }\n');
+    c.dispose();
+  });
+
+  it.each([
+    ["the same text", { outcome: "formatted", text: "a", by }, "Already formatted"],
+    ["a version that is not the project's", { outcome: "formatted", text: "a;", by: { version: "3.7.4", own: false, wanted: true } }, "Formatted with Prettier 3.7.4, not your project’s"],
+    ["a file it is to leave", { outcome: "ignored", by }, "Prettier is told to leave this file alone"],
+    ["a mistake in the file", { outcome: "failed", why: "Expression expected.", line: 12, by }, "Couldn’t format: line 12, expression expected"],
+    ["a mistake in its settings", { outcome: "failed", why: "YAML Error in .prettierrc: Expected more", line: null, by }, "Couldn’t format: YAML Error in .prettierrc: Expected more"],
+  ])("says what came of %s", async (_, result, want) => {
+    const { c, press } = await withPrettier("a.css", "a", result as never);
+    await press();
+    expect(said()).toBe(want);
+    c.dispose();
+  });
+
+  it("changes nothing when it fails, is stopped or has no Node", async () => {
+    let code = "extension_stopped";
+    const { c, name, press } = await withPrettier("a.css", "a", () => {
+      throw new ZwiimClientError(code, "Prettier couldn't format: it took too long and was stopped");
+    });
+    await press();
+    expect(said()).toBe("Prettier couldn't format: it took too long and was stopped");
+    code = "runtime_missing";
+    await press();
+    expect(said()).toBe("Prettier needs Node. Get it in Settings, Extensions");
+    expect(codeText(name)).toBe("a");
+    c.dispose();
+  });
+
+  it("drops what it made of a file that was typed in meanwhile", async () => {
+    const { t, c, name, press } = await withPrettier("a.css", "a", { outcome: "ignored", by } as never);
+    let answer = (_: unknown) => {};
+    t.handlers["extensions.format"] = () => new Promise((r) => (answer = r));
+    await press();
+    expect(said()).toBe("Formatting…");
+    typeCode(name, "b", 1);
+    await act(async () => answer({ extension_id: "prettier", name: "Prettier", outcome: "formatted", text: "a;", by }));
+    await tick();
+    expect(codeText(name)).toBe("ab");
+    expect(said()).toContain("The file changed while it was being formatted");
+    c.dispose();
+  });
+
+  it("waits for the review like the other", async () => {
+    const e = await editor("a.ts", "let a=1", { list: [prettier({ state: "on" })], review: 1 });
+    focusCode(e.name);
+    await e.press();
+    expect(said()).toBe("Review the 1 change first");
+    expect(e.t.calls.some((x) => x.op === "extensions.format")).toBe(false);
+    e.c.dispose();
+  });
+
+  it("is not asked once it is turned off", async () => {
+    const e = await editor("a.ts", "let a=1", { list: [prettier({ state: "off" })] });
+    focusCode(e.name);
+    await e.press();
+    expect(said()).toBe("No formatter for .ts files");
+    e.c.dispose();
+  });
+
+  it("takes only the lines selected, where it can", async () => {
+    const { c, name, asked } = await withPrettier("a.ts", "one\ntwo\nthree", { outcome: "formatted", text: "one\nTWO\nthree", by } as never);
+    await palette("format");
+    expect(screen.queryByRole("option", { name: /Format selection/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+    await tick();
+    selectLines(name, 2, 2);
+    await palette("format");
+    await click(screen.getByRole("option", { name: /Format selection/ }));
+    await tick();
+    expect(asked()[0]).toMatchObject({ range: [4, 7] });
+    expect(codeText(name)).toBe("one\nTWO\nthree");
+    c.dispose();
+  });
+
+  it("leaves empty lines alone", async () => {
+    const { c, name, asked } = await withPrettier("a.ts", "\n\nlet a", { outcome: "ignored", by } as never);
+    selectLines(name, 1, 2);
+    await palette("format");
+    await click(screen.getByRole("option", { name: /Format selection/ }));
+    await tick();
+    expect(asked()).toEqual([]);
+    expect(said()).toBe("Nothing to format in these lines");
+    c.dispose();
+  });
+
+  it("has no Format selection for a language it takes only whole files of", async () => {
+    const { c, name } = await withPrettier("a.css", "a\nb", { outcome: "ignored", by } as never);
+    selectLines(name, 1, 1);
+    await palette("format");
+    expect(screen.queryByRole("option", { name: /Format selection/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Format file/ })).toBeTruthy();
     c.dispose();
   });
 });

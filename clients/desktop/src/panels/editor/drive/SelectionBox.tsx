@@ -98,7 +98,7 @@ export function useSelectionBox({
   open: Ask | null;
   setOpen(ask: Ask | null): void;
   focusCode(): void;
-}): { drive: Drive | null; ui: ReactNode } {
+}): { drive: Drive | null; /** Those selected; null for only a caret. */ lines: Lines | null; ui: ReactNode } {
   const controller = useController();
   const online = useOnline();
   const [bar] = useState(() => document.createElement("div"));
@@ -187,7 +187,7 @@ export function useSelectionBox({
     wanted.current = false;
     area.current?.focus();
   }, []);
-  if (!code) return { drive: null, ui: null };
+  if (!code) return { drive: null, lines: null, ui: null };
 
   const name = lines ? linesName(lines) : "";
   const asked = open && ASKS[open];
@@ -288,5 +288,5 @@ export function useSelectionBox({
       )}
     </>
   );
-  return { drive: { bar, box, wanted, open: !!open, onPick, onDrawn }, ui };
+  return { drive: { bar, box, wanted, open: !!open, onPick, onDrawn }, lines: selection, ui };
 }

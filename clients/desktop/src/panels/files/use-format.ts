@@ -1,20 +1,48 @@
-// Format file: the open file set out by the formatter for its language, as something the person typed: one step to take
-// back, not saved. What an agent changed and nobody has looked at yet comes first: laid out anew it could not be told apart.
+// Format file: the open file, or the lines selected in it, set out by the formatter for its language: an extension that is
+// on, or for JSON the one built in. It comes as something the person typed: one step to take back, not saved. What an agent
+// changed and nobody has looked at yet comes first: laid out anew it could not be told apart.
 
 import { useEffect, useRef, useState } from "react";
-import { hasCapability } from "@zwiim/sdk";
-import { useController, useHost } from "@/lib/host-context";
+import { hasCapability, ZwiimClientError, type EditorExtension, type FormatResult } from "@zwiim/sdk";
+import { useFormatters } from "@/lib/extensions";
+import { languageFor } from "@/lib/highlight";
+import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { useShortcut } from "@/lib/shortcuts";
 import { plural } from "@/lib/utils";
 import { formatJson, isJson } from "../editor/code/json";
+import { codeIdOf } from "../editor/code/snippets";
 import { indentOf, toDoc } from "../editor/code/text";
-import { languageFor } from "@/lib/highlight";
 
 /** How long what it did, or why it did not, stands in the status bar. */
 const SAID_MS = 6_000;
+/** The Host gives a formatter that has to start 30 seconds for that, and as many for the file. */
+const WAIT_MS = 70_000;
+const CHANGED = "The file changed while it was being formatted. Try again";
 
-/** There is a formatter for the file at `path`. */
-export const canFormat = (path: string): boolean => isJson(path);
+/** What came of it: the file as it should be, or why there is none, and what to say. */
+type Came = { text?: string; say: string };
+
+/** `why` after "Couldn’t format: ", and the line it is about. A name like YAML keeps its capitals. */
+const couldNot = (why: string, line: number | null) =>
+  `Couldn’t format: ${line ? `line ${line}, ` : ""}${why.replace(/^[A-Z](?=[a-z\s])/, (c) => c.toLowerCase()).replace(/\.$/, "")}`;
+
+function byJson(text: string, path: string): Came {
+  const done = formatJson(text, indentOf(toDoc(text), languageFor(path)));
+  return "why" in done ? { say: couldNot(done.why, done.line) } : { text: done.text, say: "Formatted" };
+}
+
+function came(r: FormatResult): Came {
+  if (r.outcome === "ignored") return { say: `${r.name} is told to leave this file alone` };
+  if (r.outcome === "failed") return { say: couldNot(r.why, r.line) };
+  return { text: r.text, say: `Formatted with ${[r.name, r.by.version].filter(Boolean).join(" ")}${r.by.wanted ? ", not your project’s" : ""}` };
+}
+
+/** From the start of line `from` to the end of line `to` (1-based) in `text`. */
+function offsetsOf(text: string, { from, to }: { from: number; to: number }): [number, number] {
+  const rows = text.split("\n");
+  const start = rows.slice(0, from - 1).reduce((n, row) => n + row.length + 1, 0);
+  return [start, start + rows.slice(from - 1, to).join("\n").length];
+}
 
 export function useFormat({
   workspaceId,
@@ -22,6 +50,7 @@ export function useFormat({
   on,
   canType,
   text,
+  lines,
   onFormatted,
 }: {
   workspaceId: string;
@@ -32,17 +61,24 @@ export function useFormat({
   canType: boolean;
   /** As it is typed. */
   text: string | null;
+  /** Those selected in it; null for none. */
+  lines: { from: number; to: number } | null;
   onFormatted(next: string): void;
-}): { said: string | null; run(): void } {
+}): { said: string | null; run(): void; runLines(): void } {
   const controller = useController();
   const reviewed = useHost((s) => hasCapability(s.connection.compat, "workspace.review") && !!s.workspaces?.find((w) => w.workspace_id === workspaceId)?.is_git_repo);
+  const formatters = useFormatters(on);
+  const language = codeIdOf(path);
+  const whole = formatters.find((f) => f.languages.includes(language));
+  const some = formatters.find((f) => f.line_languages.includes(language));
+  const canFormat = !!whole || isJson(path);
   const [said, setSaid] = useState<string | null>(null);
   const now = useRef({ text, on: on && canType, onFormatted });
   now.current = { text, on: on && canType, onFormatted };
   /** Asked for again while it is under way, it goes on. */
   const running = useRef(false);
   useEffect(() => {
-    if (!said) return;
+    if (!said || running.current) return;
     const timer = setTimeout(() => setSaid(null), SAID_MS);
     return () => clearTimeout(timer);
   }, [said]);
@@ -59,32 +95,53 @@ export function useFormat({
     }
   }
 
-  async function format() {
+  async function byExtension(formatter: EditorExtension, from: string, range?: [number, number]): Promise<Came> {
+    setSaid("Formatting…");
+    try {
+      return came(await controller.client.request("extensions.format", { workspace_id: workspaceId, path, language, text: from, ...(range && { range }) }, { timeoutMs: WAIT_MS }));
+    } catch (e) {
+      return { say: e instanceof ZwiimClientError && e.code === "runtime_missing" ? `${formatter.name} needs Node. Get it in Settings, Extensions` : errorMessage(e) };
+    }
+  }
+
+  /** What to say of it once it is done; null for nothing. */
+  async function format(only: typeof lines): Promise<string | null> {
     const from = text;
-    if (!on || from === null) return;
-    if (!canFormat(path)) {
+    if (!on || from === null) return null;
+    if (!canFormat) {
       const name = path.slice(path.lastIndexOf("/") + 1);
       const dot = name.lastIndexOf(".");
-      return setSaid(dot > 0 ? `No formatter for ${name.slice(dot)} files` : `No formatter for ${name}`);
+      return dot > 0 ? `No formatter for ${name.slice(dot)} files` : `No formatter for ${name}`;
     }
-    if (!canType) return setSaid("This file can’t be edited here");
+    if (!canType) return "This file can’t be edited here";
     setSaid(null);
     const wait = await toReview();
-    if (wait) return setSaid(wait);
+    if (wait) return wait;
     // Laid out for what is not there any more, it would take back what was typed since.
-    if (!now.current.on || now.current.text !== from) return setSaid("The file changed while it was being formatted. Try again");
-    const done = formatJson(from, indentOf(toDoc(from), languageFor(path)));
-    if ("why" in done) return setSaid(`Couldn’t format: line ${done.line}, ${done.why.charAt(0).toLowerCase()}${done.why.slice(1)}`);
-    if (done.text === from) return setSaid("Already formatted");
-    now.current.onFormatted(done.text);
-    setSaid("Formatted");
+    const stands = () => now.current.on && now.current.text === from;
+    if (!stands()) return CHANGED;
+    const by = only ? some : whole;
+    const range = only ? offsetsOf(from, only) : undefined;
+    if (range && !from.slice(...range).trim()) return "Nothing to format in these lines";
+    const { text: next, say } = by ? await byExtension(by, from, range) : byJson(from, path);
+    if (next === undefined) return say;
+    if (!stands()) return CHANGED;
+    if (next === from) return "Already formatted";
+    now.current.onFormatted(next);
+    return say;
   }
-  const run = () => {
+  const go = (only: typeof lines) => {
     if (running.current) return;
     running.current = true;
-    void format().finally(() => (running.current = false));
+    void format(only)
+      .finally(() => (running.current = false))
+      .then(setSaid);
   };
+  const run = () => go(null);
+  const linesToo = on && canType && !!some && !!lines;
+  const runLines = () => void (linesToo && go(lines));
   // With no formatter the key still answers (`run`), but the palette does not offer it.
-  useShortcut("format-file", run, on && canType && canFormat(path));
-  return { said, run };
+  useShortcut("format-file", run, on && canType && canFormat);
+  useShortcut("format-lines", runLines, linesToo);
+  return { said, run, runLines };
 }

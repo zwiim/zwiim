@@ -109,6 +109,7 @@ export const TERMINAL_BAR = "2.25rem";
 export const GO_TO_LINE = "Go to line";
 export const TYPE_ITS_NUMBER = "Type its number";
 export const FORMAT_FILE = "Format file";
+export const FORMAT_LINES = "Format selection";
 export const WRAP_LINES = "Wrap long lines";
 /** A changed file's old lines beside its new ones. */
 export const SIDE_BY_SIDE = "Side by side";

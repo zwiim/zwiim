@@ -263,23 +263,16 @@ export function FileView({
     conflict.setComparing(false);
   }
 
-  const format = useFormat({
-    workspaceId,
-    path,
-    on: code && active,
-    canType,
-    text,
-    onFormatted: (next) => {
-      showText();
-      file.onReplaced(next);
-    },
-  });
-
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.target instanceof Element && e.target.closest(`[${LINE_BOX}]`)) return;
     if (code && matchesKey(e, shortcut("format-file").combo)) {
       e.preventDefault();
       format.run();
+      return;
+    }
+    if (code && matchesKey(e, shortcut("format-lines").combo)) {
+      e.preventDefault();
+      format.runLines();
       return;
     }
     if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
@@ -316,7 +309,7 @@ export function FileView({
     }
   }
 
-  const { drive, ui: lineBox } = useSelectionBox({
+  const { drive, lines: picked, ui: lineBox } = useSelectionBox({
     code,
     to: driveTo,
     // Lines that are not written yet are answered, not asked about.
@@ -331,6 +324,20 @@ export function FileView({
     // Changes shows the file as it is on disk; the typing about to be saved moves its lines.
     moved: (line) => (comparison && !compareLines && typed ? movedLine(toDoc(typed.source), toDoc(typed.text), line) : line),
     focusCode,
+  });
+
+  const format = useFormat({
+    workspaceId,
+    path,
+    on: code && active,
+    canType,
+    text,
+    // A comparison's lines are not the file's.
+    lines: comparison ? null : picked,
+    onFormatted: (next) => {
+      showText();
+      file.onReplaced(next);
+    },
   });
   const agentsWork = useHost((s) => !!reviewing.review && !!s.sessionsByWorkspace[workspaceId]?.some((x) => isSessionWorking(x)));
   const reviewUi = useReviewUi({

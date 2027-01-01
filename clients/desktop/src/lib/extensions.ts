@@ -5,6 +5,7 @@ import { hasCapability, type EditorExtension, type HostController, type SnippetP
 import { errorMessage, useController, useHost } from "@/lib/host-context";
 
 const CAPABILITY = "extensions";
+const CAN_FORMAT = "extensions.format";
 
 /** The Host has extensions. */
 export const useHasExtensions = (): boolean => useHost((s) => hasCapability(s.connection.compat, CAPABILITY));
@@ -52,6 +53,30 @@ export function useExtensions() {
     [controller],
   );
   return { list, error, change, turn };
+}
+
+/** The formatters that are on, while `on`; none where the Host has none. */
+export function useFormatters(on: boolean): readonly EditorExtension[] {
+  const controller = useController();
+  const has = useHost((s) => hasCapability(s.connection.compat, CAN_FORMAT));
+  const [formatters, setFormatters] = useState<readonly EditorExtension[]>([]);
+  useEffect(() => {
+    if (!on || !has) return;
+    let live = true;
+    let asked = 0;
+    const stop = whenTheyMove(controller, () => {
+      const mine = ++asked;
+      controller.client.request("extensions.list", {}).then(
+        (r) => live && mine === asked && setFormatters(r.extensions.filter((e) => e.kind === "formatter" && e.state === "on")),
+        () => {},
+      );
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [controller, on, has]);
+  return formatters;
 }
 
 /** Hands `take` the snippets of the extensions that are on, while `on`; none where the Host has no extensions. */

@@ -54,6 +54,9 @@ const LANGUAGE_BY_NAME: Record<string, string> = {
   justfile: "just",
 };
 
+/** Endings no grammar goes by. */
+const LANGUAGE_BY_ENDING: Record<string, string> = { pcss: "postcss", htm: "html" };
+
 /** The grammar for a language name or alias, as a fenced block names it; null for none. */
 export function languageId(name: string | undefined): string | null {
   const lang = name?.trim().toLowerCase();
@@ -68,7 +71,7 @@ export function languageFor(path: string): string | null {
   if (LANGUAGE_BY_NAME[stem]) return LANGUAGE_BY_NAME[stem]!;
   if (name.startsWith("dockerfile")) return "dockerfile";
   const dot = name.lastIndexOf(".");
-  return dot > 0 || (dot === 0 && name.length > 1) ? languageId(name.slice(dot + 1)) : null;
+  return dot > 0 || (dot === 0 && name.length > 1) ? languageId(LANGUAGE_BY_ENDING[name.slice(dot + 1)] ?? name.slice(dot + 1)) : null;
 }
 
 /**
