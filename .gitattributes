@@ -1,0 +1,7 @@
+# LF in every checkout, on Windows too: release scripts, shell scripts and
+# files compiled into the binaries are read byte for byte.
+* text=auto eol=lf
+
+# Third-party licence texts, kept exactly as published.
+THIRD_PARTY_NOTICES.txt -text
+third_party/gh/DEPENDENCIES.txt -text
