@@ -2418,12 +2418,14 @@ async fn removing_from_the_agents_is_only_when_asked_and_only_that_server() {
 
 #[tokio::test]
 async fn a_removal_that_fails_is_reported_and_does_not_undo_the_import() {
-    use std::os::unix::fs::PermissionsExt;
     let home = agents_home();
     let (h, _) = connected_host().await;
     let path = home.path().join(".claude.json");
     let scan = in_home(&home, h.ok("connector.import.scan", json!({}))).await;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let writable = std::fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&path, read_only).unwrap();
     let applied = in_home(
         &home,
         h.ok(
@@ -2442,7 +2444,7 @@ async fn a_removal_that_fails_is_reported_and_does_not_undo_the_import() {
         .starts_with("Claude Code: "));
     let list = ok(&h, "connector.list", json!({})).await;
     assert_eq!(list["connectors"].as_array().unwrap().len(), 1);
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::set_permissions(&path, writable).unwrap();
     assert!(read_text(&home, ".claude.json").contains("import-other.invalid"));
 }
 

@@ -41,10 +41,7 @@ fn node_on_path() -> (tempfile::TempDir, OsString) {
     std::fs::create_dir(&bin).unwrap();
     let script = bin.join("node");
     std::fs::write(&script, "#!/bin/sh\necho v24.6.0\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    crate::test_support::make_executable(&script);
     (dir, std::env::join_paths([bin]).unwrap())
 }
 

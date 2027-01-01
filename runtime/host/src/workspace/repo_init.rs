@@ -1040,10 +1040,7 @@ mod tests {
         let hooks = tempfile::tempdir().unwrap();
         let hook = hooks.path().join("pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_support::make_executable(&hook);
         let cfg = config(&format!(
             "{IDENTITY}[core]\n\thooksPath = {}\n",
             hooks.path().display()
@@ -1065,10 +1062,7 @@ mod tests {
         let hooks = tempfile::tempdir().unwrap();
         let hook = hooks.path().join("pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_support::make_executable(&hook);
         let cfg = config(&format!(
             "{IDENTITY}[core]\n\thooksPath = {}\n",
             hooks.path().display()
@@ -1370,10 +1364,7 @@ mod tests {
             "#!/bin/sh\n: > .git/index.lock\nkill -9 $PPID\nexit 1\n",
         )
         .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_support::make_executable(&hook);
         let cfg = config(&format!(
             "{IDENTITY}[core]\n\thooksPath = {}\n",
             hooks.path().display()
@@ -1420,10 +1411,7 @@ mod tests {
         let hooks = tempfile::tempdir().unwrap();
         let hook = hooks.path().join("pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::test_support::make_executable(&hook);
         let cfg = config(&format!(
             "{IDENTITY}[core]\n\thooksPath = {}\n",
             hooks.path().display()

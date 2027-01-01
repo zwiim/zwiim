@@ -1962,6 +1962,8 @@ async fn workspace_add_redoes_an_init_the_host_stopped_in() {
     assert!(!dir.join(".git/zwiim-init").exists());
 }
 
+// The folder is locked with Unix permissions.
+#[cfg(unix)]
 #[tokio::test]
 async fn workspace_add_that_cannot_init_registers_nothing() {
     use std::os::unix::fs::PermissionsExt;
@@ -7595,7 +7597,7 @@ async fn files_download_stays_inside_the_workspace() {
     let outside = h._dir.path().join("secret.txt");
     std::fs::write(&outside, "secret").unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, std::path::Path::new(&h.wt).join("link.txt")).unwrap();
+    crate::test_support::symlink(&outside, std::path::Path::new(&h.wt).join("link.txt"));
 
     for path in [
         "../secret.txt",
@@ -7701,7 +7703,7 @@ async fn find_and_search_list_matches_and_stay_inside_the_workspace() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("needle-secret.txt"), "needle outside\n").unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+    crate::test_support::symlink(&outside, wt.join("away"));
 
     let found = h
         .ok("files.find", json!({"workspace_id": wid, "query": "needle", "query_id": "panel"}))
@@ -7775,7 +7777,7 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     std::fs::write(outside.join("precious.txt"), "keep me").unwrap();
     let outside_file = outside.join("precious.txt").to_string_lossy().into_owned();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, wt.join("away")).unwrap();
+    crate::test_support::symlink(&outside, wt.join("away"));
     for path in [
         "../keep/precious.txt",
         outside_file.as_str(),
@@ -7813,7 +7815,7 @@ async fn rename_and_delete_stay_inside_the_workspace() {
     // A dangling link at the new name blocks the rename, untouched.
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(wt.join("nowhere"), wt.join("dangling")).unwrap();
+        crate::test_support::symlink(wt.join("nowhere"), wt.join("dangling"));
         // Nor is a file made through it.
         assert_eq!(
             h.err("files.create", json!({"workspace_id": wid, "path": "", "name": "dangling", "kind": "file"}))
@@ -7929,7 +7931,7 @@ async fn ranged_reads_keep_the_workspace_jail() {
     let outside = h._dir.path().join("secret.txt");
     std::fs::write(&outside, "secret").unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, std::path::Path::new(&h.wt).join("link.txt")).unwrap();
+    crate::test_support::symlink(&outside, std::path::Path::new(&h.wt).join("link.txt"));
     for path in [
         "../secret.txt",
         outside.to_str().unwrap(),
@@ -8583,8 +8585,8 @@ async fn a_file_chooser_gets_files_of_its_sessions_workspace_only() {
     let wt = std::path::Path::new(&h.wt);
     std::fs::write(wt.join("photo.png"), b"png").unwrap();
     std::fs::write(wt.join(".env"), b"SECRET=1").unwrap();
-    std::os::unix::fs::symlink(wt.join(".env"), wt.join("notes.txt")).unwrap();
-    std::os::unix::fs::symlink("/etc/hosts", wt.join("hosts")).unwrap();
+    crate::test_support::symlink(wt.join(".env"), wt.join("notes.txt"));
+    crate::test_support::symlink("/etc/hosts", wt.join("hosts"));
 
     let conv = seed_conversation(&h.state.db, h.wt_folder_id, AgentType::ClaudeCode).await;
     let sid = session_id_of(&h.state, conv).await;
@@ -11671,7 +11673,7 @@ async fn review_keeps_what_the_person_writes_out_of_it() {
     h.ok("git.discard", json!({"workspace_id": wid, "file": "disc.txt"})).await;
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink("mine", root.join("link")).unwrap();
+        crate::test_support::symlink("mine", root.join("link"));
         crate::git_harness::review::wrote(&root, &wid, &git_tree(&root, "HEAD"), &["link".into()]).await.unwrap();
         h.ok("files.write", json!({"workspace_id": wid, "path": "link/a.txt", "content": "mine, by a link\n"})).await;
     }

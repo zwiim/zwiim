@@ -198,7 +198,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(root.join(".gitignore"), ".env*\nnode_modules/\n").unwrap();
         std::fs::write(root.join("apps/web/index.js"), "").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        crate::test_support::symlink(&outside, root.join("linked"));
         git(&root, &["init", "-q", "-b", "main"]);
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-q", "-m", "base"]);
@@ -210,6 +210,7 @@ mod tests {
         let (dir, root, outside) = repo();
         std::fs::write(root.join(".env"), "A=1").unwrap();
         std::fs::write(root.join("apps/web/.env.local"), "B=2").unwrap();
+        #[cfg(unix)]
         std::fs::set_permissions(
             root.join(".env"),
             std::os::unix::fs::PermissionsExt::from_mode(0o600),
@@ -218,7 +219,7 @@ mod tests {
         std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
         std::fs::write(root.join("node_modules/pkg/.env"), "C=3").unwrap();
         std::fs::write(root.join(".env.big"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
-        std::os::unix::fs::symlink(root.join(".env"), root.join(".env.link")).unwrap();
+        crate::test_support::symlink(root.join(".env"), root.join(".env.link"));
         std::fs::write(root.join("linked/.env.out"), "D=4").unwrap();
         let wt = dir.path().join("wt");
         git(
@@ -231,15 +232,18 @@ mod tests {
         copy_ignored_files(&root, &wt, &env_files()).await;
 
         assert_eq!(std::fs::read_to_string(wt.join(".env")).unwrap(), "A=1");
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(wt.join(".env"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(wt.join(".env"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         assert_eq!(
             std::fs::read_to_string(wt.join("apps/web/.env.local")).unwrap(),
             "B=2"
@@ -302,7 +306,7 @@ mod tests {
         // symlink escaping the worktree, before `copy_ignored_files` runs.
         std::fs::create_dir(wt.join("linked")).unwrap();
         std::fs::remove_dir(wt.join("linked")).unwrap();
-        std::os::unix::fs::symlink(&outside, wt.join("linked")).unwrap();
+        crate::test_support::symlink(&outside, wt.join("linked"));
 
         copy_ignored_files(&root, &wt, &env_files()).await;
 

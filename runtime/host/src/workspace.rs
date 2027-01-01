@@ -4069,6 +4069,8 @@ mod tests {
         assert!(!is_live_root(&db, i32::MAX).await);
     }
 
+    // One folder is locked with Unix permissions.
+    #[cfg(unix)]
     #[tokio::test]
     async fn host_start_makes_plain_roots_repositories_and_skips_the_rest() {
         use std::os::unix::fs::PermissionsExt;

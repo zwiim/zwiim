@@ -6850,8 +6850,7 @@ mod tests {
                 use futures::FutureExt;
                 quit.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 pids.lock().unwrap().push(pid);
-                // SAFETY: signalling the process this test started.
-                let asked = unsafe { libc::kill(pid as i32, libc::SIGTERM) } == 0;
+                let asked = crate::test_support::terminate(pid);
                 async move { asked }.boxed()
             }),
             retry: Duration::from_millis(50),
@@ -7000,9 +6999,8 @@ mod tests {
 
         svc.open_signin(&tab.id).await.unwrap();
         let profile = w.seen.lock().unwrap().last().unwrap().clone();
-        let pid: i32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
-        // SAFETY: signalling the process this test started.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        let pid: u32 = std::fs::read_to_string(profile.join("pid")).unwrap().parse().unwrap();
+        crate::test_support::terminate(pid);
         assert_eq!(signin_closed(&mut events).await.1.as_deref(), Some("Imported 1 cookie from app.example."));
         assert!(!profile.exists());
     }

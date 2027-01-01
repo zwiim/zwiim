@@ -258,13 +258,12 @@ mod tests {
         bare
     }
 
-    fn gone(pid: i32) -> bool {
-        // SAFETY: signal 0 only probes for existence.
-        unsafe { libc::kill(pid, 0) != 0 }
+    fn gone(pid: u32) -> bool {
+        !crate::test_support::process_exists(pid)
     }
 
     async fn wait_gone(pidfile: &Path) {
-        let pid: i32 = std::fs::read_to_string(pidfile)
+        let pid: u32 = std::fs::read_to_string(pidfile)
             .unwrap()
             .trim()
             .parse()
