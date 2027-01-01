@@ -1026,8 +1026,11 @@ pub(crate) fn test_pki() -> (String, String, String) {
     let mut leaf = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
     leaf.distinguished_name.push(DnType::CommonName, "localhost");
     leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    leaf.not_before = rcgen::date_time_ymd(2026, 1, 1);
-    leaf.not_after = rcgen::date_time_ymd(2027, 1, 1);
+    // Around today, so the test never expires. macOS refuses a server
+    // certificate that lasts more than 825 days.
+    let (now, day) = (std::time::SystemTime::now(), Duration::from_secs(24 * 60 * 60));
+    leaf.not_before = (now - day).into();
+    leaf.not_after = (now + 365 * day).into();
     let leaf_cert = leaf.signed_by(&leaf_key, &ca_cert, &ca_key).unwrap();
     (ca_cert.pem(), leaf_cert.pem(), leaf_key.serialize_pem())
 }
