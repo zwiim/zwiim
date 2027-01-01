@@ -139,6 +139,7 @@ const OPS: &[&str] = &[
     "extensions.remove",
     "extensions.set",
     "extensions.snippets",
+    "extensions.format",
     "settings.get",
     "settings.update",
     "repository.settings.get",

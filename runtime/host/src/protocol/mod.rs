@@ -435,6 +435,7 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
         .route("/extensions.remove", post(extensions::extensions_remove))
         .route("/extensions.set", post(extensions::extensions_set))
         .route("/extensions.snippets", post(extensions::extensions_snippets))
+        .route("/extensions.format", post(extensions::extensions_format))
         .route("/settings.get", post(http::settings_get))
         .route("/settings.update", post(http::settings_update))
         .route(

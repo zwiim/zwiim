@@ -21,6 +21,8 @@ struct File {
 pub enum Kind {
     /// Ready-made pieces of code. Data only: none of its code runs.
     Snippets,
+    /// Sets a file out. A program, run in the sandbox while something is formatted.
+    Formatter,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -39,6 +41,12 @@ pub struct Entry {
     /// The download, in bytes.
     pub size: u64,
     pub license: String,
+    /// What a formatter takes, by VS Code's ids.
+    #[serde(default)]
+    pub languages: Vec<String>,
+    /// Those it can set out some lines of, rather than the whole file.
+    #[serde(default)]
+    pub line_languages: Vec<String>,
 }
 
 impl Entry {

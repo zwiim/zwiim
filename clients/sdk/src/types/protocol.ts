@@ -1222,7 +1222,7 @@ export interface EditorExtension {
   name: string;
   description: string;
   /** What it does in Zwiim; a client leaves out a kind it does not know. */
-  kind: "snippets";
+  kind: "snippets" | "formatter";
   state: "available" | "on" | "off";
   /** Being downloaded, to be added or for a newer version; `state` is as it was until then. */
   busy: boolean;
@@ -1235,6 +1235,29 @@ export interface EditorExtension {
   license: string;
   /** Its page at the store it comes from. */
   page: string;
+  /** What a formatter takes, by VS Code's ids; and those it can format some lines of. */
+  languages: string[];
+  line_languages: string[];
+  /** Why it can't run on the Host's computer; null when it can. */
+  unsupported: string | null;
+}
+
+/** What a formatter made of a file (`extensions.format`). */
+export type FormatResult = {
+  extension_id: string;
+  name: string;
+} & (
+  | { outcome: "formatted"; /** The whole file; the same when there was nothing to do. */ text: string; by: FormattedBy }
+  | { outcome: "ignored"; by: FormattedBy }
+  | { outcome: "failed"; why: string; /** The file's line it is about, from 1. */ line: number | null; by: FormattedBy | null }
+);
+
+export interface FormattedBy {
+  version: string | null;
+  /** The version installed in the worktree did it. */
+  own: boolean;
+  /** The project names a version of its own, which is not installed. */
+  wanted: boolean;
 }
 
 /** A ready-made piece of code, in VS Code's snippet syntax. */
@@ -3680,6 +3703,12 @@ export interface Operations {
   "extensions.set": [{ extension_id: string; on: boolean }, { extensions: EditorExtension[] }];
   /** The snippets of those that are on. */
   "extensions.snippets": [Record<string, never>, { packs: SnippetPack[] }];
+  /**
+   * `text`, the file at `path` as it is typed, formatted and handed back; nothing is written (`extensions.format`).
+   * `language` is VS Code's id; `range` takes only that part, in the string's own offsets. `no_formatter`,
+   * `runtime_missing` (Node), `unsupported` or `extension_stopped` when none did.
+   */
+  "extensions.format": [{ workspace_id: string; path: string; language: string; text: string; range?: [number, number] }, FormatResult];
   "git.branches": [{ workspace_id: string }, WorktreeBases];
   /** Open pull requests, most recently updated first (`workspace.worktree_options`). */
   "git.prs": [{ workspace_id: string }, { pull_requests: OpenPullRequest[] }];

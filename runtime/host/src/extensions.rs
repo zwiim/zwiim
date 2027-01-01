@@ -2,7 +2,7 @@
 //! do not use them (their tools are connectors). A person adds them from a list of ours ([`catalog`]); the Host keeps them
 //! for every device that reaches it.
 //!
-//! So far they are snippets, which are data: no code of an extension runs.
+//! Snippets are data: no code of theirs runs. A formatter is a program, and runs in a sandbox ([`runner`]).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,22 +13,26 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 use crate::adapters::install::Fetch;
+use crate::connectors::local::{seatbelt, Runtimes, Seatbelt};
 use crate::db::error::DbError;
 use crate::db::service::app_metadata_service;
 
 pub mod catalog;
 mod install;
+pub mod runner;
 mod snippets;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use catalog::{Entry, Kind};
+use runner::{Formatted, Request, RunError, Runners};
 pub use snippets::Snippet;
 
 /// The most an extension may take on disk.
 const MAX_UNPACKED: u64 = 100 * 1024 * 1024;
 /// The ids of those turned off, as a JSON list: one that is added is on until then.
 const OFF_KEY: &str = "zwiim.extensions.off";
+const NEEDS_A_MAC: &str = "Needs a Mac";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtensionError {
@@ -46,6 +50,11 @@ pub enum ExtensionError {
     Unreadable(String),
     #[error("The extension couldn't be saved: {0}")]
     Disk(String),
+    /// None that is on takes files of this language.
+    #[error("No formatter is on for this language")]
+    NoFormatter,
+    #[error("{0} couldn't format: it {1}")]
+    Run(String, RunError),
     #[error(transparent)]
     Db(#[from] DbError),
 }
@@ -75,6 +84,10 @@ pub struct Listed {
     pub size: u64,
     pub license: String,
     pub page: String,
+    pub languages: Vec<String>,
+    pub line_languages: Vec<String>,
+    /// Why it can't run on this computer; null when it can.
+    pub unsupported: Option<String>,
 }
 
 /// The snippets of one extension.
@@ -99,6 +112,16 @@ pub struct Extensions {
     changing: tokio::sync::Mutex<()>,
     adding: Mutex<BTreeSet<String>>,
     changes: watch::Sender<u64>,
+    runners: Runners,
+}
+
+/// What a formatter made of a file, and its name.
+#[derive(Clone, Debug, Serialize)]
+pub struct Done {
+    pub extension_id: String,
+    pub name: String,
+    #[serde(flatten)]
+    pub formatted: Formatted,
 }
 
 /// An extension is being added until this is dropped, however that ends.
@@ -121,14 +144,20 @@ impl Extensions {
         let entries = catalog::entries().to_vec();
         let largest = entries.iter().map(|e| e.size).max().unwrap_or_default();
         let fetch = Arc::new(crate::adapters::HttpFetch::up_to(largest));
-        Self::with(root, db, entries, fetch)
+        let runners = Runners::new(
+            Arc::new(Seatbelt),
+            Arc::new(Runtimes::of_this_computer()),
+            Default::default(),
+        );
+        Self::with(root, db, entries, fetch, runners)
     }
 
-    pub(crate) fn with(
+    fn with(
         root: PathBuf,
         db: DatabaseConnection,
         entries: Vec<Entry>,
         fetch: Arc<dyn Fetch>,
+        runners: Runners,
     ) -> Self {
         Self {
             root,
@@ -138,6 +167,7 @@ impl Extensions {
             changing: Default::default(),
             adding: Default::default(),
             changes: watch::channel(0).0,
+            runners,
         }
     }
 
@@ -214,6 +244,11 @@ impl Extensions {
                     size: e.size,
                     license: e.license.clone(),
                     page: e.page(),
+                    languages: e.languages.clone(),
+                    line_languages: e.line_languages.clone(),
+                    unsupported: (e.kind == Kind::Formatter)
+                        .then(|| seatbelt::supported().err().map(|_| NEEDS_A_MAC.into()))
+                        .flatten(),
                 }
             })
             .collect())
@@ -232,12 +267,16 @@ impl Extensions {
             .insert(entry.id.clone());
         let _adding = Adding(self, entry.id.clone());
         self.changed();
-        install::install(&self.root, entry, &*self.fetch).await
+        install::install(&self.root, entry, &*self.fetch).await?;
+        // One that runs is the version before.
+        self.runners.stop(id);
+        Ok(())
     }
 
     pub async fn remove(&self, id: &str) -> Result<(), ExtensionError> {
         let entry = self.entry(id)?;
         let _changing = self.changing.lock().await;
+        self.runners.stop(id);
         install::uninstall(&self.root, &entry.id)?;
         self.turn(id, true).await?;
         self.changed();
@@ -250,8 +289,57 @@ impl Extensions {
         let _changing = self.changing.lock().await;
         self.version_here(entry).ok_or(ExtensionError::Unknown)?;
         self.turn(id, on).await?;
+        if !on {
+            self.runners.stop(id);
+        }
         self.changed();
         Ok(())
+    }
+
+    /// The file `path` of the worktree at `root`, or some lines of it, set out by the formatter that is on for its
+    /// language. Nothing is written: the text is handed back.
+    pub async fn format(
+        &self,
+        root: &Path,
+        path: &Path,
+        language: String,
+        text: String,
+        range: Option<(u32, u32)>,
+    ) -> Result<Done, ExtensionError> {
+        let off = self.off().await?;
+        let takes = |e: &&Entry| {
+            let languages = match range {
+                Some(_) => &e.line_languages,
+                None => &e.languages,
+            };
+            e.kind == Kind::Formatter && languages.contains(&language)
+        };
+        let entry = self
+            .entries
+            .iter()
+            .filter(takes)
+            .find(|e| !off.contains(&e.id) && self.version_here(e).is_some())
+            .ok_or(ExtensionError::NoFormatter)?;
+        // It is told of places as the sandbox knows them.
+        let root = root
+            .canonicalize()
+            .map_err(|e| ExtensionError::Disk(e.to_string()))?;
+        let request = Request {
+            path: root.join(path),
+            language,
+            text,
+            range,
+        };
+        let formatted = self
+            .runners
+            .format(&entry.id, &self.root.join(&entry.id), &root, &request)
+            .await
+            .map_err(|e| ExtensionError::Run(entry.name.clone(), e))?;
+        Ok(Done {
+            extension_id: entry.id.clone(),
+            name: entry.name.clone(),
+            formatted,
+        })
     }
 
     /// The snippets of every extension that is on.

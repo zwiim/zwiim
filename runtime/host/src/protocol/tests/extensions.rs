@@ -90,3 +90,23 @@ async fn only_what_is_in_the_list_can_be_added() {
         .await;
     assert_eq!(code, "invalid_request");
 }
+
+#[tokio::test]
+async fn a_file_is_formatted_only_inside_its_workspace_and_by_one_that_is_on() {
+    let h = host(false).await;
+    let ask = |path: &str| {
+        json!({
+            "workspace_id": h.workspace_id, "path": path,
+            "language": "typescript", "text": "a",
+        })
+    };
+    for path in ["", "../a.ts", "/etc/hosts", "a/../../b.ts"] {
+        let (_, code) = h.err("extensions.format", ask(path)).await;
+        assert_eq!(code, "invalid_request", "{path}");
+    }
+    let (status, code) = h.err("extensions.format", ask("a.ts")).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "no_formatter")
+    );
+}

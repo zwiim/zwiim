@@ -7,8 +7,10 @@ use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 
 use super::catalog::{self, Entry, Kind};
+use super::runner::{Formatted, Runners};
 use super::{ExtensionError, Extensions, State};
 use crate::adapters::install::{Fetch, FetchError};
+use crate::connectors::local::{Runtimes, Seatbelt};
 use crate::db::test_helpers::fresh_in_memory_db;
 use crate::downloads::Progress;
 
@@ -64,7 +66,17 @@ fn entry(bytes: &[u8]) -> Entry {
         sha256: format!("{:x}", Sha256::digest(bytes)),
         size: bytes.len() as u64,
         license: "MIT".into(),
+        languages: Vec::new(),
+        line_languages: Vec::new(),
     }
+}
+
+fn runners() -> Runners {
+    Runners::new(
+        Arc::new(Seatbelt),
+        Arc::new(Runtimes::of_this_computer()),
+        Default::default(),
+    )
 }
 
 /// Puts extension `id` of the real list under `data_dir`, as adding it does, with the snippets of [`pack`].
@@ -79,7 +91,13 @@ pub(crate) async fn seed(data_dir: &Path, id: &str) {
         asked: AtomicUsize::new(0),
     });
     let db = fresh_in_memory_db().await;
-    let there = Extensions::with(super::root(data_dir), db.conn.clone(), vec![entry], store);
+    let there = Extensions::with(
+        super::root(data_dir),
+        db.conn.clone(),
+        vec![entry],
+        store,
+        runners(),
+    );
     there.add(id).await.unwrap();
 }
 
@@ -104,6 +122,7 @@ impl Rig {
             db.conn.clone(),
             vec![entry(pinned)],
             store.clone(),
+            runners(),
         );
         Rig {
             dir,
@@ -124,6 +143,7 @@ impl Rig {
             self.db.conn.clone(),
             vec![entry],
             self.store.clone(),
+            runners(),
         )
     }
 
@@ -328,6 +348,7 @@ async fn one_being_updated_is_busy_and_stays_on_when_that_fails() {
             ..entry(&bytes)
         }],
         slow.clone(),
+        runners(),
     );
     let stands = || async {
         let e = again.list().await.unwrap().remove(0);
@@ -478,7 +499,7 @@ async fn one_that_is_not_added_cannot_be_turned_on() {
 #[test]
 fn the_list_holds_what_zwiim_may_offer() {
     let entries = catalog::entries();
-    assert_eq!(entries.len(), 16);
+    assert_eq!(entries.len(), 17);
     let mut seen = std::collections::HashSet::new();
     for e in entries {
         assert!(seen.insert(&e.id), "{} is listed twice", e.id);
@@ -490,6 +511,17 @@ fn the_list_holds_what_zwiim_may_offer() {
         assert!(e.url.starts_with("https://open-vsx.org/"), "{}", e.id);
         assert!(e.url.contains(&e.version), "{}", e.id);
         assert_eq!(e.sha256.len(), 64, "{}", e.id);
+        assert_eq!(
+            e.kind == Kind::Formatter,
+            !e.languages.is_empty(),
+            "{}",
+            e.id
+        );
+        assert!(
+            e.line_languages.iter().all(|l| e.languages.contains(l)),
+            "{}",
+            e.id
+        );
         assert!(
             ["MIT", "Apache-2.0"].contains(&e.license.as_str()),
             "{}: look at what its license asks for",
@@ -543,5 +575,91 @@ async fn every_listed_extension_is_there_and_gives_snippets() {
             ("shell-snippets", 278),
             ("markdown-snippets", 19),
         ]
+    );
+}
+
+/// The real Prettier, in the real sandbox, on a file of each language it is listed for.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "downloads from open-vsx.org"]
+async fn prettier_formats_each_language_it_is_listed_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = fresh_in_memory_db().await;
+    let extensions = Extensions::new(dir.path().join("extensions"), db.conn.clone());
+    extensions.add("prettier").await.unwrap();
+    let root = dir.path().join("w");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join(".prettierrc"), r#"{"singleQuote":true}"#).unwrap();
+    std::fs::write(root.join(".prettierignore"), "left.ts").unwrap();
+    let format = |name: &'static str, language: &'static str, text: &'static str, range| {
+        let (extensions, root) = (&extensions, &root);
+        async move {
+            let (language, text) = (language.into(), text.into());
+            let done = extensions.format(root, Path::new(name), language, text, range);
+            done.await.unwrap().formatted
+        }
+    };
+    let samples = [
+        ("a.js", "javascript", "a( \"b\" )", "a('b');\n"),
+        (
+            "a.jsx",
+            "javascriptreact",
+            "a=<b   c='d'/>",
+            "a = <b c=\"d\" />;\n",
+        ),
+        ("a.ts", "typescript", "let a:string", "let a: string;\n"),
+        (
+            "a.tsx",
+            "typescriptreact",
+            "let a:B=<b/>",
+            "let a: B = <b />;\n",
+        ),
+        ("a.css", "css", "a{b:c}", "a {\n  b: c;\n}\n"),
+        ("a.pcss", "postcss", "a{b:c}", "a {\n  b: c;\n}\n"),
+        ("a.less", "less", "a{.b()}", "a {\n  .b();\n}\n"),
+        ("a.scss", "scss", "a{b:$c}", "a {\n  b: $c;\n}\n"),
+        ("a.html", "html", "<p   >a</p>", "<p>a</p>\n"),
+        (
+            "a.vue",
+            "vue",
+            "<template><p   >a</p></template>",
+            "<template><p>a</p></template>\n",
+        ),
+        ("a.json", "json", "{\"a\":1}", "{ \"a\": 1 }\n"),
+        ("a.jsonc", "jsonc", "{\"a\":1}//b", "{ \"a\": 1 } //b\n"),
+        ("a.json5", "json5", "{a:1}", "{ a: 1 }\n"),
+        ("a.md", "markdown", "* a", "- a\n"),
+        ("a.mdx", "mdx", "* a", "- a\n"),
+        ("a.yml", "yaml", "a:   1", "a: 1\n"),
+        ("a.graphql", "graphql", "{a}", "{\n  a\n}\n"),
+        ("a.hbs", "handlebars", "{{a   }}", "{{a}}"),
+    ];
+    for (name, language, text, want) in samples {
+        match format(name, language, text, None).await {
+            Formatted::Formatted { text, by } => {
+                assert_eq!(text, want, "{name}");
+                assert_eq!(by.version.as_deref(), Some("3.7.4"));
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+    let listed = &catalog::entries()[0].languages;
+    assert_eq!(listed.len(), samples.len());
+
+    let text = "a( 1 )\nb( 2 )\nc( 3 )\n";
+    let some = format("b.ts", "typescript", text, Some((7, 13))).await;
+    assert!(matches!(some, Formatted::Formatted { text, .. } if text == "a( 1 )\nb(2);\nc( 3 )\n"));
+    let left = format("left.ts", "typescript", "a( 1 )", None).await;
+    assert!(matches!(left, Formatted::Ignored { .. }), "{left:?}");
+    let broken = format("c.ts", "typescript", "a;\nlet = (;", None).await;
+    assert!(
+        matches!(broken, Formatted::Failed { line: Some(2), .. }),
+        "{broken:?}"
+    );
+    std::fs::write(root.join(".prettierrc"), "{").unwrap();
+    let settings = format("c.ts", "typescript", "a", None).await;
+    assert!(
+        matches!(&settings, Formatted::Failed { line: None, why, .. } if why.contains(".prettierrc")),
+        "{settings:?}"
     );
 }

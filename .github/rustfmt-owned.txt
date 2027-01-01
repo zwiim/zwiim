@@ -267,6 +267,8 @@ clients/desktop/src-tauri/src/app_view.rs
 runtime/host/src/extensions.rs
 runtime/host/src/extensions/catalog.rs
 runtime/host/src/extensions/install.rs
+runtime/host/src/extensions/runner.rs
+runtime/host/src/extensions/runner/tests.rs
 runtime/host/src/extensions/snippets.rs
 runtime/host/src/extensions/tests.rs
 runtime/host/src/protocol/extensions.rs

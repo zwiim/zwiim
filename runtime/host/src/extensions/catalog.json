@@ -1,6 +1,47 @@
 {
   "entries": [
     {
+      "id": "prettier",
+      "store_id": "esbenp.prettier-vscode",
+      "name": "Prettier",
+      "description": "Formats web code, JSON, Markdown and YAML by your project’s own rules.",
+      "kind": "formatter",
+      "version": "12.4.0",
+      "url": "https://open-vsx.org/api/esbenp/prettier-vscode/12.4.0/file/esbenp.prettier-vscode-12.4.0.vsix",
+      "sha256": "fb730ea4306d09cdc0a3aaa9e9baae28058cc97a4fbfce8b056b377a0639a9fe",
+      "size": 3643663,
+      "license": "MIT",
+      "languages": [
+        "javascript",
+        "javascriptreact",
+        "typescript",
+        "typescriptreact",
+        "css",
+        "postcss",
+        "less",
+        "scss",
+        "html",
+        "vue",
+        "json",
+        "jsonc",
+        "json5",
+        "markdown",
+        "mdx",
+        "yaml",
+        "graphql",
+        "handlebars"
+      ],
+      "line_languages": [
+        "javascript",
+        "javascriptreact",
+        "typescript",
+        "typescriptreact",
+        "json",
+        "jsonc",
+        "graphql"
+      ]
+    },
+    {
       "id": "javascript-snippets",
       "store_id": "xabikos.JavaScriptSnippets",
       "name": "JavaScript snippets",

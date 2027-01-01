@@ -1198,7 +1198,17 @@ use serde::{Deserialize, Serialize};
 /// are on. `extension_offline`, `extension_changed` (the store serves
 /// another file than the pinned one) and `extension_failed` say why one was
 /// not added. Any move sends `extensions.changed`. Capability `extensions`.
-pub const PROTOCOL_REVISION: u32 = 77;
+///
+/// 78 (formatters): an extension can be of the kind `formatter`, with the
+/// `languages` it takes, those it takes some lines of (`line_languages`) and
+/// `unsupported`, why it can't run on the Host's computer. `extensions.format
+/// {workspace_id, path, language, text, range?}` hands `text` back set out by
+/// the one that is on for `language`: `outcome` is `formatted` (`text`),
+/// `ignored` or `failed` (`why`, `line`), and `by` tells which version did it
+/// and whether it is the project's own. `no_formatter`, `runtime_missing`
+/// (Node), `unsupported` and `extension_stopped` are its errors. Nothing is
+/// written. Capability `extensions.format`.
+pub const PROTOCOL_REVISION: u32 = 78;
 
 /// Oldest client revision this Host serves. Raise only after a release that
 /// reported `client_deprecated`-era clients (see the R9 design, §5.5).
@@ -1292,6 +1302,7 @@ pub const CAPABILITIES: &[&str] = &[
     "workspace.review",
     "workspace.review_reasons",
     "extensions",
+    "extensions.format",
 ];
 
 /// What this Host serves: [`CAPABILITIES`], `connector.stdio` where local
@@ -1885,7 +1896,8 @@ mod tests {
     #[test]
     fn compat_advertises_extensions() {
         assert!(CAPABILITIES.contains(&"extensions"));
-        const _: () = assert!(PROTOCOL_REVISION >= 77);
+        assert!(CAPABILITIES.contains(&"extensions.format"));
+        const _: () = assert!(PROTOCOL_REVISION >= 78);
     }
 
     #[test]
