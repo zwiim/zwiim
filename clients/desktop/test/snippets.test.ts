@@ -26,7 +26,7 @@ const pack = (...snippets: Partial<SnippetPack["snippets"][number]>[]): SnippetP
 /** What is suggested where "|" stands in `text`, the file at `path`. */
 function at(path: string, text: string) {
   const offset = text.indexOf("|");
-  const model = modelFor(monaco, text.replace("|", ""), languageOf(monaco, path), path);
+  const model = modelFor(monaco, text.slice(0, offset) + text.slice(offset + 1), languageOf(monaco, path), path);
   away.push(model);
   return snippetsAt(monaco, model, model.getPositionAt(offset)).suggestions;
 }
