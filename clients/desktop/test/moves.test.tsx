@@ -145,6 +145,8 @@ describe("dragging in the sidebar", () => {
     const block = screen.getByTestId("workspace-api");
     expect(block.hasAttribute("data-lifted")).toBe(false);
     const data = { ...dataTransfer(), setDragImage: vi.fn() };
+    // The image goes on the next frame, which on a slow machine comes before it has been looked at here.
+    vi.spyOn(window, "requestAnimationFrame").mockReturnValue(0);
     fireEvent.dragStart(repoRow("api"), { dataTransfer: data });
     await tick();
     // The repository's row and its worktrees share one fill where they were.
