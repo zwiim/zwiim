@@ -251,6 +251,17 @@ pub struct Runtimes {
 }
 
 impl Runtimes {
+    /// Those of this computer's user, then Zwiim's own copies.
+    pub fn of_this_computer() -> Self {
+        Self::new(
+            crate::paths::zwiim_runtimes_root(),
+            Some(search_path(
+                std::env::var_os("PATH"),
+                dirs::home_dir().as_deref(),
+            )),
+        )
+    }
+
     /// Private runtimes live under `root`. `path_env` is the `PATH` the user's
     /// runtimes are looked up on; `None` means there is none to look on.
     /// Leftovers of an interrupted unpack are deleted.

@@ -116,8 +116,9 @@ pub struct LaunchSpec {
     /// folders.
     pub read_write: Vec<PathBuf>,
     pub read_only_folders: Vec<PathBuf>,
-    /// The Host's egress proxy, the only address the child may connect to.
-    pub proxy_port: u16,
+    /// The Host's egress proxy, the only address the child may connect to;
+    /// none for a child with no network at all.
+    pub proxy_port: Option<u16>,
     /// The whole environment; nothing else is passed.
     pub env: Vec<(String, String)>,
     /// Whether the child may start processes. A server may not: its own
@@ -418,10 +419,11 @@ pub fn profile(spec: &LaunchSpec) -> String {
     out.push_str("(allow file-read-data (literal \"/dev/null\"))\n");
 
     out.push_str("(allow sysctl-read)\n");
-    out.push_str(&format!(
-        "(allow network-outbound (remote ip \"localhost:{}\"))\n",
-        spec.proxy_port
-    ));
+    if let Some(port) = spec.proxy_port {
+        out.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
     out
 }
 
