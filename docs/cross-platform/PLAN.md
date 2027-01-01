@@ -1,7 +1,8 @@
 # Cross-platform plan
 
-Built on [AUDIT.md](AUDIT.md) (281 findings). Status: **waiting for approval**.
-Row ids such as `BCN-01` point there. No code has been changed.
+Built on [AUDIT.md](AUDIT.md) (281 findings). Status: **Stage A approved**
+on 2027-01-02, with decisions 1 to 3 accepted. Decisions 4 to 14 are still open.
+Row ids such as `BCN-01` point there.
 
 ## Where we stand
 
@@ -176,11 +177,11 @@ Windows build is shared, a stored Git password that `cmd` could run as a command
 The first five block Stage A or cannot be undone later. My recommendation comes
 first in each.
 
-1. **Platform crate.** Add `runtime/platform`, shared by Host and Desktop?
+1. **Platform crate.** *Accepted.* Add `runtime/platform`, shared by Host and Desktop?
    The other way is a module in the Host and a second copy in the Desktop.
-2. **Dead code.** Delete the `tauri-runtime` code that never compiles (five whole
+2. **Dead code.** *Accepted.* Delete the `tauri-runtime` code that never compiles (five whole
    modules, 6,095 lines, plus gated blocks)? Recommended: yes, as its own commits.
-3. **Host OS in the protocol.** May `host.hello` tell paired devices the Host's
+3. **Host OS in the protocol.** *Accepted.* May `host.hello` tell paired devices the Host's
    OS and arch, and why a feature is off (revision 79)? Recommended: yes.
 4. **Windows data folder.** Local AppData, not Roaming, for database, binaries
    and voice models? Recommended: Local. Hard to change after release.
