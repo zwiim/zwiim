@@ -110,7 +110,7 @@ real dependency.
 | # | Step | Needs | Rows |
 |---|---|---|---|
 | A1 (done) | Compile everywhere: the three lines, the icon, power helper on macOS only, `.gitattributes` | none | BCN-01, CMP-01, CORE-01, DSK-01, 03, REL-17, 26 |
-| A2 | Tests compile everywhere: helpers and a fake program in place of `/bin/sh` | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
+| A2 (done) | Tests compile everywhere, through `runtime/host/src/test_support.rs`. The fake program that replaces `/bin/sh` scripts comes with the first module that needs it on Windows; A3 shows which tests those are | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
 | A3 | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
 | A4 | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
 | A5 | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
