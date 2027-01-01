@@ -24,6 +24,7 @@ mod agents;
 mod connector;
 mod agent_ui;
 mod connector_ui;
+mod extensions;
 mod local;
 
 pub(crate) const HOST_TOKEN: &str = "host-token";
@@ -133,6 +134,12 @@ const OPS: &[&str] = &[
     "session.follow_up_edit",
     "session.follow_up_remove",
     "session.follow_up_send",
+    "extensions.list",
+    "extensions.add",
+    "extensions.remove",
+    "extensions.set",
+    "extensions.snippets",
+    "extensions.format",
     "settings.get",
     "settings.update",
     "repository.settings.get",

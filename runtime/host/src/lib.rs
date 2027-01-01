@@ -34,6 +34,7 @@ pub mod browser;
 pub mod cloud;
 pub mod db;
 pub mod downloads;
+pub mod extensions;
 pub mod file_search;
 pub mod folder_links;
 pub mod git_credential;

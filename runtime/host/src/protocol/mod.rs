@@ -20,6 +20,7 @@ pub mod events;
 pub mod http;
 pub mod instructions;
 pub mod playbook;
+mod extensions;
 mod review;
 pub mod ws;
 
@@ -429,6 +430,12 @@ pub fn router(token: String, db: DatabaseConnection) -> Router {
             "/connector.runtime.install",
             post(connector::connector_runtime_install),
         )
+        .route("/extensions.list", post(extensions::extensions_list))
+        .route("/extensions.add", post(extensions::extensions_add))
+        .route("/extensions.remove", post(extensions::extensions_remove))
+        .route("/extensions.set", post(extensions::extensions_set))
+        .route("/extensions.snippets", post(extensions::extensions_snippets))
+        .route("/extensions.format", post(extensions::extensions_format))
         .route("/settings.get", post(http::settings_get))
         .route("/settings.update", post(http::settings_update))
         .route(

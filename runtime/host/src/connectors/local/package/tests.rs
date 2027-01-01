@@ -986,7 +986,7 @@ pub(crate) mod install {
             read: installed.read.clone(),
             read_write: vec![home.clone(), tmp.clone()],
             read_only_folders: Vec::new(),
-            proxy_port: rig.proxy.port(),
+            proxy_port: Some(rig.proxy.port()),
             env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
             allow_subprocesses: false,
         };
@@ -1054,7 +1054,7 @@ pub(crate) mod install {
             read,
             read_write: vec![home.clone(), tmp.clone()],
             read_only_folders: Vec::new(),
-            proxy_port: rig.proxy.port(),
+            proxy_port: Some(rig.proxy.port()),
             env: child_env(&home, &tmp, &[], "http://127.0.0.1:9", &[]),
             allow_subprocesses: false,
         };

@@ -5,18 +5,20 @@ import { codeLigatures } from "@/lib/prefs";
 import type { Monaco } from "./monaco";
 import { giveKeysBack } from "./app-keys";
 import { startColors } from "./coloring";
+import { offerSnippets } from "./snippets";
 
-export { CODE } from "./coloring";
+export { CODE, HAS_COLORS } from "./coloring";
 /** What the code itself is typed into, or read with: Monaco's boxes are inside its element too. */
 export const CODE_INPUT = ".inputarea, .native-edit-context";
 
 let ready = false;
-/** What is Monaco's as a whole, once: the app's colors and keys, and its font once that has loaded. */
+/** What is Monaco's as a whole, once: the app's colors and keys, what it suggests, and its font once that has loaded. */
 export function setUp(monaco: Monaco): void {
   if (ready) return;
   ready = true;
   startColors(monaco);
   giveKeysBack(monaco);
+  offerSnippets(monaco);
   let drawn = "";
   const useFont = () => {
     const font = { fontFamily: fontFamily(), fontLigatures: codeLigatures() };

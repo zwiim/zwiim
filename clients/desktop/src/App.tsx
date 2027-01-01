@@ -137,6 +137,8 @@ import { Explorer, type OpenFrom } from "@/panels/editor/Explorer";
 import { useDocHistory } from "@/panels/editor/history";
 import { SessionPicker } from "@/panels/editor/SessionPicker";
 import { SwitchView } from "@/panels/editor/SwitchView";
+import { setPacks } from "@/panels/editor/code/snippets";
+import { useSnippetPacks } from "@/lib/extensions";
 
 const LOCAL: HostChoice = { kind: "local" };
 const sameChoice = (a: HostChoice, b: HostChoice) =>
@@ -566,6 +568,7 @@ export function Workbench({
   const inEditorView = hasEditor && editors.ids.includes(workspace.workspace_id);
   /** And it is on screen. */
   const editing = inEditorView && onStage;
+  useSnippetPacks(inEditorView, setPacks);
   const [editorSize, setEditorSize] = useState(editorLayout);
   useEffect(() => rememberEditorLayout(editorSize), [editorSize]);
   const editor = editorMode({ window: windowWidth, ...editorSize });

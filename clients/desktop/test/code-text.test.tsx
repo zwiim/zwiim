@@ -38,6 +38,29 @@ const key = (init: KeyboardEventInit) => {
   return e;
 };
 
+describe("a JSON file's mistakes", () => {
+  const LATE = { timeout: 5_000 };
+  const said = async () => {
+    const monaco = await loadMonaco();
+    return monaco.editor.getModelMarkers({}).map((m) => [m.startLineNumber, m.message]);
+  };
+
+  it("are marked as it is typed, and go once it is right", async () => {
+    show({ path: "a.json", text: '{\n  "a": 1,\n}' });
+    expect(await said()).toEqual([[3, "Trailing comma"]]);
+    typeCode(NAME, '"b": 2\n', 12);
+    await vi.waitFor(async () => expect(await said()).toEqual([]), LATE);
+  });
+
+  it("are no matter in another file, or in one that is only read", async () => {
+    const s = show({ path: "a.ts", text: "{,}" });
+    expect(await said()).toEqual([]);
+    s.unmount();
+    show({ path: "a.json", text: '{"cut": ', onChange: undefined });
+    expect(await said()).toEqual([]);
+  });
+});
+
 describe("typing in the code surface", () => {
   it("takes back what the agent wrote as a step of its own, and never mixes it with typing", () => {
     const onChange = vi.fn();
@@ -285,5 +308,15 @@ describe("typing in the code surface", () => {
     const before = monaco.editor.getEditors().length;
     show({ text: "one\n" }).unmount();
     expect(monaco.editor.getEditors()).toHaveLength(before);
+  });
+
+  it("has the editor's colors on its menu, which Monaco draws beside the code, not in it", () => {
+    show({ text: "one\n" });
+    focusCode(NAME);
+    act(() => codeEditor(NAME).trigger("test", "editor.action.showContextMenu", null));
+    const menu = document.querySelector(".shadow-root-host")!;
+    expect(menu.shadowRoot!.querySelector(".monaco-menu")).not.toBeNull();
+    // Where Monaco's theme says its colors: a menu in none of these is clear.
+    expect(menu.closest(".monaco-editor, .monaco-diff-editor, .monaco-component")).not.toBeNull();
   });
 });

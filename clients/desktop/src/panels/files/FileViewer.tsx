@@ -24,6 +24,7 @@ import { ConflictBanner } from "./conflict";
 import type { Place } from "./place";
 import { lineDiff } from "./line-diff";
 import { useFileEdit } from "./use-file-edit";
+import { useFormat } from "./use-format";
 import { countLines, LARGE_TEXT_CHARS, LARGE_TEXT_LINES, LOAD_ALL_LINES } from "./use-file-load";
 import { useFileStatus } from "./use-file-status";
 import { useOpenElsewhere } from "./use-open-elsewhere";
@@ -264,6 +265,16 @@ export function FileView({
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.target instanceof Element && e.target.closest(`[${LINE_BOX}]`)) return;
+    if (code && matchesKey(e, shortcut("format-file").combo)) {
+      e.preventDefault();
+      format.run();
+      return;
+    }
+    if (code && matchesKey(e, shortcut("format-lines").combo)) {
+      e.preventDefault();
+      format.runLines();
+      return;
+    }
     if (isModKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       if (dirty && !saving) void save();
@@ -298,7 +309,7 @@ export function FileView({
     }
   }
 
-  const { drive, ui: lineBox } = useSelectionBox({
+  const { drive, lines: picked, ui: lineBox } = useSelectionBox({
     code,
     to: driveTo,
     // Lines that are not written yet are answered, not asked about.
@@ -313,6 +324,21 @@ export function FileView({
     // Changes shows the file as it is on disk; the typing about to be saved moves its lines.
     moved: (line) => (comparison && !compareLines && typed ? movedLine(toDoc(typed.source), toDoc(typed.text), line) : line),
     focusCode,
+  });
+
+  const format = useFormat({
+    workspaceId,
+    path,
+    on: code && active,
+    canType,
+    text,
+    // A comparison's lines are not the file's.
+    lines: comparison ? null : picked,
+    canPick: !!driveTo && !drive?.open,
+    onFormatted: (next) => {
+      showText();
+      file.onReplaced(next);
+    },
   });
   const agentsWork = useHost((s) => !!reviewing.review && !!s.sessionsByWorkspace[workspaceId]?.some((x) => isSessionWorking(x)));
   const reviewUi = useReviewUi({
@@ -490,6 +516,7 @@ export function FileView({
           book={book}
           code={code ? { wrap, epoch: file.epoch, mine: file.mine } : null}
           drive={drive}
+          menu={format.menu}
           place={place}
           goTo={goTo}
           follow={follow}
@@ -505,7 +532,7 @@ export function FileView({
       {reviewUi.bar}
       {(text !== null || (shown && "image" in shown)) &&
         (code
-          ? active && statusSlot && createPortal(<StatusFacts {...status} readOnly={readOnly && !preview} />, statusSlot)
+          ? active && statusSlot && createPortal(<StatusFacts {...status} said={format.said} readOnly={readOnly && !preview} />, statusSlot)
           : <StatusBar {...status} readOnly={readOnly && !preview} />)}
     </div>
   );

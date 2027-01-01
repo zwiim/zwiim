@@ -6,7 +6,7 @@
 // label changed here changes everywhere. Combos are written `Mod+Shift+E` and
 // shown through `formatShortcut`.
 
-import { EDITOR_LABEL, GO_TO_LINE, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES, WRAP_LINES } from "@/constants";
+import { EDITOR_LABEL, FORMAT_FILE, FORMAT_LINES, GO_TO_LINE, NEW_CHAT, NEW_SESSION, SEARCH_IN_FILES, WRAP_LINES } from "@/constants";
 import { createContext, useContext, useEffect, useRef } from "react";
 import { formatShortcut, platform } from "./platform";
 
@@ -69,6 +69,8 @@ export type ShortcutId =
   | "go-back"
   | "go-forward"
   | "go-to-line"
+  | "format-file"
+  | "format-lines"
   | "wrap-lines"
   | "edit-lines"
   | "ask-lines"
@@ -87,6 +89,8 @@ export interface Shortcut {
   note?: string;
   /** Other combos that also run it: keys the app took before the table existed. Not shown. */
   aliases?: readonly string[];
+  /** The palette lists it, though its keys are read elsewhere than by the app. */
+  inPalette?: boolean;
 }
 
 const TABS = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n): Shortcut => ({
@@ -459,6 +463,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "change-undo", combo: "N", label: "Undo the change", group: "Editor", scope: "code", note: "In what is to review" },
   { id: "change-ask", combo: "A", label: "Ask about the change", group: "Editor", scope: "code", note: "In what is to review" },
   { id: "change-why", combo: "W", label: "Why it was changed", group: "Editor", scope: "code", note: "In what is to review" },
+  // An open file reads this from its own key handler: elsewhere it types a letter (Ï).
+  { id: "format-file", combo: "Shift+Alt+F", label: FORMAT_FILE, group: "Editor", scope: "code", inPalette: true },
+  { id: "format-lines", combo: "Mod+Shift+Alt+F", label: FORMAT_LINES, group: "Editor", scope: "code", inPalette: true },
   // An open file reads this from its own key handler, and only where it types nothing: ⌥Z is a letter on some keyboards.
   {
     id: "wrap-lines",

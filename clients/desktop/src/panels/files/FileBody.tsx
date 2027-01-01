@@ -4,6 +4,7 @@
 import type { RefObject } from "react";
 import type { FileLine } from "@zwiim/sdk";
 import type { DiffLayout } from "@/lib/prefs";
+import type { MenuItem } from "../editor/code/menu";
 import type { Drive } from "../editor/drive/attach";
 import type { useAgentView } from "../editor/drive/use-agent-view";
 import type { Marks } from "../editor/review/marks";
@@ -35,6 +36,7 @@ export function FileBody({
   book,
   code,
   drive,
+  menu,
   place,
   goTo,
   follow,
@@ -64,6 +66,8 @@ export function FileBody({
   /** Drawn by the Editor's code surface. */
   code: { wrap: boolean; epoch: number; mine: boolean } | null;
   drive: Drive | null;
+  /** What the code's right-click menu has, where the file is typed in. */
+  menu: readonly MenuItem[];
   /** Where the person is in the file. */
   place: RefObject<Place | null>;
   goTo: GoTo | undefined;
@@ -152,6 +156,7 @@ export function FileBody({
       code={code}
       unsaved={dirty}
       drive={drive}
+      menu={menu}
     />
   );
 }

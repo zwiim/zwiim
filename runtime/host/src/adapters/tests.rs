@@ -1222,3 +1222,35 @@ fn a_health_only_change_is_announced() {
     assert!(changes.has_changed().unwrap());
     assert!(*changes.borrow() > seen);
 }
+
+#[tokio::test]
+async fn a_file_larger_than_it_may_be_is_given_up() {
+    use axum::body::Body;
+    // One says how long it is; the other streams on and does not.
+    let app = axum::Router::new()
+        .route("/said", axum::routing::get(|| async { "x".repeat(11) }))
+        .route(
+            "/unsaid",
+            axum::routing::get(|| async {
+                let chunks = futures::stream::repeat(Ok::<_, std::convert::Infallible>("xxxx"));
+                Body::from_stream(chunks)
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let dir = tempfile::tempdir().unwrap();
+    let get = |path: &str, limit| {
+        let (url, dest) = (format!("{base}{path}"), dir.path().join("file"));
+        async move {
+            let none = crate::downloads::Progress::none();
+            HttpFetch::up_to(limit).fetch(&url, &dest, &none).await
+        }
+    };
+    assert!(matches!(get("/said", 10).await, Err(FetchError::Failed(_))));
+    assert!(matches!(
+        get("/unsaid", 10).await,
+        Err(FetchError::Failed(_))
+    ));
+    get("/said", 11).await.unwrap();
+}

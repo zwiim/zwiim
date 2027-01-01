@@ -198,9 +198,14 @@ export interface FileStatus {
 }
 
 /** The status line's words, on a bar of their own or in the Editor's last row. */
-export function StatusFacts({ facts, state, readOnly, className }: FileStatus & { className?: string }) {
+export function StatusFacts({ facts, state, said, readOnly, className }: FileStatus & { /** What was just done with the file, or why not. */ said?: string | null; className?: string }) {
   return (
     <div className={cn("text-muted-foreground flex items-center gap-3 text-xs whitespace-nowrap tabular-nums", className)} data-testid="file-status">
+      {said !== undefined && (
+        <span className="text-foreground" role="status" data-testid="file-said">
+          {said}
+        </span>
+      )}
       {readOnly && (
         <span className="flex items-center gap-1">
           <Lock className="size-3" aria-hidden />

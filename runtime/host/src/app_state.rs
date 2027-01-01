@@ -133,6 +133,8 @@ pub struct AppState {
     /// The MCP Registry connectors are searched in (see
     /// [`AppState::connector_registry`]).
     pub connector_registry: Arc<tokio::sync::OnceCell<Arc<crate::connectors::registry::Registry>>>,
+    /// The Editor's extensions this Host keeps.
+    pub extensions: Arc<crate::extensions::Extensions>,
     /// The Agent UI surfaces agents show in chats (see [`AppState::agent_ui`]).
     pub agent_ui: Arc<std::sync::OnceLock<Arc<crate::agent_ui::service::AgentUi>>>,
 }
@@ -461,6 +463,10 @@ impl AppState {
         );
 
         Self {
+            extensions: Arc::new(crate::extensions::Extensions::new(
+                crate::extensions::root(&data_dir),
+                db.conn.clone(),
+            )),
             db,
             connection_manager,
             terminal_manager: default_terminal_manager(),

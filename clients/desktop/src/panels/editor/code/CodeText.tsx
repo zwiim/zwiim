@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import type { editor } from "monaco-editor/editor/editor.api.js";
+import { BOM } from "@/constants";
 import { languageFor } from "@/lib/highlight";
 import { CODE_SCROLL, FILE_EDITOR } from "@/lib/panel-busy";
 import type { FileTextProps } from "@/panels/files/FileText";
@@ -8,15 +9,16 @@ import { pickedAs, type Drive } from "../drive/attach";
 import { driveOn, isPicked, linesOf, type OnCode } from "../drive/on-code";
 import { languageOf } from "./coloring";
 import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
+import { isJson, markProblems } from "./json";
+import { putInMenu, type MenuItem } from "./menu";
 import type { CodeEditor, Monaco } from "./monaco";
-import { CODE, codeOptions, minimap } from "./options";
+import { CODE, codeOptions, HAS_COLORS, minimap } from "./options";
 import { putText, textIn } from "./put";
+import { modelFor } from "./snippets";
 import { indentOf, oneLine, tabOf, toDoc, toDocOffsets } from "./text";
 import { useOverview } from "./use-overview";
 import { WithMonaco } from "./WithMonaco";
 
-/** The mark some files begin with. It is no part of the text, and goes back in front of it. */
-const BOM = "\uFEFF";
 /** How long Esc lets Tab leave the code: until another key. */
 const LETS_TAB_LEAVE = "Escape";
 
@@ -33,7 +35,10 @@ type Props = FileTextProps & {
   mine: boolean;
   /** Asking about the selected lines. */
   drive?: Drive | null;
+  /** What else its right-click menu has. */
+  menu?: readonly MenuItem[];
 };
+const NONE: readonly MenuItem[] = [];
 
 /**
  * A file in the Editor: `FileText`'s job, done by a code editor. With `onChange` it is typed in, with undo, several
@@ -44,7 +49,7 @@ export function CodeText(props: Props) {
   return <WithMonaco>{(monaco) => <Code monaco={monaco} {...props} />}</WithMonaco>;
 }
 
-function Code({ monaco, text, path, matches, current = 0, changes, bars = false, flash, onChange, onCaret, goTo, label, wrap, place, epoch, mine, drive }: Props & { monaco: Monaco }) {
+function Code({ monaco, text, path, matches, current = 0, changes, bars = false, flash, onChange, onCaret, goTo, label, wrap, place, epoch, mine, drive, menu = NONE }: Props & { monaco: Monaco }) {
   const box = useRef<HTMLDivElement>(null);
   const code = useRef<editor.IStandaloneCodeEditor | null>(null);
   const onCode = useRef<OnCode | null>(null);
@@ -55,8 +60,8 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     const lines = toDoc(text.slice(mark.length));
     return lines.includes("\r") ? lines.split("\n").map(oneLine).join("\n") : lines;
   }, [text, mark]);
-  const calls = useRef({ onChange, onCaret, drive, mark });
-  calls.current = { onChange, onCaret, drive, mark };
+  const calls = useRef({ onChange, onCaret, drive, mark, menu });
+  calls.current = { onChange, onCaret, drive, mark, menu };
   const lang = path ? languageFor(path) : null;
   // The file's own, as it was opened: typing does not change it.
   const indent = useMemo(() => indentOf(doc, lang), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -90,7 +95,7 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
     pick(false);
   };
   const fresh = () => {
-    const model = monaco.editor.createModel(doc, languageOf(monaco, path ?? ""));
+    const model = modelFor(monaco, doc, languageOf(monaco, path ?? ""), path ?? "");
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     return model;
   };
@@ -170,6 +175,21 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
   useLayoutEffect(() => code.current!.updateOptions(codeOptions({ label, typed, wrap })), [label, typed, wrap]);
   useLayoutEffect(() => code.current!.updateOptions(minimap(small)), [small]);
 
+  // What is only read may be the start of a longer file.
+  const checked = typed && !!path && isJson(path);
+  useEffect(() => {
+    if (!checked) return;
+    const marks = markProblems(monaco, code.current!.getModel()!, path!);
+    return () => marks.dispose();
+  }, [monaco, checked, path]);
+
+  const inMenu = menu.map((item) => item.id).join();
+  useLayoutEffect(() => {
+    const items = calls.current.menu.map((item) => ({ ...item, run: () => calls.current.menu.find((now) => now.id === item.id)?.run() }));
+    const put = putInMenu(monaco, code.current!, items);
+    return () => put.dispose();
+  }, [monaco, inMenu]);
+
   const open = !!drive?.open;
   useLayoutEffect(() => onCode.current?.setOpen(open), [open]);
 
@@ -205,7 +225,7 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
   return (
     <div
       ref={box}
-      className="min-h-0 min-w-0 flex-1"
+      className={`${HAS_COLORS} min-h-0 min-w-0 flex-1`}
       data-testid="file-content"
       {...{ [CODE]: "", [typed ? FILE_EDITOR : CODE_SCROLL]: "" }}
     />

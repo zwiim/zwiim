@@ -14,7 +14,7 @@ fn spec_with(read: &[&str], read_write: &[&str], read_only: &[&str]) -> LaunchSp
         read: paths(read),
         read_write: paths(read_write),
         read_only_folders: paths(read_only),
-        proxy_port: 4321,
+        proxy_port: Some(4321),
         env: vec![("TOKEN".into(), "do-not-print".into())],
         allow_subprocesses: false,
     }
@@ -32,6 +32,13 @@ fn profile_denies_by_default_and_names_the_proxy_port() {
     assert!(writes.contains("(subpath \"/work/home\")"));
     assert!(!writes.contains("/notes"));
     assert!(text.contains("(subpath \"/notes\")"));
+}
+
+#[test]
+fn profile_without_a_proxy_has_no_network() {
+    let mut spec = spec_with(&["/rt"], &["/work/home"], &[]);
+    spec.proxy_port = None;
+    assert!(!profile(&spec).contains("network"));
 }
 
 #[test]
@@ -290,7 +297,7 @@ mod real {
                 read: vec![self.node_root.clone(), Self::fixture()],
                 read_write: vec![self.home(), self.root.join("tmp")],
                 read_only_folders: Vec::new(),
-                proxy_port,
+                proxy_port: Some(proxy_port),
                 env,
                 allow_subprocesses: false,
             }

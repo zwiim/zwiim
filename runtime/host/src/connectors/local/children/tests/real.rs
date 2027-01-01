@@ -429,7 +429,7 @@ async fn a_child_over_its_memory_cap_is_killed_and_refuses_calls() {
         read: vec![node.root.clone(), fixture],
         read_write: vec![base.join("home"), base.join("tmp")],
         read_only_folders: Vec::new(),
-        proxy_port: proxy.port(),
+        proxy_port: Some(proxy.port()),
         env: child_env(
             &base.join("home"),
             &base.join("tmp"),

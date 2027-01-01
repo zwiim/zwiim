@@ -32,7 +32,7 @@ use crate::downloads::{Downloads, Priority, Progress};
 pub const STATE_FILE: &str = "state.json";
 pub const MARKER: &str = ".zwiim-install.json";
 const NODE_DIR: &str = "node";
-const STAGING_PREFIX: &str = ".staging-";
+pub(crate) const STAGING_PREFIX: &str = ".staging-";
 const TRASH_PREFIX: &str = ".trash-";
 /// What is kept from a Node release: the runtime and its license.
 const NODE_FILES: &[&str] = &["bin/node", "LICENSE"];
@@ -510,7 +510,7 @@ fn remove_dirs_except(parent: &Path, keep: &[&str]) {
 
 /// Leftovers of interrupted installs. Only one install per directory runs at
 /// a time (the caller's lock and the Host's instance lock).
-fn sweep(parent: &Path) {
+pub(crate) fn sweep(parent: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };

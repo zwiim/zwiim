@@ -45,6 +45,10 @@
 //! Adapter setup and health come from the adapter watch: any move publishes
 //! `agent.list_changed`, with no payload, for clients to re-read `agent.list`.
 //!
+//! The Editor's extensions moving (one added, removed, turned on or off)
+//! publishes `extensions.changed`, with no payload, for clients to re-read
+//! `extensions.list` and `extensions.snippets`.
+//!
 //! `epoch` names this feed's generation (one per host process) and `seq` is
 //! contiguous within it. There is no replay: a subscriber that falls behind
 //! gets a fresh snapshot instead.
@@ -346,6 +350,7 @@ async fn start(
     let mut downloads_rx = state.downloads.subscribe();
     let mut adapters_rx = crate::adapters::changes();
     let mut approvals_rx = state.playbook_changes.subscribe();
+    let mut extensions_rx = state.extensions.changes();
     let executions_rx = state.connectors().await.subscribe_executions();
     let connector_changes_rx = state.connectors().await.subscribe_changes();
     let runtime_rx = state.connectors().await.subscribe_runtime();
@@ -386,6 +391,7 @@ async fn start(
     task.projection.keep_awake = keep_awake_rx.borrow_and_update().clone();
     downloads_rx.borrow_and_update();
     adapters_rx.borrow_and_update();
+    extensions_rx.borrow_and_update();
     task.projection.downloads = task.downloads.list();
     approvals_rx.borrow_and_update();
     task.projection.approvals = read_approvals(&task.db).await;
@@ -427,6 +433,7 @@ async fn start(
         keep_awake_rx,
         downloads_rx,
         adapters_rx,
+        extensions_rx,
         approvals_rx,
         executions_rx,
         connector_changes_rx,
@@ -756,6 +763,7 @@ impl FeedTask {
         mut keep_awake_rx: tokio::sync::watch::Receiver<Option<KeepAwakeStatus>>,
         mut downloads_rx: tokio::sync::watch::Receiver<u64>,
         mut adapters_rx: tokio::sync::watch::Receiver<u64>,
+        mut extensions_rx: tokio::sync::watch::Receiver<u64>,
         mut approvals_rx: tokio::sync::watch::Receiver<u64>,
         mut executions_rx: broadcast::Receiver<Execution>,
         mut connector_changes_rx: broadcast::Receiver<String>,
@@ -823,6 +831,14 @@ impl FeedTask {
                             &shared,
                             vec![("agent.list_changed", serde_json::json!({}))],
                         );
+                        continue;
+                    }
+                    Err(_) => return,
+                },
+                r = extensions_rx.changed() => match r {
+                    Ok(()) => {
+                        extensions_rx.borrow_and_update();
+                        self.publish(&shared, vec![("extensions.changed", json!({}))]);
                         continue;
                     }
                     Err(_) => return,
@@ -3382,6 +3398,19 @@ esac
             again.iter().all(|e| e.kind != "host.keep_awake_changed"),
             "{again:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_extension_turned_off_tells_clients_to_reread_them() {
+        let f = fixture().await;
+        let id = "javascript-snippets";
+        crate::extensions::tests::seed(&f.state.data_dir, id).await;
+        let (_snapshot, mut feed) = f.subscribe().await;
+        f.state.extensions.set(id, false).await.unwrap();
+        let events = feed.drain(500).await;
+        let changed: Vec<_> = events.iter().filter(|e| e.kind == "extensions.changed").collect();
+        assert_eq!(changed.len(), 1, "{events:?}");
+        assert_eq!(changed[0].payload, json!({}));
     }
 
     #[tokio::test]

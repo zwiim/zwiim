@@ -779,7 +779,7 @@ impl Job<'_> {
                 self.root.join("python"),
             ],
             read_only_folders: Vec::new(),
-            proxy_port: self.port,
+            proxy_port: Some(self.port),
             env: Vec::new(),
             // npm and uv start helpers; no package's own code runs here.
             allow_subprocesses: true,

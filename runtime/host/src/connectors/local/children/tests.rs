@@ -143,7 +143,7 @@ fn a_launch_gets_only_what_was_approved() {
         ]
     );
     assert_eq!(spec.cwd, PathBuf::from("/c/sessions/s1/home"));
-    assert_eq!(spec.proxy_port, 4321);
+    assert_eq!(spec.proxy_port, Some(4321));
     // The runtime and the package to run; the child's own folders and the
     // folder it may write to to read and write; the other one to read.
     assert_eq!(spec.read, [PathBuf::from("/c/pkg"), PathBuf::from("/rt")]);

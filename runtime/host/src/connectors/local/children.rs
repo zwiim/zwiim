@@ -202,13 +202,7 @@ impl LocalHost {
                 return None;
             }
         };
-        let runtimes = Arc::new(Runtimes::new(
-            crate::paths::zwiim_runtimes_root(),
-            Some(super::runtimes::search_path(
-                std::env::var_os("PATH"),
-                dirs::home_dir().as_deref(),
-            )),
-        ));
+        let runtimes = Arc::new(Runtimes::of_this_computer());
         let host = Self::new(
             db,
             secrets,
@@ -894,7 +888,7 @@ fn launch_spec(plan: &Plan) -> Result<LaunchSpec, ConnectorError> {
         read,
         read_write,
         read_only_folders,
-        proxy_port: plan.proxy_port,
+        proxy_port: Some(plan.proxy_port),
         env: child_env(&plan.home, &plan.tmp, &path_dirs, &plan.proxy_url, &extra),
         allow_subprocesses: false,
     })

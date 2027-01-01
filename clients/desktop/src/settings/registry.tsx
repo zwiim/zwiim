@@ -6,6 +6,7 @@
 
 import type { ComponentType, ReactNode } from "react";
 import {
+  Blocks,
   Bot,
   FolderGit2,
   GitBranch,
@@ -56,6 +57,7 @@ import {
   TurnNotifyToggle,
   TurnSoundToggle,
 } from "@/settings/chat";
+import { ExtensionsSettings } from "@/settings/extensions";
 import { FoldFinishedTurnsToggle, HostLoginToggle, KeepReachable } from "@/settings/general";
 import { GitPage } from "@/settings/git";
 import { BrowserSettings } from "@/settings/browser";
@@ -76,6 +78,7 @@ export type SettingsTab =
   | "repository"
   | "devices"
   | "browser"
+  | "extensions"
   | "advanced"
   | "about";
 
@@ -130,6 +133,8 @@ export interface SettingsContext {
   advancedSettings: boolean;
   /** The host runs a browser (capability `browser`). */
   browser: boolean;
+  /** The host has extensions for the Editor (capability `extensions`). */
+  extensions: boolean;
   /** The host can put a message into an agent's running turn (capability `session.steer`). */
   steer: boolean;
   /** The host takes files with a message (capability `attachments`). */
@@ -309,6 +314,15 @@ export const TABS: readonly TabDef[] = [
     keywords: ["tabs", "popups", "windows", "limit", "downloads", "passwords", "sites", "dev server", "agent"],
     available: (ctx) => ctx.browser,
     panel: (ctx) => <BrowserSettings bridge={ctx.bridge} remote={ctx.remote} />,
+  },
+  {
+    id: "extensions",
+    label: "Extensions",
+    icon: Blocks,
+    group: "This Mac",
+    keywords: ["editor", "vscode", "vs code", "plugin", "snippets", "completion", "javascript", "react", "python"],
+    available: (ctx) => ctx.extensions,
+    panel: () => <ExtensionsSettings />,
   },
   {
     id: "advanced",

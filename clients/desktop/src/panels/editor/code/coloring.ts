@@ -11,6 +11,8 @@ import { colorsFrom, type ThemeColors } from "./theme-colors";
 
 /** What the code's own element carries (`data-code`): its keys are the code's, and its colors the Editor's theme's. */
 export const CODE = "data-code";
+/** Monaco's name for what has its theme's colors. The code's own element has it, as Monaco draws its menu there, beside the editor. */
+export const HAS_COLORS = "monaco-component";
 const THEME = "zwiim";
 const PLAIN = "plaintext";
 /** A longer line stays plain, as it does elsewhere: a grammar can take seconds over one. */

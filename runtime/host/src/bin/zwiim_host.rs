@@ -441,6 +441,10 @@ async fn async_main() -> Exit {
         zwiim_host::app_state::default_instructions_path(),
         connectors.clone(),
     );
+    let extensions = Arc::new(zwiim_host::extensions::Extensions::new(
+        zwiim_host::extensions::root(&data_dir),
+        db.conn.clone(),
+    ));
     let state = Arc::new(AppState {
         db,
         connection_manager,
@@ -453,6 +457,7 @@ async fn async_main() -> Exit {
         repos_dir: zwiim_host::app_state::default_repos_dir()
             .unwrap_or_else(|| data_dir.join("repos")),
         instructions_path: zwiim_host::app_state::default_instructions_path(),
+        extensions,
         data_dir,
         web_server_state: WebServerState::new(),
         workspace_transfer: Arc::new(
