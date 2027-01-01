@@ -82,6 +82,23 @@ commands and OS paths outside the platform layer, with an allowlist file that
 gives a reason per entry. It starts with today's list frozen, so the number can
 only go down. Dead `tauri-runtime` code would fill that list (decision 2).
 
+## Branches
+
+Decided 2027-01-02: none of this work goes to `master` until it has been tested
+on all three systems.
+
+1. `cross-platform` is the integration branch. Each step gets its own branch from
+   it and a pull request back into it, never into `master`.
+2. `master` is merged into `cross-platform` often, at least before each new step,
+   so the two do not drift apart. New OS-specific code that arrives this way is
+   moved behind the platform layer in the same merge or right after it.
+3. CI already runs on pull requests into any branch. The release rehearsal runs
+   only on pushes, and only for `master`, so step A3 adds `cross-platform`.
+4. One final pull request takes `cross-platform` to `master`, after CI passes and
+   the smoke test has passed on real macOS, Windows and Linux machines.
+5. Test installers come from `cross-platform`. They are never published as a
+   release.
+
 ## Order of work
 
 Each step is one or more small commits, each leaving macOS green. "Needs" is the
