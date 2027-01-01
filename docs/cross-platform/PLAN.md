@@ -109,7 +109,7 @@ real dependency.
 
 | # | Step | Needs | Rows |
 |---|---|---|---|
-| A1 | Compile everywhere: the three lines, the icon, power helper on macOS only, `.gitattributes` | none | BCN-01, CMP-01, CORE-01, DSK-01, 03, REL-17, 26 |
+| A1 (done) | Compile everywhere: the three lines, the icon, power helper on macOS only, `.gitattributes` | none | BCN-01, CMP-01, CORE-01, DSK-01, 03, REL-17, 26 |
 | A2 | Tests compile everywhere: helpers and a fake program in place of `/bin/sh` | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
 | A3 | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
 | A4 | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
