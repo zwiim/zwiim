@@ -11,7 +11,7 @@ import { languageOf } from "./coloring";
 import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
 import { isJson, markProblems } from "./json";
 import type { CodeEditor, Monaco } from "./monaco";
-import { CODE, codeOptions, minimap } from "./options";
+import { CODE, codeOptions, HAS_COLORS, minimap } from "./options";
 import { putText, textIn } from "./put";
 import { modelFor } from "./snippets";
 import { indentOf, oneLine, tabOf, toDoc, toDocOffsets } from "./text";
@@ -214,7 +214,7 @@ function Code({ monaco, text, path, matches, current = 0, changes, bars = false,
   return (
     <div
       ref={box}
-      className="min-h-0 min-w-0 flex-1"
+      className={`${HAS_COLORS} min-h-0 min-w-0 flex-1`}
       data-testid="file-content"
       {...{ [CODE]: "", [typed ? FILE_EDITOR : CODE_SCROLL]: "" }}
     />

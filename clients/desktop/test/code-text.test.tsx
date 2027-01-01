@@ -309,4 +309,14 @@ describe("typing in the code surface", () => {
     show({ text: "one\n" }).unmount();
     expect(monaco.editor.getEditors()).toHaveLength(before);
   });
+
+  it("has the editor's colors on its menu, which Monaco draws beside the code, not in it", () => {
+    show({ text: "one\n" });
+    focusCode(NAME);
+    act(() => codeEditor(NAME).trigger("test", "editor.action.showContextMenu", null));
+    const menu = document.querySelector(".shadow-root-host")!;
+    expect(menu.shadowRoot!.querySelector(".monaco-menu")).not.toBeNull();
+    // Where Monaco's theme says its colors: a menu in none of these is clear.
+    expect(menu.closest(".monaco-editor, .monaco-diff-editor, .monaco-component")).not.toBeNull();
+  });
 });

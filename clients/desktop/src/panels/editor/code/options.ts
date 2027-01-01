@@ -7,7 +7,7 @@ import { giveKeysBack } from "./app-keys";
 import { startColors } from "./coloring";
 import { offerSnippets } from "./snippets";
 
-export { CODE } from "./coloring";
+export { CODE, HAS_COLORS } from "./coloring";
 /** What the code itself is typed into, or read with: Monaco's boxes are inside its element too. */
 export const CODE_INPUT = ".inputarea, .native-edit-context";
 

@@ -1127,6 +1127,14 @@
 
 /* Marks on the Editor's code (Monaco takes plain class names only), over its own styles, so in
    no layer. They look as they do in the viewer: files/looks.ts. */
+/* The shape of what Monaco floats over the code. It leaves these to VS Code, and is square and flat without them. */
+[data-code] {
+  --vscode-cornerRadius-large: var(--radius-popover);
+  --vscode-cornerRadius-medium: var(--radius-sm);
+  --vscode-cornerRadius-small: var(--radius-chip);
+  --vscode-shadow-lg: var(--pop-shadow);
+  --vscode-shadow-xl: var(--pop-shadow);
+}
 /* Between the numbers and the lines, in Monaco's column for it. */
 .monaco-editor .margin-view-overlays .code-changed {
   width: 3px !important;

@@ -16,7 +16,7 @@ import { languageOf } from "./coloring";
 import { lineFor, linesBefore, sidesOf, wholeOf, type Side } from "./comparison";
 import { handFocusOn, isDrawnIn, takeFocus } from "./focus";
 import { compareAs, type Monaco } from "./monaco";
-import { CODE, codeOptions, minimap } from "./options";
+import { CODE, codeOptions, HAS_COLORS, minimap } from "./options";
 import { putText } from "./put";
 import { eraOf, hasSides, indexOfLine, lineOfIndex } from "./rows";
 import { indentOf, tabOf } from "./text";
@@ -497,7 +497,7 @@ function Changes({ monaco, path, lines, layout, label, wrap, place, matches, cur
     <>
       <p ref={said} className="sr-only" role="status" />
       {/* Its rulers stay under the row that stands at its top. */}
-      <div ref={box} className="isolate min-h-0 min-w-0 flex-1" {...{ [CODE]: "", [CODE_SCROLL]: "" }} />
+      <div ref={box} className={`${HAS_COLORS} isolate min-h-0 min-w-0 flex-1`} {...{ [CODE]: "", [CODE_SCROLL]: "" }} />
     </>
   );
 }
