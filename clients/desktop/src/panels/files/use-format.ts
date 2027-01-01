@@ -10,6 +10,7 @@ import { errorMessage, useController, useHost } from "@/lib/host-context";
 import { useShortcut } from "@/lib/shortcuts";
 import { plural } from "@/lib/utils";
 import { formatJson, isJson } from "../editor/code/json";
+import type { MenuItem } from "../editor/code/menu";
 import { codeIdOf } from "../editor/code/snippets";
 import { indentOf, toDoc } from "../editor/code/text";
 
@@ -51,6 +52,7 @@ export function useFormat({
   canType,
   text,
   lines,
+  canPick,
   onFormatted,
 }: {
   workspaceId: string;
@@ -63,8 +65,10 @@ export function useFormat({
   text: string | null;
   /** Those selected in it; null for none. */
   lines: { from: number; to: number } | null;
+  /** Lines selected now would be in `lines`. */
+  canPick: boolean;
   onFormatted(next: string): void;
-}): { said: string | null; run(): void; runLines(): void } {
+}): { said: string | null; run(): void; runLines(): void; /** What of this the code's right-click menu has. */ menu: MenuItem[] } {
   const controller = useController();
   const reviewed = useHost((s) => hasCapability(s.connection.compat, "workspace.review") && !!s.workspaces?.find((w) => w.workspace_id === workspaceId)?.is_git_repo);
   const formatters = useFormatters(on);
@@ -140,8 +144,12 @@ export function useFormat({
   const run = () => go(null);
   const linesToo = on && canType && !!some && !!lines;
   const runLines = () => void (linesToo && go(lines));
-  // With no formatter the key still answers (`run`), but the palette does not offer it.
-  useShortcut("format-file", run, on && canType && canFormat);
+  // With no formatter the key still answers (`run`), but neither the palette nor the menu offers it.
+  const offered = on && canType && canFormat;
+  useShortcut("format-file", run, offered);
   useShortcut("format-lines", runLines, linesToo);
-  return { said, run, runLines };
+  const menu: MenuItem[] = [];
+  if (offered) menu.push({ id: "format-file", run });
+  if (on && canType && some && canPick) menu.push({ id: "format-lines", ofLines: true, run: runLines });
+  return { said, run, runLines, menu };
 }

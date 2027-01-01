@@ -334,6 +334,7 @@ export function FileView({
     text,
     // A comparison's lines are not the file's.
     lines: comparison ? null : picked,
+    canPick: !!driveTo && !drive?.open,
     onFormatted: (next) => {
       showText();
       file.onReplaced(next);
@@ -515,6 +516,7 @@ export function FileView({
           book={book}
           code={code ? { wrap, epoch: file.epoch, mine: file.mine } : null}
           drive={drive}
+          menu={format.menu}
           place={place}
           goTo={goTo}
           follow={follow}

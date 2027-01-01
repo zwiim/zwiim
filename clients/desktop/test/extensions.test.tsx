@@ -266,6 +266,15 @@ const palette = async (query: string) => {
   fireEvent.change(screen.getByRole("combobox"), { target: { value: query } });
 };
 
+/** What the code's right-click menu has now, each by its name. With nothing in it there is none; jsdom can't copy, so nor can this. */
+const menuOf = (name: string) => {
+  act(() => codeEditor(name).trigger("test", "editor.action.showContextMenu", null));
+  const items = [...codeEditor(name).getContainerDomNode().querySelector(".shadow-root-host")?.shadowRoot!.querySelectorAll<HTMLElement>(".action-menu-item") ?? []];
+  return new Map(items.map((item) => [item.querySelector(".action-label")!.textContent, item]));
+};
+const FORMATS = ["Format file", "Format selection"];
+const formatsIn = (name: string) => [...menuOf(name).keys()].filter((label) => FORMATS.includes(label!));
+
 describe("Format file", () => {
   it("lays out a JSON file as one step to take back, and does not save it", async () => {
     const { t, c, name, press } = await editor("a.json", '{"a":1,"b":[]}\n');
@@ -491,6 +500,35 @@ describe("Format file, by a formatter that was added", () => {
     await tick();
     expect(asked()).toEqual([]);
     expect(said()).toBe("Nothing to format in these lines");
+    c.dispose();
+  });
+
+  it("is in the right-click menu, with its key, and does the same from there", async () => {
+    const { c, name, asked } = await withPrettier("a.ts", "one\ntwo\nthree", { outcome: "formatted", text: "one\nTWO\nthree", by } as never);
+    expect(formatsIn(name)).toEqual(["Format file"]);
+    selectLines(name, 2, 2);
+    expect(formatsIn(name)).toEqual(FORMATS);
+    const items = menuOf(name);
+    expect(items.has("Command Palette")).toBe(false);
+    expect(items.get("Format file")!.querySelector(".keybinding")!.textContent).toMatch(/F$/);
+    // Monaco lets a menu that has just opened ignore the mouse for a moment, so that the click that opened it picks nothing.
+    await act(() => new Promise((done) => setTimeout(done, 150)));
+    fireEvent.mouseUp(items.get("Format selection")!);
+    await act(() => new Promise((done) => setTimeout(done, 30)));
+    expect(asked()).toMatchObject([{ range: [4, 7] }]);
+    expect(codeText(name)).toBe("one\nTWO\nthree");
+    c.dispose();
+  });
+
+  it.each([
+    ["a.rs", {}, []],
+    ["a.json", {}, ["Format file"]],
+    ["a.json", { readonly: true }, []],
+  ])("is in the right-click menu of %s (%o) as %j", async (path, more, has) => {
+    const { c, name } = await editor(path, "{}", more);
+    focusCode(name);
+    selectLines(name, 1, 1);
+    expect(formatsIn(name)).toEqual(has);
     c.dispose();
   });
 

@@ -1293,6 +1293,7 @@ worktree that is archived, or a read-only repository root, has no Editor.
     or why not, stands in the status bar for six seconds. A file with changes left to review is not formatted ("Review the 3 changes first"), and
     nothing is formatted by itself: laid out anew, what an agent changed could not be told apart. A JSON file's mistakes are marked as it is typed.
     **Format selection** (⌥⇧⌘F, and ⌘K) does it to the lines selected, where the formatter can; where it can't, ⌘K does not have it.
+    Both are in the code's right-click menu too, under the same rules. Monaco's own command palette is not: the app has one.
     **Snippets** of the extensions that are on are among the suggestions, each with what it is beside it.
 13. **Selected lines.** A bar (`popover`, 28px buttons) stands by where the selecting ended, once the mouse is up: Edit
     ⌘I, Ask ⌘L, Note ⌘⇧M, Copy reference. Each opens the box under the lines, up to 576 wide and past the line numbers; the

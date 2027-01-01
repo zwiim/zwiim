@@ -7,6 +7,8 @@ import "monaco-editor/features/register.all.js";
 import "monaco-editor/languages/definitions/register.all.js";
 import { LineRange } from "monaco-editor/editor/common/core/ranges/lineRange.js";
 import { DetailedLineRangeMapping, RangeMapping } from "monaco-editor/editor/common/diff/rangeMapping.js";
+import { MenuId, MenuRegistry } from "monaco-editor/platform/actions/common/actions.js";
+import { ContextKeyExpr } from "monaco-editor/platform/contextkey/common/contextkey.js";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import type { LineChange } from "./monaco";
 
@@ -36,6 +38,9 @@ const comparer = {
 };
 // Before any other call: the first one starts its services as they are then.
 StandaloneServices.initialize({ diffProviderFactoryService: { createDiffProvider: () => comparer } });
+
+// Monaco's own command palette is not in its right-click menu: the app has one (⌘K). F1 still opens it.
+for (const item of MenuRegistry.getMenuItems(MenuId.EditorContext)) if (item.command?.id === "editor.action.quickCommand") item.when = ContextKeyExpr.false();
 
 export function setComparison(now: Model, changes: readonly LineChange[]): void {
   comparisons.set(now, changes);

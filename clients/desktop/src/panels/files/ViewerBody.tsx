@@ -25,6 +25,7 @@ import { SheetView } from "../preview/SheetView";
 import { WordView } from "../preview/WordView";
 import { FileText, type LineChanges } from "./FileText";
 import type { Place } from "./place";
+import type { MenuItem } from "../editor/code/menu";
 import type { Drive } from "../editor/drive/attach";
 import type { Marks } from "../editor/review/marks";
 import type { Shown } from "./use-file-load";
@@ -141,6 +142,7 @@ export function TextBody({
   code = null,
   unsaved = false,
   drive = null,
+  menu,
 }: {
   path: string;
   /** Not needed for lines drawn in its place. */
@@ -175,6 +177,8 @@ export function TextBody({
   unsaved?: boolean;
   /** Asking about the selected lines, on the code surface. */
   drive?: Drive | null;
+  /** What else its right-click menu has there. */
+  menu?: readonly MenuItem[];
 }) {
   const drawn = result
     ? { lines: result.lines, testId: result.testId, note: result.note, marks: result.marks }
@@ -212,7 +216,7 @@ export function TextBody({
   );
   if (markdown === "preview") return rendered;
   const source = code ? (
-    <CodeText text={text} path={path} {...lines} {...code} drive={drive} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
+    <CodeText text={text} path={path} {...lines} {...code} drive={drive} menu={menu} label={`${CODE_LABEL} of ${basename(path)}`} place={place} />
   ) : (
     <FileText text={text} path={path} {...lines} place={place} onDoubleClick={editable ?? undefined} />
   );
