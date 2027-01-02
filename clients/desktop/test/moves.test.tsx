@@ -144,7 +144,9 @@ describe("dragging in the sidebar", () => {
     );
     const block = screen.getByTestId("workspace-api");
     expect(block.hasAttribute("data-lifted")).toBe(false);
-    const data = { ...dataTransfer(), setDragImage: vi.fn() };
+    // In the page when it is handed over; it leaves one frame later, which may be before the next line runs.
+    let attached = false;
+    const data = { ...dataTransfer(), setDragImage: vi.fn((el: HTMLElement) => void (attached = el.isConnected)) };
     fireEvent.dragStart(repoRow("api"), { dataTransfer: data });
     await tick();
     // The repository's row and its worktrees share one fill where they were.
@@ -164,7 +166,7 @@ describe("dragging in the sidebar", () => {
     expect(image.getAttribute("aria-hidden")).toBe("true");
     // An entrance animation copied into the image would start it transparent.
     for (const el of image.querySelectorAll<HTMLElement>("[class*='animate-']")) expect(el.style.animation).toBe("none");
-    expect(image.isConnected).toBe(true);
+    expect(attached).toBe(true);
     expect(screen.getByTestId("workspace-web").hasAttribute("data-lifted")).toBe(false);
     fireEvent.dragEnd(repoRow("api"));
     await tick();
