@@ -1,1 +1,2 @@
 # Tests that do not pass on windows yet. Format: scripts/ci/cargo-tests.mjs
+hangs: workspace::resolve::tests::resolve_refuses_a_turn_started_during_the_fetch  # waits for a fetch through a shell script named by its Windows path

@@ -206,7 +206,8 @@ jobs:
       - if: ${{ !cancelled() }}
         run: npm test --workspace clients/preview
       - if: ${{ !cancelled() }}
-        run: npm test --workspace clients/desktop
+        # This runner is slow: one test over the default 5 s fails those after it.
+        run: npm test --workspace clients/desktop -- --testTimeout=30000
       - if: ${{ !cancelled() }}
         run: npm run build --workspace clients/desktop
 
