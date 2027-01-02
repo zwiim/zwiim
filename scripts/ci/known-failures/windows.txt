@@ -1,0 +1,326 @@
+# Host tests that do not pass on Windows yet, with why. Ids are rows of
+# docs/cross-platform/AUDIT.md. Format: scripts/ci/cargo-tests.mjs
+
+hangs: workspace::resolve::tests::resolve_refuses_a_turn_started_during_the_fetch  # waits for a fetch through a shell script named by its Windows path
+
+# 2: AGT-46: a replaced transcript is told apart by its inode
+acp::background_watch::tests::a_replaced_subagent_transcript_is_read_from_its_start  # AGT-46
+acp::background_watch::tests::subagent_transcript_from_before_the_watch_waits_for_a_change_then_reads_from_its_start  # AGT-46
+
+# 37: the test home folder is set with HOME, which Windows does not read
+acp::connection::tests::a_gemini_session_gets_httpurl_servers_as_http_and_url_servers_as_sse  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_file_that_cannot_be_read_is_a_warning_that_quotes_nothing  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_key_from_one_scan_never_finds_another_server_of_the_same_name  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_key_in_the_arguments_and_a_setting_zwiim_owns_are_refused  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_key_read_from_the_environment_is_not_importable  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_literal_key_is_planned_for_the_keychain_and_never_listed  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_local_server_already_added_is_marked_added_and_not_importable  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_path_to_a_file_is_its_folder_and_the_file  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_server_a_connector_already_reaches_is_marked_added  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_server_only_in_opencodes_other_table_is_removed_from_that_table  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::a_settings_file_that_cannot_be_read_does_not_fail_a_removal_that_worked  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::an_unpinned_npx_package_is_looked_up_later_and_a_range_is_refused  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::gemini_names_its_transport_by_the_key_that_holds_the_address  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::import_env_literal_goes_to_keychain  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::import_env_ref_becomes_key_field  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::import_node_script_not_importable  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::import_npx_with_path_makes_folder_slot  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::import_uvx_from_spec  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::one_name_for_two_servers_gets_a_key_each  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::only_a_public_https_address_without_a_secret_in_it_is_importable  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::removing_a_server_takes_only_it_out_of_only_its_agents_files  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::removing_from_an_unreadable_file_fails_and_leaves_it_as_it_was  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::removing_from_codex_leaves_a_same_named_entry_in_its_other_table  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::removing_from_opencode_takes_the_table_it_reads_and_leaves_the_other  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::servers_with_an_address_are_found_and_the_rest_listed_with_why_not  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::settings_that_are_not_one_key_are_not_importable  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::two_entries_of_one_package_with_other_arguments_are_two_servers  # the test home folder is set with HOME, which Windows does not read
+connectors::import::tests::without_a_sandbox_a_local_server_is_listed_with_that_reason  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::a_removal_that_fails_is_reported_and_does_not_undo_the_import  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::a_scan_lists_what_the_agents_have_and_why_some_cannot_be_imported  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::a_server_already_added_is_listed_as_added_and_cannot_be_imported_again  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::an_agent_file_that_cannot_be_read_is_a_warning_with_no_key_or_path_in_it  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::an_imported_literal_key_goes_to_the_keychain_and_nowhere_else  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::each_import_stands_alone  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::connector::removing_from_the_agents_is_only_when_asked_and_only_that_server  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::local::an_import_cannot_change_what_the_settings_pin_or_name_what_they_lack  # the test home folder is set with HOME, which Windows does not read
+protocol::tests::local::an_npx_server_is_scanned_with_what_it_needs_and_imported_with_what_the_user_chose  # the test home folder is set with HOME, which Windows does not read
+
+# 1: the test starts /bin/sh or /bin/sleep
+agent_auth::tests::a_vendor_command_is_waited_for_or_ended  # the test starts /bin/sh or /bin/sleep
+
+# 3: FGT-28: an attachment note is not read back from Windows paths
+attachments::tests::note_round_trips_through_split  # FGT-28
+protocol::events::tests::a_live_user_message_shows_attachments_not_the_note  # FGT-28
+session_retry::tests::retry_in_new_chat_starts_same_workspace_agent_and_options  # FGT-28
+
+# 1: BCN-02: no browser engine pinned for Windows
+browser::engine::install::tests::installs_the_pinned_archive_once  # BCN-02
+
+# 6: BCN-07: the sign-in window stands on /bin/sleep
+browser::service::tests::a_known_site_not_logged_in_imports_nothing  # BCN-07
+browser::service::tests::a_sign_in_that_cannot_come_in_keeps_its_profile_and_says_why  # BCN-07
+browser::service::tests::cancel_and_the_timeout_take_nothing_and_leftovers_are_swept  # BCN-07
+browser::service::tests::done_or_quitting_the_window_finishes_it  # BCN-07
+browser::service::tests::shutdown_closes_the_window_and_a_live_ones_profile_is_kept  # BCN-07
+browser::service::tests::the_sign_in_window_finishes_by_itself_once_logged_in  # BCN-07
+
+# 6: a file name Windows does not allow is used
+cloud::tests::a_remote_device_uses_the_host_through_the_relay  # a file name Windows does not allow is used
+cloud::tests::the_cloud_is_reached_over_tls_only_when_trusted  # a file name Windows does not allow is used
+cloud::tests::the_host_outlives_the_cloud_and_reconnects  # a file name Windows does not allow is used
+tunnel::tests::nothing_readable_crosses_the_wire  # a file name Windows does not allow is used
+tunnel::tests::operations_through_the_tunnel_are_the_hosts_own  # a file name Windows does not allow is used
+tunnel::tests::responses_are_correlated_with_their_requests  # a file name Windows does not allow is used
+
+# 89: a shell script stands in for gh or Git, and Windows cannot start it
+conflict_watch::tests::base_fetch_rate_limited  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::account::tests::github_repos_asks_for_one_page  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::checkpoint_tests::unreadable_refs_are_an_error_not_turn_one  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::a_stalled_clone_times_out_and_leaves_no_process  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::cancelling_kills_the_whole_group  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::classifies_missing_and_refused  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::clones_into_dest  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::reports_progress_per_phase  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::clone::tests::ssh_never_prompts_unless_the_user_set_its_command  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_branch_held_by_an_archived_worktree_says_so  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_merge_github_would_not_do_now_is_refused_before_gh_runs  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_merge_is_pinned_to_the_head_the_user_saw  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_merge_keeps_the_users_own_auto_merge_on  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_merge_queued_for_later_is_turned_off_and_refused  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_merge_runs_now_with_the_preferred_method_and_head  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::a_worktree_starts_only_from_an_open_pull_request_on_this_remote  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::an_admin_merge_asks_gh_for_admin_only_when_asked_and_only_past_checks  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_follows_what_github_says  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_is_queued_on_github_pinned_to_the_head  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_is_refused_where_github_would_wait_forever  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_needs_the_head_the_user_saw  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_on_a_mergeable_pull_request_merges_it_now  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::auto_merge_turns_off_and_off_again_is_a_no_op  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::commit_paths_include_deletions_and_take_names_literally  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::gh_failures_are_structured  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::gh_must_be_installed_and_logged_in  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::github_account_reads_the_signed_in_user  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::github_repo_create_makes_a_private_repo_from_the_folder  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::github_repo_exists_is_false_only_on_not_found  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::marker_scan_skips_paths_outside_the_worktree  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::open_pull_requests_list_newest_first  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::pr_state_follows_the_branch_and_no_pr_is_none  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::pull_requests_are_created_viewed_and_followed  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::the_bypass_check_asks_again_for_another_gh_account  # a shell script stands in for gh or Git, and Windows cannot start it
+git_harness::tests::the_bypass_check_says_yes_only_when_github_does  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::a_clone_streams_forward_and_is_done_after_its_workspaces  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::a_new_pull_request_is_polled_until_its_checks_show_up  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::a_pull_request_is_followed_from_open_to_merged  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::a_push_from_a_worktree_finds_its_pull_request  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::continue_publishes_the_workspace_its_pr_and_its_diff  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::feed_not_blocked_by_slow_check  # a shell script stands in for gh or Git, and Windows cannot start it
+host_feed::tests::gh_logged_out_is_published_once  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::a_failed_publish_keeps_a_local_user_name  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::a_failed_publish_keeps_a_repositorys_history  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::a_failed_publish_leaves_a_plain_folder_as_it_was  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::a_network_error_on_create_still_checks_whether_it_landed  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::a_network_error_on_create_with_no_repository_is_unreachable  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::add_publishes_a_plain_folder_to_a_private_repo  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::add_publishes_a_repository_on_another_branch  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::github_repos_lists_a_page_with_opened_roots  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::github_sign_in_reads_signed_in_and_unavailable  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::inspect_reports_a_plain_folder_and_the_github_owners  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::inspect_says_why_github_is_unavailable  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::paired_devices_can_list_and_clone  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::paired_devices_sign_the_host_gh_in_to_github  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::repo_available_checks_the_name_on_github  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::workspace_add_commits_and_publishes_an_unborn_repository  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::workspace_add_failed_publish_restores_an_unborn_repository  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::workspace_add_publish_sets_origin_head_without_a_tracking_ref  # a shell script stands in for gh or Git, and Windows cannot start it
+protocol::tests::workspace_clone_opens_the_repository_then_finds_it_again  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::a_clone_becomes_a_root_with_a_worktree  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::a_clone_failing_after_a_cancel_ends_cancelled  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::a_missing_repository_fails_with_a_fixed_message_and_leaves_nothing  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::a_start_racing_a_finished_clone_goes_to_its_root  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::a_taken_name_with_another_origin_clones_beside_it  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::an_empty_repository_gets_a_first_commit_and_a_worktree  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::configure_skips_the_helper_for_ssh_and_sets_identity_without_email  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::jobs_dedupe_queue_two_at_a_time_and_cancel  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::clone::tests::the_repository_list_is_cached_per_page_and_matches_roots  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_branch_prefix_goes_in_front_of_the_continued_branch_once  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_commit_made_while_fetching_refuses  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_continued_name_skips_one_in_use  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_different_pr_number_refuses  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_failed_baseline_save_switches_back  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_failed_branch_create_changes_nothing  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_failed_fetch_changes_nothing  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_file_saved_while_github_answers_refuses  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_moved_new_branch_is_kept_when_switching_back  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_name_git_refuses_is_skipped_on_continue  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_name_the_user_chose_is_kept  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::a_stacked_pr_continues_from_its_own_base  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::an_unmerged_pr_refuses  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::continues_on_a_fresh_branch_from_the_merged_prs_base  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::every_session_gets_the_notice_once  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::head_ahead_of_the_merged_pr_refuses  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::idle_sessions_do_not_block  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::removing_deletes_a_merged_branch_whose_remote_copy_is_gone  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::removing_keeps_an_unpushed_branch_and_says_why  # a shell script stands in for gh or Git, and Windows cannot start it
+workspace::continue_tests::the_folders_name_plays_no_part  # a shell script stands in for gh or Git, and Windows cannot start it
+
+# 1: BCN-26: the system folders refused are not those of Windows
+connectors::definition::tests::folder_home_itself_is_refused  # BCN-26
+
+# 2: BCN-24: the expected PATH is written with Unix separators
+connectors::local::children::tests::a_launch_gets_only_what_was_approved  # BCN-24
+connectors::local::seatbelt::tests::child_env_is_exactly_the_documented_names  # BCN-24
+
+# 14: BCN-23: no runtime is found under its Windows name
+connectors::local::children::tests::a_runtime_that_is_there_installs_nothing  # BCN-23
+connectors::local::children::tests::missing_runtime_reports_code  # BCN-23
+connectors::local::children::tests::unapproved_folder_reports_code  # BCN-23
+connectors::local::runtimes::tests::a_node_in_a_shared_prefix_gets_only_its_own_file  # BCN-23
+connectors::local::runtimes::tests::search_path_adds_the_usual_places_after_path_and_only_the_newest_nvm_node  # BCN-23
+connectors::local::runtimes::tests::user_node_new_enough_is_used  # BCN-23
+connectors::local::runtimes::tests::user_node_too_old_is_missing_with_found  # BCN-23
+connectors::local::runtimes::tests::user_uv_is_found_by_its_version_line  # BCN-23
+connectors::runtime::tests::create::create_package_without_folder_approval_is_folders_needed  # BCN-23
+protocol::tests::local::a_catalog_server_waits_for_its_folder_and_takes_only_its_own_fields  # BCN-23
+protocol::tests::local::a_registry_package_that_takes_a_folder_asks_for_it  # BCN-23
+protocol::tests::local::a_runtime_that_is_there_is_ready_and_installing_it_starts_nothing  # BCN-23
+protocol::tests::local::create_package_without_folder_approval_is_folders_needed  # BCN-23
+protocol::tests::local::folders_are_approved_after_and_the_connector_shows_them  # BCN-23
+
+# 1: CORE-08: a read-only file handle cannot be flushed
+db::schema_guard::tests::restoring_a_snapshot_rolls_the_database_back  # CORE-08
+
+# 29: FGT-38: text comes back with CRLF
+git_harness::checkpoint_tests::abort_operation_aborts_a_rebase_in_progress  # FGT-38
+git_harness::checkpoint_tests::materialize_writes_a_checkpoint_into_another_worktree  # FGT-38
+git_harness::checkpoint_tests::revert_keeps_ignored_files  # FGT-38
+git_harness::checkpoint_tests::revert_removes_new_untracked_and_is_recoverable  # FGT-38
+git_harness::checkpoint_tests::revert_restores_files_to_turn_start  # FGT-38
+git_harness::checkpoint_tests::revert_with_moved_head_keeps_commits  # FGT-38
+git_harness::review_decide_tests::a_file_git_cannot_write_stays_and_the_rest_can_be_put_back  # FGT-38
+git_harness::review_decide_tests::a_file_where_a_folder_was_is_not_taken_for_one_under_it  # FGT-38
+git_harness::review_decide_tests::a_name_changed_only_in_case_is_decided_on_together  # FGT-38
+git_harness::review_decide_tests::line_endings_an_agent_changed_are_undone_where_git_tells_them_apart  # FGT-38
+protocol::tests::git_discard_drops_one_files_uncommitted_changes  # FGT-38
+protocol::tests::review_keeps_what_the_person_writes_out_of_it  # FGT-38
+session::orchestration_tests::history_marks_revertible_turns  # FGT-38
+session::orchestration_tests::revert_chat_drops_the_checkpoints_of_rewound_turns  # FGT-38
+session::orchestration_tests::revert_chat_first_turn_refused  # FGT-38
+session::orchestration_tests::revert_chat_to_an_answer_the_agent_no_longer_has  # FGT-38
+session::orchestration_tests::revert_chat_unsupported_agent_files_only  # FGT-38
+session::orchestration_tests::revert_files_and_chat_reports_the_restore_when_the_rewind_fails  # FGT-38
+session::orchestration_tests::revert_plain_turn_keeps_head  # FGT-38
+session::orchestration_tests::revert_puts_back_the_files_a_turn_started_with  # FGT-38
+workspace::resolve::tests::revert_resolve_turn_keeps_pushed_merge  # FGT-38
+workspace::resolve::tests::revert_resolve_turn_resets_unpushed_merge  # FGT-38
+workspace::tests::fork_worktree_falls_back_to_base_when_the_checkpoint_head_is_gone  # FGT-38
+workspace::tests::fork_worktree_starts_at_the_checkpoint_and_keeps_the_source_base  # FGT-38
+workspace_diff::tests::a_branch_cut_from_a_newer_base_compares_against_it  # FGT-38
+workspace_diff::tests::a_landed_branch_shows_only_what_came_after  # FGT-38
+workspace_diff::tests::a_landed_file_edited_again_on_the_base_stays_hidden  # FGT-38
+workspace_diff::tests::a_named_base_follows_its_remote_tracking_ref  # FGT-38
+workspace_diff::tests::worktree_diff_combines_committed_staged_unstaged_and_untracked  # FGT-38
+
+# 17: FGT-09: the shell is a Unix path, in a \\?\ folder
+host_feed::tests::snapshot_equals_the_list_operations  # FGT-09
+host_feed::tests::terminals_follow_spawn_exit_and_kill  # FGT-09
+host_lifecycle::tests::a_forced_restart_ends_work_visibly_and_keeps_sessions  # FGT-09
+protocol::tests::a_terminal_starts_in_the_worktree_never_the_root  # FGT-09
+protocol::tests::agent_command_gets_no_enter_when_the_program_does_not_show_it  # FGT-09
+protocol::tests::agent_command_is_not_pasted_until_the_program_takes_pastes  # FGT-09
+protocol::tests::agent_command_is_pasted_once_output_settles_then_entered_when_shown  # FGT-09
+protocol::tests::host_feed_reaches_every_subscribed_socket_only  # FGT-09
+protocol::tests::host_feed_snapshot_equals_the_list_operations  # FGT-09
+protocol::tests::terminal_exit_carries_the_exit_code  # FGT-09
+protocol::tests::terminal_operations_are_addressed_by_terminal_id  # FGT-09
+protocol::tests::terminals_can_be_renamed  # FGT-09
+protocol::tests::workspace_remove_archives_its_worktrees_and_re_add_revives_it  # FGT-09
+protocol::tests::worktree_create_diff_and_guarded_removal  # FGT-09
+protocol::tests::ws_terminal_output_and_exit  # FGT-09
+tunnel::tests::terminals_through_the_tunnel  # FGT-09
+tunnel::tests::the_host_feed_through_the_tunnel_converges_with_local_clients  # FGT-09
+
+# 1: CORE-30: the other Host is refused, but its process id cannot be read
+host_lifecycle::tests::one_host_per_data_directory  # CORE-30
+
+# 51: FGT-01: Git refuses the \\?\ form of a path
+protocol::tests::git_settings_name_new_branches_and_delete_them_on_remove  # FGT-01
+session_fork::tests::a_chat_that_moved_does_not_move_again  # FGT-01
+session_fork::tests::a_fork_changes_agent_until_its_first_message  # FGT-01
+session_fork::tests::a_free_session_forks_nowhere_but_into_a_given_worktree  # FGT-01
+session_fork::tests::a_free_session_is_not_moved_to_a_root_or_missing_workspace  # FGT-01
+session_fork::tests::a_free_session_moves_into_a_worktree  # FGT-01
+session_fork::tests::a_free_session_offers_only_a_worktree_at_its_last_exchange  # FGT-01
+session_fork::tests::a_free_session_with_a_running_turn_is_not_moved  # FGT-01
+session_fork::tests::a_moved_chat_with_no_title_leaves_the_new_one_open_to_a_title  # FGT-01
+session_fork::tests::a_moved_session_may_change_agent_before_its_first_message  # FGT-01
+session_fork::tests::a_session_in_a_workspace_is_not_moved_into_a_worktree  # FGT-01
+session_fork::tests::a_worktree_fork_needs_its_worktree_and_no_other_fork_takes_one  # FGT-01
+session_fork::tests::failed_first_message_keeps_the_transcript  # FGT-01
+session_fork::tests::failed_new_worktree_fork_leaves_nothing_behind  # FGT-01
+session_fork::tests::first_message_carries_the_transcript_once  # FGT-01
+session_fork::tests::fork_in_place_creates_nothing_to_report  # FGT-01
+session_fork::tests::latest_turn_gets_no_files_warning  # FGT-01
+session_fork::tests::latest_turn_opens_idle_in_the_same_worktree  # FGT-01
+session_fork::tests::latest_turn_with_no_end_checkpoint_saves_the_files_now  # FGT-01
+session_fork::tests::moved_to_passes_over_a_destination_that_is_gone  # FGT-01
+session_fork::tests::new_worktree_holds_its_own_transcript  # FGT-01
+session_fork::tests::new_worktree_holds_the_files_at_an_older_turn  # FGT-01
+session_fork::tests::new_worktree_says_what_was_created  # FGT-01
+session_fork::tests::notice_is_owed_on_the_link_until_a_message_takes_it  # FGT-01
+session_fork::tests::older_turn_warns_about_the_files_on_the_first_message  # FGT-01
+session_fork::tests::older_turn_with_no_end_checkpoint_uses_the_next_start  # FGT-01
+session_fork::tests::older_turn_without_checkpoints_creates_nothing  # FGT-01
+session_fork::tests::only_the_end_of_an_exchange_forks  # FGT-01
+session_fork::tests::only_the_last_exchange_of_a_free_session_moves  # FGT-01
+session_fork::tests::options_of_a_known_agent_are_remembered_for_the_launch  # FGT-01
+session_fork::tests::options_of_an_unknown_agent_wait_for_the_first_launch  # FGT-01
+session_fork::tests::options_the_agent_lost_never_hold_up_the_first_message  # FGT-01
+session_fork::tests::refused_message_leaves_one_notice_for_the_next  # FGT-01
+session_fork::tests::removed_transcript_is_gone_for_good  # FGT-01
+session_fork::tests::root_workspace_takes_no_session_of_its_own  # FGT-01
+session_fork::tests::root_workspace_turns_only_fork_to_a_new_worktree  # FGT-01
+session_fork::tests::running_turn_refuses_the_fork  # FGT-01
+session_fork::tests::slash_command_leaves_transcript_and_notice_for_the_next_message  # FGT-01
+session_fork::tests::source_keeps_running_after_a_fork  # FGT-01
+session_fork::tests::source_with_no_live_agent_still_forks  # FGT-01
+session_fork::tests::targets_follow_what_each_turn_can_do  # FGT-01
+session_fork::tests::transcript_gone_refuses_once_then_goes_on_without_it  # FGT-01
+session_fork::tests::transcript_holds_the_chat_up_to_the_turn  # FGT-01
+session_fork::tests::transcript_name_survives_any_title  # FGT-01
+session_fork::tests::transcript_shows_as_an_attachment_until_a_turn_delivers_it  # FGT-01
+session_fork::tests::transcript_that_cannot_be_held_for_later_is_not_left_behind  # FGT-01
+session_fork::tests::turn_that_fails_leaves_the_transcript_for_the_next_message  # FGT-01
+session_fork::tests::turn_under_way_keeps_its_transcript  # FGT-01
+session_fork::tests::waiting_permission_refuses_the_fork  # FGT-01
+workspace::tests::a_hidden_worktree_deleted_by_hand_can_still_be_deleted  # FGT-01
+workspace::tests::restore_repairs_a_missing_registration  # FGT-01
+
+# 1: FGT-32: a name changed only in case counts as taken
+protocol::tests::rename_and_delete_stay_inside_the_workspace  # FGT-32
+
+# 5: CORE-05: no update target for Windows
+update::tests::a_changed_release_is_refused  # CORE-05
+update::tests::a_signed_manifest_verifies  # CORE-05
+update::tests::channel_blocked_and_too_old_are_refused  # CORE-05
+update::tests::only_a_newer_version_is_offered  # CORE-05
+update::tests::the_beta_channel_takes_beta_and_stable_releases  # CORE-05
+
+# 3: the test config holds a Windows path unescaped
+workspace::repo_init::tests::a_failing_commit_rolls_back_only_what_it_created  # the test config holds a Windows path unescaped
+workspace::repo_init::tests::commit_unborn_failing_hook_restores_state  # the test config holds a Windows path unescaped
+workspace::repo_init::tests::commit_unborn_killed_mid_commit_removes_its_index_lock  # the test config holds a Windows path unescaped
+
+# 12: cause not looked into yet
+acp::connection::tests::inject_zwiim_delegate_skipped_when_broker_disabled  # not looked into yet
+connectors::import::tests::a_file_that_cannot_be_read_puts_none_of_its_text_in_the_log  # not looked into yet
+host_lifecycle::tests::an_open_terminal_does_not_hold_a_when_idle_restart  # not looked into yet
+protocol::events::tests::what_an_agent_writes_is_told_by_its_path_in_the_workspace  # not looked into yet
+protocol::tests::agents::your_own_command_keeps_its_environment_in_the_keychain_only  # not looked into yet
+protocol::tests::browser_downloads_go_to_the_worktree_or_the_chosen_root  # not looked into yet
+protocol::tests::inspect_and_add_by_workspace_id_for_a_listed_plain_root  # not looked into yet
+protocol::tests::inspect_reports_a_repository_without_origin_and_its_branch  # not looked into yet
+protocol::tests::workspace_add_registers_and_revives_by_path  # not looked into yet
+protocol::tests::workspace_inspect_reads_an_unborn_repository  # not looked into yet
+session_retry::tests::retry_in_new_chat_hands_over_plan  # not looked into yet
+workspace::repo_init::tests::unborn_nested_repositories_are_left_out_by_their_literal_names  # not looked into yet

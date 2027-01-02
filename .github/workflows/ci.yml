@@ -5,7 +5,8 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    # cross-platform: see docs/cross-platform/PLAN.md, Branches.
+    branches: [master, cross-platform]
   pull_request:
   workflow_call:
 
@@ -40,7 +41,7 @@ jobs:
       - name: Release notes for this version are complete
         run: node scripts/release/notes.mjs "$(cat VERSION)" > /dev/null
       - name: Release script tests
-        run: node --test scripts/release/*.test.mjs
+        run: node --test scripts/release/*.test.mjs scripts/ci/*.test.mjs
 
   licenses:
     name: Licences and third-party notices
@@ -133,6 +134,82 @@ jobs:
         run: cargo test -p zwiim-cloud
       - name: Desktop shell
         run: cargo test -p zwiim-desktop
+
+  # The systems being ported. Each crate reports on its own, and failures are
+  # held to scripts/ci/known-failures/. Pull requests run x64 only.
+  rust-ported:
+    name: Rust on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04", "windows-2025"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "windows-11-arm"]') }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      KNOWN_FAILURES: ${{ startsWith(matrix.os, 'windows') && 'windows' || 'linux' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/cross-platform' }}
+      # See the macOS job.
+      - name: Drop cached sherpa-onnx libraries
+        run: rm -rf target/sherpa-onnx-prebuilt
+      - name: System packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libasound2-dev libdbus-1-dev libssl-dev pkg-config
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace clients/desktop
+      - name: Host
+        run: node scripts/ci/cargo-tests.mjs "$KNOWN_FAILURES" -p zwiim-host --lib --test '*'
+      - name: Cloud
+        if: ${{ !cancelled() }}
+        run: cargo test -p zwiim-cloud
+      - name: Power helper
+        if: ${{ !cancelled() }}
+        run: cargo test -p zwiim-power-helper
+      - name: Desktop shell
+        if: ${{ !cancelled() }}
+        run: cargo test -p zwiim-desktop
+
+  js-windows:
+    name: JavaScript on Windows
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Release script tests
+        run: node --test scripts/release/*.test.mjs scripts/ci/*.test.mjs
+      - if: ${{ !cancelled() }}
+        run: npm test --workspace clients/sdk
+      - if: ${{ !cancelled() }}
+        run: npm test --workspace clients/agent-ui
+      - if: ${{ !cancelled() }}
+        run: npm test --workspace clients/preview
+      - if: ${{ !cancelled() }}
+        # This runner is slow: one test over the default 5 s fails those after it.
+        run: npm test --workspace clients/desktop -- --testTimeout=30000
+      - if: ${{ !cancelled() }}
+        run: npm run build --workspace clients/desktop
 
   sdk-desktop:
     name: SDK and Desktop UI

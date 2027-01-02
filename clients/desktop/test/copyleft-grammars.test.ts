@@ -6,8 +6,9 @@ import noGrammar from "@/lib/no-grammar";
 
 it("leaves the grammars under a copyleft license out of the app, and only those", async () => {
   const server = await createServer({
-    configFile: new URL("../vite.config.ts", import.meta.url).pathname,
-    root: new URL("..", import.meta.url).pathname,
+    // From this package's folder, where the tests run.
+    configFile: "vite.config.ts",
+    root: ".",
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, watch: null },
   });

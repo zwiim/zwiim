@@ -635,6 +635,7 @@ fn folder_home_itself_is_refused() {
         home.approve(&home.path("Library")),
         Err(FolderError::Refused)
     );
+    #[cfg(target_os = "macos")]
     assert_eq!(
         home.approve(Path::new("/System")),
         Err(FolderError::Refused)
