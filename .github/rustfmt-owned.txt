@@ -279,3 +279,7 @@ runtime/platform/src/process.rs
 runtime/platform/src/process/tests.rs
 runtime/platform/src/process/unix.rs
 runtime/platform/src/process/windows.rs
+runtime/platform/src/files.rs
+runtime/platform/src/files/tests.rs
+runtime/platform/src/files/unix.rs
+runtime/platform/src/files/windows.rs
