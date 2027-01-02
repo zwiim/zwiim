@@ -614,3 +614,9 @@ async fn write(to: &mut DuplexStream, msg: &Value) -> std::io::Result<()> {
     bytes.push(0);
     to.write_all(&bytes).await
 }
+
+/// Nothing starts the real engine on this system yet.
+#[cfg(not(unix))]
+pub fn real_engine(_profile: std::path::PathBuf) -> StartFn {
+    panic!("no engine launcher for this system")
+}

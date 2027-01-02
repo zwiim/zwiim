@@ -273,3 +273,4 @@ runtime/host/src/extensions/snippets.rs
 runtime/host/src/extensions/tests.rs
 runtime/host/src/protocol/extensions.rs
 runtime/host/src/protocol/tests/extensions.rs
+runtime/host/src/test_support.rs

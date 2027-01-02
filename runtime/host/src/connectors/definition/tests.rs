@@ -587,7 +587,7 @@ fn an_ordinary_folder_is_approved_as_its_real_path() {
     assert_eq!(home.approve(&home.path("notes")), Ok(real.clone()));
     // `~` is the home folder given, and a symlink to a plain folder is fine.
     assert_eq!(home.approve(Path::new("~/notes")), Ok(real.clone()));
-    std::os::unix::fs::symlink(home.path("notes"), home.path("Documents/link")).unwrap();
+    crate::test_support::symlink(home.path("notes"), home.path("Documents/link"));
     assert_eq!(home.approve(&home.path("Documents/link")), Ok(real));
     assert!(home.approve(&home.path("Documents/work")).is_ok());
 }
@@ -607,11 +607,11 @@ fn missing_or_not_a_folder_is_refused_by_name() {
 fn folder_symlink_into_ssh_is_refused() {
     let home = Home::new();
     let link = home.path("Documents/innocent");
-    std::os::unix::fs::symlink(home.path(".ssh"), &link).unwrap();
+    crate::test_support::symlink(home.path(".ssh"), &link);
     assert_eq!(home.approve(&link), Err(FolderError::Refused));
     // Nor a link into the Zwiim data folder, nor a folder inside a watched one.
     let link = home.path("Documents/data");
-    std::os::unix::fs::symlink(home.path("zwiim-data"), &link).unwrap();
+    crate::test_support::symlink(home.path("zwiim-data"), &link);
     assert_eq!(home.approve(&link), Err(FolderError::Refused));
     std::fs::create_dir(home.path(".ssh/keys")).unwrap();
     assert_eq!(

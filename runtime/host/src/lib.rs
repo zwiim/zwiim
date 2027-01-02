@@ -76,6 +76,8 @@ pub mod repository_settings;
 pub mod settings;
 pub mod supervise;
 mod terminal;
+#[cfg(test)]
+mod test_support;
 pub mod tunnel;
 pub mod turn_timings;
 pub mod unreachable;

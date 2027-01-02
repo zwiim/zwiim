@@ -419,6 +419,7 @@ mod tests {
         assert_eq!(save_as(&again, &landing, "a.txt").unwrap(), landing.join("a.txt"));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_download_is_marked_as_from_the_internet() {
         let dir = tempfile::tempdir().unwrap();

@@ -360,8 +360,7 @@ mod tests {
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::make_executable(&pack);
         git(
             &repo,
             &["config", "remote.origin.uploadpack", pack.to_str().unwrap()],

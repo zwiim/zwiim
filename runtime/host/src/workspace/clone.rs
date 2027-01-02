@@ -1333,9 +1333,8 @@ mod tests {
         // Every hung clone process is gone (Review Focus 2).
         let pids = std::fs::read_to_string(j.dir.path().join("pids")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
-        for pid in pids.lines().map(|p| p.trim().parse::<i32>().unwrap()) {
-            // SAFETY: signal 0 only probes for existence.
-            while unsafe { libc::kill(pid, 0) } == 0 {
+        for pid in pids.lines().map(|p| p.trim().parse::<u32>().unwrap()) {
+            while crate::test_support::process_exists(pid) {
                 assert!(
                     Instant::now() < deadline,
                     "pid {pid} outlived its cancelled clone"

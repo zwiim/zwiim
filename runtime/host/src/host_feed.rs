@@ -2930,8 +2930,7 @@ esac
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::make_executable(&script);
         script
     }
 
@@ -3095,8 +3094,7 @@ esac
             format!("#!/bin/sh\necho \"$*\" >> '{}/calls'\necho 'To get started with GitHub CLI, please run:  gh auth login' >&2\nexit 4\n", gh_dir.display()),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::make_executable(&gh);
         let f = fixture_with(quick_prs(gh)).await;
         add_origin(&f);
         git(Path::new(&f.root), &["checkout", "-q", "-b", "feature"]);
@@ -3183,8 +3181,7 @@ esac
             ),
         )
         .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::make_executable(&gh);
 
         let (_, mut feed) = f.subscribe().await;
         f.state.host_feed.pr(&f.state, &wt.workspace_id, true).await.unwrap();
@@ -3917,8 +3914,7 @@ esac
         // Every fetch from origin takes 5s.
         let pack = f.dir.path().join("slow-upload-pack");
         std::fs::write(&pack, "#!/bin/sh\nsleep 5\nexec git upload-pack \"$@\"\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_support::make_executable(&pack);
         git(
             Path::new(&f.root),
             &["config", "remote.origin.uploadpack", pack.to_str().unwrap()],
