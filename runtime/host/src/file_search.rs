@@ -129,6 +129,8 @@ fn walker(root: &Path, dir: &Path, rules: Rules, depth: Option<usize>) -> ignore
         .git_global(false)
         .require_git(false)
         .follow_links(false)
+        // Folders are listed in no order of their own on Linux.
+        .sort_by_file_name(|a, b| a.cmp(b))
         .max_depth(depth.map(|d| above + d))
         .filter_entry(move |e| {
             let path = e.path();
