@@ -39,6 +39,7 @@ use super::sites::{self, Actor, Verdict};
 use super::snapshot::{self, Snapshot};
 use super::store::{self, TabOwner, TabRecord};
 use super::ui::{self, UiAnswer, UiKind, UiRequest};
+use crate::acp::scratch_dir::{probe_pid, PidState};
 
 const EVENT_BUFFER: usize = 256;
 
@@ -4364,7 +4365,10 @@ async fn watch_signin(
     if let Some(pid) = child.id() {
         if !(tools.quit)(pid).await {
             // SAFETY: signalling the window this service started.
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM)
+            };
         }
     }
     if tokio::time::timeout(SIGNIN_QUIT, child.wait()).await.is_err() {
@@ -4441,12 +4445,12 @@ pub fn sweep_signins(root: &std::path::Path) {
 fn window_alive(dir: &std::path::Path) -> bool {
     let Some(pid) = std::fs::read_to_string(dir.join(SIGNIN_PID))
         .ok()
-        .and_then(|p| p.trim().parse::<i32>().ok())
+        .and_then(|p| p.trim().parse::<u32>().ok())
+        .filter(|pid| *pid > 0)
     else {
         return false;
     };
-    // SAFETY: signal 0 only asks whether the process exists.
-    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+    probe_pid(pid) != PidState::Dead
 }
 
 /// Load `url` in the tab of `session` without waiting for the server: a

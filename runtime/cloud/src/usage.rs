@@ -300,6 +300,7 @@ impl PgStore {
 
         let local = config.get_hosts().iter().all(|host| match host {
             Host::Tcp(name) => matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1"),
+            #[cfg(unix)]
             Host::Unix(_) => true,
         });
         if !local {

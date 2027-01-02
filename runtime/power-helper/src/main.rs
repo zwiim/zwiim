@@ -10,6 +10,7 @@
 mod auth;
 mod core;
 mod probe;
+#[cfg(unix)]
 mod server;
 
 #[cfg(target_os = "macos")]
