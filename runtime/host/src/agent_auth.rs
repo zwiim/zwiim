@@ -483,10 +483,7 @@ fn write_key(store: &Store, adapter: ManagedAdapter, key: Option<&str>) -> Resul
             };
             let raw = Zeroizing::new(serde_json::to_vec(&keys).unwrap_or_default());
             keys.values_mut().for_each(zeroize::Zeroize::zeroize);
-            // Write-then-rename so a crash never leaves a truncated file.
-            let tmp = unique_tmp(path);
-            crate::identity::device::write_private(&tmp, &raw)
-                .and_then(|()| std::fs::rename(&tmp, path))
+            zwiim_platform::files::write_private(path, &raw)
                 .map_err(|e| AuthError::Store(e.to_string()))
         }
         Store::Memory => Ok(()),

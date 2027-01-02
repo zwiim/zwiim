@@ -206,10 +206,7 @@ impl KeyStore {
                 .set_password(raw)
                 .map_err(|e| HostKeyError::Store(e.to_string())),
             Self::File(path) => {
-                // Write-then-rename so a crash never leaves a truncated key file.
-                let tmp = path.with_extension("tmp");
-                super::device::write_private(&tmp, raw.as_bytes())
-                    .and_then(|()| std::fs::rename(&tmp, path))
+                zwiim_platform::files::write_private(path, raw.as_bytes())
                     .map_err(|e| HostKeyError::Store(e.to_string()))
             }
         }

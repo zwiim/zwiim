@@ -4411,13 +4411,7 @@ fn remove_signin_dir(dir: &std::path::Path) {
 fn new_signin_dir(root: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     std::fs::create_dir_all(root)?;
     let dir = root.join(format!("{SIGNIN_PREFIX}{}", uuid::Uuid::new_v4().simple()));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(&dir)?;
+    zwiim_platform::files::create_private_dir(&dir)?;
     Ok(dir)
 }
 
