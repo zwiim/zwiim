@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use zwiim_platform::files;
 
 use crate::acp::binary_cache;
 use crate::acp::custom_registry;
@@ -72,12 +73,14 @@ pub(crate) struct AgentInstallEvent {
 /// left one at the umask default, so that is tightened before any new bytes
 /// go in.
 fn write_credential_file(path: &Path, body: &str) -> std::io::Result<()> {
-    #[cfg(unix)]
+    use std::io::Write;
     if path.exists() {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        files::make_private(path)?;
     }
-    crate::identity::device::write_private(path, body.as_bytes())
+    // In place: the user may have linked it to somewhere else.
+    files::private(fs::OpenOptions::new().write(true).create(true).truncate(true))
+        .open(path)?
+        .write_all(body.as_bytes())
 }
 
 fn emit_agent_install_event(

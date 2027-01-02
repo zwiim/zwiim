@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use zwiim_platform::files;
 
 use super::lock::{AdapterLock, Lock, Platform, Runtime};
 use super::probe::{self, ProbeInfo};
@@ -168,9 +169,9 @@ fn write_state(root: &Path, adapter: &str, state: &ActiveState) -> io::Result<()
     let dir = root.join(adapter);
     let tmp = dir.join(format!("{STATE_FILE}.tmp"));
     std::fs::write(&tmp, serde_json::to_vec_pretty(state)?)?;
-    std::fs::File::open(&tmp)?.sync_all()?;
-    std::fs::rename(&tmp, dir.join(STATE_FILE))?;
-    sync_dir(&dir);
+    files::flush(&tmp)?;
+    files::replace(&tmp, &dir.join(STATE_FILE))?;
+    let _ = files::flush_dir(&dir);
     Ok(())
 }
 
@@ -439,7 +440,7 @@ pub async fn uninstall(root: &Path, lock: &Lock, adapter: &str) -> io::Result<bo
     // One rename takes it out of reach of every launch, then it goes.
     let trash = root.join(format!("{TRASH_PREFIX}{adapter}-{}", nanos()));
     std::fs::rename(&dir, &trash)?;
-    sync_dir(root);
+    let _ = files::flush_dir(root);
     if let Err(e) = std::fs::remove_dir_all(&trash) {
         tracing::warn!("[adapters] could not remove {}: {e}", trash.display());
     }
@@ -539,11 +540,11 @@ pub(crate) fn replace_dir(src: &Path, dest: &Path) -> io::Result<()> {
     let parent = dest.parent().expect("dest has a parent");
     if dest.exists() {
         let trash = parent.join(format!("{TRASH_PREFIX}{}", nanos()));
-        std::fs::rename(dest, &trash)?;
+        files::replace(dest, &trash)?;
         let _ = std::fs::remove_dir_all(&trash);
     }
-    std::fs::rename(src, dest)?;
-    sync_dir(parent);
+    files::replace(src, dest)?;
+    let _ = files::flush_dir(parent);
     Ok(())
 }
 
@@ -631,13 +632,3 @@ fn nanos() -> u128 {
         .map(|d| d.as_nanos())
         .unwrap_or(0)
 }
-
-#[cfg(unix)]
-fn sync_dir(dir: &Path) {
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}

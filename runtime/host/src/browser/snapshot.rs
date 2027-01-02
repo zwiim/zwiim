@@ -10,7 +10,6 @@
 //!
 //! File layout: `ZWBS` · version 1 · 12-byte nonce · ciphertext and tag.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, Payload};
@@ -21,6 +20,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroizing;
+use zwiim_platform::files;
 
 const MAGIC: &[u8; 4] = b"ZWBS";
 const VERSION: u8 = 1;
@@ -274,22 +274,11 @@ fn open(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SnapshotEr
         .map_err(|_| SnapshotError::Corrupt)
 }
 
-/// Write `bytes` to `path` readable by this user only, by rename.
+/// Write `bytes` to `path` readable by this user only, making its folder.
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), SnapshotError> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = path.with_extension("snapshot.tmp");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, path)?;
+    files::write_private(path, bytes)?;
     Ok(())
 }
 

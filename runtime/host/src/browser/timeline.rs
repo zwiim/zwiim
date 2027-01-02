@@ -184,12 +184,9 @@ fn write_private(path: &Path, bytes: &[u8], append: bool) -> std::io::Result<()>
     } else {
         options.write(true).truncate(true);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)?.write_all(bytes)
+    zwiim_platform::files::private(&mut options)
+        .open(path)?
+        .write_all(bytes)
 }
 
 #[cfg(test)]

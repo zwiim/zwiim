@@ -13,6 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use zwiim_platform::files;
 
 /// The largest file an input may be: 50 MB, any type.
 pub const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -68,7 +69,7 @@ impl InputFileStore {
             .map(|n| n.to_string_lossy().into_owned())
             .filter(|n| !n.is_empty())
             .ok_or(StoreError::NotAFile)?;
-        make_private_dir(&self.root)?;
+        files::create_private_dir(&self.root)?;
         let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;
         let mut hasher = Sha256::new();
         let mut size: u64 = 0;
@@ -90,10 +91,10 @@ impl InputFileStore {
         temp.flush()?;
         let sha256 = format!("{:x}", hasher.finalize());
         let dir = self.root.join(&sha256);
-        make_private_dir(&dir)?;
+        files::create_private_dir(&dir)?;
         let dest = dir.join(&file);
         if !dest.is_file() {
-            set_mode(temp.path(), 0o600)?;
+            files::make_private(temp.path())?;
             temp.persist(&dest).map_err(|e| StoreError::Io(e.error))?;
         }
         Ok(StoredFile { sha256, file, size })
@@ -128,22 +129,6 @@ impl InputFileStore {
 /// 64 lowercase hex characters.
 pub fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn make_private_dir(dir: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    set_mode(dir, 0o700)
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-}
-
-#[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]
