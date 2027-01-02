@@ -72,6 +72,8 @@ const OPENSSL_CONFIG: &[&str] = &[
     "/usr/local/etc/ca-certificates/cert.pem",
 ];
 
+const NEEDS_MACOS: &str = "Local connectors need macOS";
+
 /// Why local connectors can't run here.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -93,10 +95,10 @@ pub enum LaunchError {
 /// Whether children can be sandboxed here.
 pub fn supported() -> Result<(), Unsupported> {
     if !cfg!(target_os = "macos") {
-        return Err(Unsupported("local connectors need macOS"));
+        return Err(Unsupported(NEEDS_MACOS));
     }
     if !Path::new(SANDBOX_EXEC).exists() {
-        return Err(Unsupported("this Mac has no /usr/bin/sandbox-exec"));
+        return Err(Unsupported("This Mac has no /usr/bin/sandbox-exec"));
     }
     Ok(())
 }
@@ -639,7 +641,7 @@ pub fn launch(spec: &LaunchSpec) -> Result<Child, LaunchError> {
 
 #[cfg(not(target_os = "macos"))]
 fn spawn(_spec: &LaunchSpec) -> Result<Child, LaunchError> {
-    Err(Unsupported("local connectors need macOS").into())
+    Err(Unsupported(NEEDS_MACOS).into())
 }
 
 #[cfg(target_os = "macos")]

@@ -406,7 +406,7 @@ async fn without_a_sandbox_a_local_server_is_refused_by_name() {
     };
     assert_eq!(code, "stdio_requires_sandbox");
     #[cfg(not(target_os = "macos"))]
-    assert_eq!(message, "local connectors need macOS");
+    assert_eq!(message, "Local connectors need macOS");
     assert!(!message.is_empty());
 }
 

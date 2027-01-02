@@ -220,7 +220,7 @@ fn relative_program_is_refused() {
 fn unsupported_reason_off_macos() {
     assert_eq!(
         supported().unwrap_err(),
-        Unsupported("local connectors need macOS")
+        Unsupported("Local connectors need macOS")
     );
     let spec = spec_with(&[], &[], &[]);
     assert!(matches!(launch(&spec), Err(LaunchError::Unsupported(_))));
