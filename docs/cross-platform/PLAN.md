@@ -113,7 +113,7 @@ real dependency.
 | A2 (done) | Tests compile everywhere, through `runtime/host/src/test_support.rs`. The fake program that replaces `/bin/sh` scripts comes with the first module that needs it on Windows; A3 shows which tests those are | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
 | A3 (done) | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
 | A4 (done) | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
-| A5 (started: `process`, `files`) | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
+| A5 (started: `process`, `files`, `paths`) | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
 | A6 | Capability registry, Host OS in `host.hello` | A5 | BCN-32 to 35, REL-01 |
 | A7 | The CI check with its frozen allowlist | A5 | |
 
