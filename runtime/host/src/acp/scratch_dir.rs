@@ -48,6 +48,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use zwiim_platform::process;
+
 /// Directory under the temp root that Zwiim owns outright. Every sweep is
 /// confined to this subtree, which is what makes it safe to delete without
 /// asking: `%TEMP%` itself is a namespace shared with every other application,
@@ -605,7 +607,7 @@ pub fn sweep_own_orphans() {
 ///
 /// Runs at startup, where the interesting orphans are the ones a crash or a
 /// force-quit left behind. Deletes only on a positively confirmed dead owner —
-/// see [`probe_pid`] for why "the probe failed" must not be read as "the owner
+/// see [`process::State::Unknown`] for why "the probe failed" must not be read as "the owner
 /// is gone".
 pub fn sweep_foreign_orphans() {
     let our_pid = std::process::id();
@@ -624,7 +626,7 @@ pub fn sweep_foreign_orphans() {
         if pid == our_pid {
             continue;
         }
-        if probe_pid(pid) != PidState::Dead {
+        if process::state(pid) != process::State::Gone {
             continue;
         }
         let path = entry.path();
@@ -646,77 +648,6 @@ pub async fn scratch_sweep_task() {
     loop {
         ticker.tick().await;
         let _ = tokio::task::spawn_blocking(sweep_own_orphans).await;
-    }
-}
-
-/// What a pid probe established. The third state is the point: a probe that
-/// FAILED tells us nothing, and must not be collapsed into "dead" by a caller
-/// that is about to delete something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PidState {
-    Alive,
-    Dead,
-    Unknown,
-}
-
-/// Tri-state liveness probe.
-///
-/// Deliberately NOT `delegation::parent_watcher::parent_alive`, which answers a
-/// bool and treats every `OpenProcess` failure as "gone". That is correct for
-/// its own caller — a child watching its own parent in the same session, where
-/// access-denied cannot happen — and wrong here, where one Zwiim instance is
-/// asking about another and an indeterminate answer must NOT authorize a
-/// delete.
-pub fn probe_pid(pid: u32) -> PidState {
-    if pid == 0 {
-        return PidState::Unknown;
-    }
-    #[cfg(unix)]
-    {
-        // `kill(pid, 0)` sends no signal; the kernel just validates the target.
-        if unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 {
-            return PidState::Alive;
-        }
-        match std::io::Error::last_os_error().raw_os_error() {
-            Some(e) if e == libc::ESRCH => PidState::Dead,
-            // Alive, just owned by somebody else.
-            Some(e) if e == libc::EPERM => PidState::Alive,
-            _ => PidState::Unknown,
-        }
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{
-            CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
-        };
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            // ERROR_INVALID_PARAMETER is the one failure that positively means
-            // "no such pid". Access-denied and everything else mean the process
-            // may well be running and we simply cannot see it.
-            return if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
-                PidState::Dead
-            } else {
-                PidState::Unknown
-            };
-        }
-        let mut code: u32 = 0;
-        let read_ok = unsafe { GetExitCodeProcess(handle, &mut code as *mut u32) };
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
-        if read_ok == 0 {
-            return PidState::Unknown;
-        }
-        if code == STILL_ACTIVE as u32 {
-            PidState::Alive
-        } else {
-            PidState::Dead
-        }
     }
 }
 
@@ -1006,12 +937,12 @@ mod tests {
     /// for it — the case that would let a sweep delete a running launch.
     #[test]
     fn probe_reports_our_own_process_alive() {
-        assert_eq!(probe_pid(std::process::id()), PidState::Alive);
+        assert_eq!(process::state(std::process::id()), process::State::Running);
     }
 
     #[test]
     fn probe_never_claims_pid_zero_is_dead() {
-        assert_eq!(probe_pid(0), PidState::Unknown);
+        assert_eq!(process::state(0), process::State::Unknown);
     }
 
     fn is_registered(name: &str) -> bool {

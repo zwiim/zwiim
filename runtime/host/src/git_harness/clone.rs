@@ -1,7 +1,7 @@
 //! Cloning a GitHub repository through the user's own `gh`, reporting Git's
 //! progress as it goes. No overall time limit (a big repository takes long);
 //! instead the clone fails when Git prints nothing for `stall`. Cancelling or
-//! failing kills the whole process group, so no `git` outlives the call.
+//! failing ends the whole process tree, so no `git` outlives the call.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -10,9 +10,10 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
+use zwiim_platform::process::Tree;
 
 use super::error::{classify_gh, GitError, GitErrorCode};
-use super::run::{self, GroupKill};
+use super::run;
 
 /// Which part of the clone Git is reporting on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -66,15 +67,14 @@ pub async fn github_repo_clone(
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
         cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
-    #[cfg(unix)]
-    cmd.process_group(0);
+    Tree::prepare(cmd.as_std_mut());
     let mut child = crate::process::spawn_retrying_exec_busy(|| cmd.spawn())
         .await
         .map_err(|e| {
             GitError::new(GitErrorCode::Failed, "gh repo clone: could not start")
                 .with_detail(&e.to_string())
         })?;
-    let group = GroupKill::new(child.id());
+    let tree = Tree::of(child.id());
     let mut stderr = child.stderr.take().expect("stderr is piped");
 
     let mut buf = [0u8; 8192];
@@ -104,7 +104,7 @@ pub async fn github_repo_clone(
     take_line(&mut line, &mut tail, &mut on_progress);
 
     if let Some(stop) = stop {
-        drop(group); // kills the group
+        drop(tree); // ends it
         let _ = tokio::time::timeout(REAP, child.wait()).await;
         return match stop {
             Stop::Cancelled => Ok(CloneRun::Cancelled),
@@ -127,7 +127,7 @@ pub async fn github_repo_clone(
                 .with_detail(&e.to_string()))
         }
         Err(_) => {
-            drop(group);
+            drop(tree);
             let _ = tokio::time::timeout(REAP, child.wait()).await;
             return Err(GitError::new(
                 GitErrorCode::Timeout,
@@ -135,7 +135,7 @@ pub async fn github_repo_clone(
             ));
         }
     };
-    group.disarm();
+    tree.release();
     if status.success() {
         Ok(CloneRun::Done)
     } else {

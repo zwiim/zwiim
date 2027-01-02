@@ -1,15 +1,17 @@
 //! Running `git` and `gh`: non-interactive, time-limited, and never outliving
 //! the call.
 //!
-//! Each child starts in its own process group. If the call times out or its
-//! future is dropped, the whole group is killed, so a hung credential helper,
+//! Each child starts in a process tree of its own. If the call times out or its
+//! future is dropped, the whole tree is ended, so a hung credential helper,
 //! hook, or ssh under `git` goes with it. A child that exits normally leaves
-//! its group alone: anything it deliberately left running (a credential cache
+//! its tree alone: anything it deliberately left running (a credential cache
 //! daemon) is the user's.
 
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
+
+use zwiim_platform::process::Tree;
 
 use super::error::{GitError, GitErrorCode};
 
@@ -100,7 +102,7 @@ pub(super) async fn run_with_input(
     run_inner(cmd, Some(input), limit, what).await.map(text)
 }
 
-/// Spawn `cmd` in its own process group and wait for it within `limit`,
+/// Spawn `cmd` in its own process tree and wait for it within `limit`,
 /// feeding it `input` when given (stdin is null otherwise).
 async fn run_inner(
     mut cmd: tokio::process::Command,
@@ -118,8 +120,7 @@ async fn run_inner(
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
+    Tree::prepare(cmd.as_std_mut());
 
     let mut child = crate::process::spawn_retrying_exec_busy(|| cmd.spawn())
         .await
@@ -127,7 +128,7 @@ async fn run_inner(
             GitError::new(GitErrorCode::Failed, format!("{what}: could not start"))
                 .with_detail(&e.to_string())
         })?;
-    let group = GroupKill::new(child.id());
+    let tree = Tree::of(child.id());
     let stdin = child.stdin.take();
 
     // Stdin is fed while the output is read: a child that answers as it
@@ -145,7 +146,7 @@ async fn run_inner(
     .await;
     match finished {
         Ok(Ok(out)) => {
-            group.disarm();
+            tree.release();
             Ok(out)
         }
         Ok(Err(e)) => Err(
@@ -156,35 +157,6 @@ async fn run_inner(
             GitErrorCode::Timeout,
             format!("{what}: timed out after {}s", limit.as_secs()),
         )),
-    }
-}
-
-/// Kills the child's process group when dropped, unless disarmed.
-pub(super) struct GroupKill {
-    #[cfg_attr(not(unix), allow(dead_code))]
-    pgid: Option<u32>,
-}
-
-impl GroupKill {
-    pub(super) fn new(pid: Option<u32>) -> Self {
-        Self { pgid: pid }
-    }
-
-    pub(super) fn disarm(mut self) {
-        self.pgid = None;
-    }
-}
-
-impl Drop for GroupKill {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        if let Some(pgid) = self.pgid.and_then(|p| i32::try_from(p).ok()) {
-            // SAFETY: plain syscall on a group this module created; ESRCH when
-            // it is already gone is fine.
-            unsafe {
-                libc::killpg(pgid, libc::SIGKILL);
-            }
-        }
     }
 }
 

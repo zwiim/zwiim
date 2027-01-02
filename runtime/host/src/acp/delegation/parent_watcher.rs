@@ -24,75 +24,18 @@
 
 use std::time::Duration;
 
+use zwiim_platform::process;
+
 /// Default polling cadence. Fast enough that a stale `zwiim-mcp.exe`
 /// releases its file handle well before a follow-up install retry, slow
 /// enough that the poll cost is invisible.
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Return `true` if a process with `pid` is currently alive (running, not
-/// a zombie awaiting reap on Unix; not exited on Windows).
-///
-/// Best-effort: any unexpected OS error is treated as "alive" so a
-/// permission glitch can't cause the watchdog to kill `zwiim-mcp` while
-/// the parent is in fact still running.
+/// Whether the parent `pid` still runs. An answer the system would not give
+/// counts as yes, so a permission glitch can't end `zwiim-mcp` while the parent
+/// is in fact still running.
 pub fn parent_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        unix_parent_alive(pid)
-    }
-    #[cfg(windows)]
-    {
-        windows_parent_alive(pid)
-    }
-}
-
-#[cfg(unix)]
-fn unix_parent_alive(pid: u32) -> bool {
-    // `kill(pid, 0)` is the POSIX existence probe — no signal is sent, the
-    // kernel just validates the target. Result == 0 means alive; ESRCH
-    // means gone; EPERM means alive but inaccessible (treat as alive).
-    if pid == 0 {
-        return false;
-    }
-    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if r == 0 {
-        return true;
-    }
-    matches!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(e) if e == libc::EPERM
-    )
-}
-
-#[cfg(windows)]
-fn windows_parent_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    if pid == 0 {
-        return false;
-    }
-    // PROCESS_QUERY_LIMITED_INFORMATION is the lightest right that still
-    // works on Vista+ even for processes owned by other integrity levels;
-    // it's enough for OpenProcess + GetExitCodeProcess.
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if handle.is_null() {
-        // The most common reason is ERROR_INVALID_PARAMETER (PID is gone).
-        // ERROR_ACCESS_DENIED is theoretically possible but would not occur
-        // for a child watching its own parent in the same session.
-        return false;
-    }
-    let mut code: u32 = 0;
-    let read_ok = unsafe { GetExitCodeProcess(handle, &mut code as *mut u32) };
-    unsafe {
-        let _ = CloseHandle(handle);
-    }
-    // STILL_ACTIVE (259) is what Windows returns while a process is running.
-    // A process that happened to exit with code 259 will be misreported as
-    // alive for one extra poll — harmless for our purpose.
-    read_ok != 0 && code == STILL_ACTIVE as u32
+    pid != 0 && process::state(pid) != process::State::Gone
 }
 
 /// Long-running task: poll `pid` until it no longer exists, then return.

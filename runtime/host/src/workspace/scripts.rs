@@ -381,6 +381,7 @@ pub async fn run_archive(script: &str, env: &ScriptEnv, limit: Duration) -> Scri
 #[cfg(unix)]
 async fn run_unix(script: &str, env: &ScriptEnv, limit: Duration) -> ScriptRun {
     use tokio::io::AsyncReadExt;
+    use zwiim_platform::process::Tree;
 
     // Its output and errors as one stream, in the order printed.
     let mut cmd = crate::process::tokio_command("/bin/sh");
@@ -392,8 +393,8 @@ async fn run_unix(script: &str, env: &ScriptEnv, limit: Duration) -> ScriptRun {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    Tree::prepare(cmd.as_std_mut());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -404,7 +405,7 @@ async fn run_unix(script: &str, env: &ScriptEnv, limit: Duration) -> ScriptRun {
             }
         }
     };
-    let group = child.id().and_then(|p| i32::try_from(p).ok());
+    let tree = Tree::of(child.id());
     let mut stdout = child.stdout.take();
     let tail = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     let reader = {
@@ -424,14 +425,10 @@ async fn run_unix(script: &str, env: &ScriptEnv, limit: Duration) -> ScriptRun {
     let waited = tokio::time::timeout(limit, child.wait()).await;
     let timed_out = waited.is_err();
     if timed_out {
-        if let Some(pgid) = group {
-            // SAFETY: plain syscall on the group this function created; ESRCH
-            // when it is already gone is fine.
-            unsafe {
-                libc::killpg(pgid, libc::SIGKILL);
-            }
-        }
+        drop(tree);
         let _ = child.wait().await;
+    } else {
+        tree.release();
     }
     // Something the script left running may hold the output open: read what
     // came, not what may yet.
