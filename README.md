@@ -134,6 +134,8 @@ REMOTE:  Phone ──► Zwiim Cloud (relay) ────► Host ──► agen
 
 - **Host** (`runtime/host`): the source of truth for workspaces, sessions,
   agents, terminals, files and Git. It runs on your machine.
+- **Platform** (`runtime/platform`): what differs between macOS, Windows and
+  Linux, used by the Host and the Desktop.
 - **Cloud** (`runtime/cloud`): accounts, presence and the encrypted relay. It
   never runs your work and cannot read relayed traffic.
 - **Clients** (`clients/desktop`, `clients/mobile`, `clients/sdk`): they send
@@ -157,7 +159,7 @@ builds, see [Forking](docs/community/forking.md).
 Tests:
 
 ```sh
-cargo test -p zwiim-host -p zwiim-cloud -p zwiim-desktop
+cargo test -p zwiim-platform -p zwiim-host -p zwiim-cloud -p zwiim-desktop
 npm test --workspace clients/desktop
 ```
 

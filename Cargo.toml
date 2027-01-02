@@ -8,6 +8,7 @@ resolver = "2"
 members = [
     "runtime/host",
     "runtime/cloud",
+    "runtime/platform",
     "runtime/power-helper",
     "clients/desktop/src-tauri",
 ]

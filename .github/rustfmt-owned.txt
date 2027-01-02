@@ -274,3 +274,8 @@ runtime/host/src/extensions/tests.rs
 runtime/host/src/protocol/extensions.rs
 runtime/host/src/protocol/tests/extensions.rs
 runtime/host/src/test_support.rs
+runtime/platform/src/lib.rs
+runtime/platform/src/process.rs
+runtime/platform/src/process/tests.rs
+runtime/platform/src/process/unix.rs
+runtime/platform/src/process/windows.rs

@@ -124,6 +124,8 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 # Cloud connector (`cloud`): the wire contract only, and TLS trust for a
 # Cloud behind a private CA.
 zwiim-cloud = { path = "../cloud", default-features = false }
+# What differs between macOS, Linux and Windows.
+zwiim-platform = { path = "../platform" }
 native-tls = "0.2"
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io", "rt"] }

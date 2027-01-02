@@ -10157,6 +10157,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "url",
+ "zwiim-platform",
 ]
 
 [[package]]
@@ -10252,6 +10253,16 @@ dependencies = [
  "zip 9.0.5",
  "zstd 0.13.3",
  "zwiim-cloud",
+ "zwiim-platform",
+]
+
+[[package]]
+name = "zwiim-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

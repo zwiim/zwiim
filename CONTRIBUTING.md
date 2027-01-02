@@ -24,8 +24,8 @@ copyright, and the CLA lets the project relicense and transfer contributions.
 
 ```sh
 grep -v '^#' .github/rustfmt-owned.txt | xargs rustfmt --edition 2021 --check
-cargo clippy -p zwiim-host -p zwiim-cloud -p zwiim-desktop --all-targets -- -D clippy::correctness -D clippy::suspicious
-cargo test -p zwiim-host -p zwiim-cloud -p zwiim-desktop
+cargo clippy -p zwiim-platform -p zwiim-host -p zwiim-cloud -p zwiim-desktop --all-targets -- -D clippy::correctness -D clippy::suspicious
+cargo test -p zwiim-platform -p zwiim-host -p zwiim-cloud -p zwiim-desktop
 npm run typecheck --workspace clients/desktop
 npm test --workspace clients/desktop
 node scripts/licenses/notices.mjs --check
