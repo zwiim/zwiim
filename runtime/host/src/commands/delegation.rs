@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
@@ -235,36 +235,17 @@ pub async fn set_delegation_settings_core(
 
 // -------- Tauri commands -----------------------------------------------------
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_delegation_settings(
-    #[cfg(feature = "tauri-runtime")] db: tauri::State<'_, crate::db::AppDatabase>,
 ) -> Result<DelegationSettings, AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        Ok(load_delegation_settings(&db.conn).await)
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         // Server mode reaches this via the web handler, not this command.
         Err(AppCommandError::configuration_invalid("tauri-only command"))
     }
 }
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn set_delegation_settings(
-    #[cfg(feature = "tauri-runtime")] app: tauri::AppHandle,
-    #[cfg(feature = "tauri-runtime")] db: tauri::State<'_, crate::db::AppDatabase>,
-    #[cfg(feature = "tauri-runtime")] broker: tauri::State<'_, Arc<DelegationBroker>>,
     settings: DelegationSettings,
 ) -> Result<DelegationSettings, AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        // `app.emit` fans out to every window, so the status-bar popover's
-        // switch converges with this save.
-        let emitter = EventEmitter::Tauri(app);
-        set_delegation_settings_core(&db.conn, broker.inner(), &emitter, settings).await
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         let _ = settings;
         Err(AppCommandError::configuration_invalid("tauri-only command"))

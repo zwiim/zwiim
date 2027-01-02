@@ -19,7 +19,7 @@ use super::sections::LiveRoots;
 
 // Creating a backup is reachable only from the desktop Tauri commands (and
 // tests), which the headless Host does not compile.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 use {
     super::archive::ArchiveBuilder,
     super::cancelled_error,
@@ -59,7 +59,7 @@ pub struct BackupInputs<'a> {
 /// Build a backup archive at `dest_path`. Emits [`BACKUP_PROGRESS_EVENT`]
 /// throughout and honors `cancel`. Writes to a sibling `.part` file and renames
 /// on success so a crash never leaves a half-written backup at `dest_path`.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 pub(crate) async fn create_backup_core(
     inputs: BackupInputs<'_>,
     options: BackupOptions,
@@ -203,22 +203,9 @@ pub(crate) async fn create_backup_core(
     Ok(manifest)
 }
 
-/// Scan a backup for external transcript entries whose live target already
-/// exists. Called only when the user opts to restore to original locations,
-/// so the UI can surface conflicts before any write.
-#[cfg(feature = "tauri-runtime")]
-pub(crate) async fn scan_external_conflicts_core(
-    zip_path: &Path,
-) -> Result<Vec<super::external::ExternalConflict>, AppCommandError> {
-    let zip = zip_path.to_path_buf();
-    tokio::task::spawn_blocking(move || super::external::scan_external_conflicts(&zip))
-        .await
-        .map_err(|e| AppCommandError::task_execution_failed("Scan task failed").with_detail(e.to_string()))?
-}
-
 /// Run `VACUUM INTO` to produce a transactionally-consistent, defragmented
 /// single-file copy of the live DB — sidesteps the WAL `-wal`/`-shm` sidecars.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 pub(crate) async fn snapshot_db_to(
     conn: &DatabaseConnection,
     dest: &Path,
@@ -237,7 +224,7 @@ pub(crate) async fn snapshot_db_to(
 
 /// Plaintext bytes the archive is about to hold, so the progress bar is not
 /// stuck in the indeterminate state for the whole run. Stat-only.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 fn total_plaintext_bytes(live_roots: &LiveRoots, db_snapshot: &Path, include_external: bool) -> u64 {
     fn dir_bytes(root: &Path, exclude: &dyn Fn(&Path) -> bool) -> u64 {
         walkdir::WalkDir::new(root)
@@ -275,7 +262,7 @@ fn total_plaintext_bytes(live_roots: &LiveRoots, db_snapshot: &Path, include_ext
 /// Private scratch root under the data dir, created `0700` on Unix. Shared
 /// with the server-mode export staging area, which `cleanup_transient_dirs`
 /// already wipes at startup.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 pub(crate) fn scratch_root(data_dir: &Path) -> Result<PathBuf, AppCommandError> {
     let root = data_dir.join(super::restore::EXPORT_TMP_DIR);
     std::fs::create_dir_all(&root).map_err(AppCommandError::io)?;
@@ -300,7 +287,7 @@ pub(crate) fn evaluate_compat(manifest: &BackupManifest) -> (bool, Option<String
     (true, None)
 }
 
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 fn latest_migration_name() -> String {
     Migrator::migrations()
         .last()
@@ -312,14 +299,14 @@ fn known_migration(name: &str) -> bool {
     Migrator::migrations().iter().any(|m| m.name() == name)
 }
 
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 fn with_part_suffix(dest: &Path) -> PathBuf {
     let mut s = dest.as_os_str().to_owned();
     s.push(".part");
     PathBuf::from(s)
 }
 
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 fn emit(
     emitter: &EventEmitter,
     op_id: &str,

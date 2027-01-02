@@ -6,9 +6,8 @@
 //! [`CompressionLayer`] with a content-type ALLOWLIST predicate fixes that
 //! without regressing the binary paths:
 //!
-//! - File/zip/backup downloads set an explicit `Content-Length` the remote
-//!   proxy uses for transfer progress (`remote_proxy.rs` reads
-//!   `response.content_length()`); compressing them would strip it, waste CPU
+//! - File/zip/backup downloads set an explicit `Content-Length` that clients
+//!   use for transfer progress; compressing them would strip it, waste CPU
 //!   re-compressing already-compressed archives, and break progress display.
 //!   An allowlist keeps every `application/octet-stream` / `application/zip`
 //!   response untouched by construction.
