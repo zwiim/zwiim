@@ -3,9 +3,8 @@
 
 hangs: workspace::resolve::tests::resolve_refuses_a_turn_started_during_the_fetch  # waits for a fetch through a shell script named by its Windows path
 
-# 2: AGT-46: a replaced transcript is told apart by its inode
+# 1: AGT-46: a replaced transcript is told apart by its inode
 acp::background_watch::tests::a_replaced_subagent_transcript_is_read_from_its_start  # AGT-46
-acp::background_watch::tests::subagent_transcript_from_before_the_watch_waits_for_a_change_then_reads_from_its_start  # AGT-46
 
 # 37: the test home folder is set with HOME, which Windows does not read
 acp::connection::tests::a_gemini_session_gets_httpurl_servers_as_http_and_url_servers_as_sse  # the test home folder is set with HOME, which Windows does not read
