@@ -10260,6 +10260,7 @@ dependencies = [
 name = "zwiim-platform"
 version = "0.1.0"
 dependencies = [
+ "dirs 6.0.0",
  "libc",
  "tempfile",
  "windows-sys 0.59.0",
