@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager as _;
+use zwiim_platform::process;
 
 /// Mirrors the host's `<data_dir>/local-host.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -81,23 +82,8 @@ pub fn read_discovery(data_dir: &Path) -> Result<Option<LocalHostInfo>, String> 
     }
 }
 
-#[cfg(unix)]
 fn pid_running(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    if pid <= 0 {
-        return false;
-    }
-    // Signal 0 checks existence only. EPERM means it exists under another user.
-    let rc = unsafe { libc::kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-#[cfg(not(unix))]
-fn pid_running(_pid: u32) -> bool {
-    // Liveness is confirmed by `host.hello` instead.
-    true
+    process::state(pid) == process::State::Running
 }
 
 /// The host binary: `ZWIIM_HOST_BIN`, else the `zwiim-host` bundled next to
@@ -128,11 +114,10 @@ static SEEDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn seed_host() {
     let _held = SEEDING.lock().unwrap_or_else(|p| p.into_inner());
     let bin = host_binary();
-    match Command::new(&bin)
-        .arg("--seed")
-        .stdin(Stdio::null())
-        .output()
-    {
+    let mut cmd = Command::new(&bin);
+    cmd.arg("--seed").stdin(Stdio::null());
+    process::hide_window(&mut cmd);
+    match cmd.output() {
         Ok(out) if out.status.success() => {}
         Ok(out) => eprintln!(
             "zwiim: offering the bundled host failed: {}",
@@ -163,11 +148,8 @@ fn start_host() -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    // It keeps running when this app quits.
+    process::detach(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Cannot start host ({}): {e}", bin.display()))?;
@@ -185,10 +167,10 @@ fn start_host() -> Result<(), String> {
 async fn host_startup_log() -> Result<String, String> {
     let bin = host_binary();
     let out = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(&bin)
-            .arg("--startup-log")
-            .stdin(Stdio::null())
-            .output()
+        let mut cmd = Command::new(&bin);
+        cmd.arg("--startup-log").stdin(Stdio::null());
+        process::hide_window(&mut cmd);
+        cmd.output()
             .map_err(|e| format!("Cannot run {}: {e}", bin.display()))
     })
     .await
@@ -543,7 +525,6 @@ mod tests {
         assert!(read_discovery(dir.path()).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn pid_liveness() {
         assert!(pid_running(std::process::id()));
