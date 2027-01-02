@@ -34,7 +34,7 @@ fn tokens_file_path() -> std::path::PathBuf {
 /// env state.
 fn tokens_file_path_for(env_value: Option<&str>) -> std::path::PathBuf {
     let dir = env_value.map(std::path::PathBuf::from).unwrap_or_else(|| {
-        dirs::data_dir()
+        zwiim_platform::paths::data_dir()
             .map(|d| d.join("zwiim"))
             .unwrap_or_else(|| std::path::PathBuf::from(".zwiim-data"))
     });

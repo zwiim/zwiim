@@ -4239,7 +4239,7 @@ impl ConnectionManager {
                 || state
                     .working_dir
                     .as_deref()
-                    .is_some_and(|wd| dirs.iter().any(|dir| wd.starts_with(dir)));
+                    .is_some_and(|wd| dirs.iter().any(|dir| zwiim_platform::paths::contains(dir, wd)));
             if in_folder && crate::session::is_busy(&state) {
                 busy.push(state.conversation_id);
             }
@@ -4259,7 +4259,7 @@ impl ConnectionManager {
                 || state
                     .working_dir
                     .as_deref()
-                    .is_some_and(|wd| dirs.iter().any(|dir| wd.starts_with(dir)));
+                    .is_some_and(|wd| dirs.iter().any(|dir| zwiim_platform::paths::contains(dir, wd)));
             if in_folder && !crate::session::is_busy(&state) {
                 idle.push(id.clone());
             }

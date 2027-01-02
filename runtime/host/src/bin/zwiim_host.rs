@@ -946,7 +946,7 @@ async fn async_main() -> Exit {
 }
 
 fn default_data_dir() -> PathBuf {
-    dirs::data_dir()
+    zwiim_platform::paths::data_dir()
         .map(|d| d.join("zwiim"))
         .unwrap_or_else(|| PathBuf::from(".zwiim-data"))
 }

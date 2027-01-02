@@ -64,7 +64,7 @@ fn is_hidden(name: &str) -> bool {
 /// link swapped in since; a folder the person linked in (`folder_links`) keeps
 /// its path under the root, which is how its files are named.
 pub fn scope_dir(root: &Path, rel: Option<&str>) -> Result<(PathBuf, PathBuf), AppCommandError> {
-    let Ok(canonical_root) = root.canonicalize() else {
+    let Ok(canonical_root) = zwiim_platform::paths::resolve(&root) else {
         return Err(AppCommandError::not_found("Directory not found"));
     };
     let rel = rel
@@ -74,7 +74,7 @@ pub fn scope_dir(root: &Path, rel: Option<&str>) -> Result<(PathBuf, PathBuf), A
         return Ok((canonical_root.clone(), canonical_root));
     };
     let dir = folder_commands::resolve_tree_path(root, rel)?;
-    let Ok(canonical_dir) = dir.canonicalize() else {
+    let Ok(canonical_dir) = zwiim_platform::paths::resolve(&dir) else {
         return Err(AppCommandError::not_found("Directory not found"));
     };
     if !folder_commands::is_within_workspace(&canonical_root, &canonical_dir) {
@@ -319,12 +319,8 @@ impl Drop for Run {
 }
 
 fn rel_path(root: &Path, path: &Path) -> Option<String> {
-    Some(
-        path.strip_prefix(root)
-            .ok()?
-            .to_string_lossy()
-            .replace('\\', "/"),
-    )
+    let rel = path.strip_prefix(root).ok()?.to_string_lossy();
+    Some(zwiim_platform::paths::with_slashes(&rel).into_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

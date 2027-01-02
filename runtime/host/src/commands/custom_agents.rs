@@ -289,7 +289,7 @@ fn normalize_skills_dir(raw: Option<String>) -> Result<Option<String>, AcpError>
 /// `~` / `~/…` (and the `~\…` Windows spelling) resolved against the home
 /// directory; anything else passes through untouched.
 fn expand_home(path: &str) -> std::path::PathBuf {
-    let home = || dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let home = || zwiim_platform::paths::home().unwrap_or_else(|| std::path::PathBuf::from("."));
     if path == "~" {
         return home();
     }
@@ -799,7 +799,7 @@ mod tests {
         // expansion mid-test; expectations still derive from `dirs::home_dir()`
         // itself, which ignores $HOME on Windows.
         temp_env::with_var("HOME", Some("/tmp/zwiim-skills-home"), || {
-            let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+            let home = zwiim_platform::paths::home().unwrap_or_else(|| std::path::PathBuf::from("."));
 
             // Blank input reads as "not declared".
             assert_eq!(normalize_skills_dir(None).unwrap(), None);

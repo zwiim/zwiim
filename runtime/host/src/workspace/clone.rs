@@ -1150,7 +1150,7 @@ mod tests {
         let root_path = j.path_of(&root).await;
         assert_eq!(
             std::path::Path::new(&root_path),
-            j.repos().join("octo").join("app").canonicalize().unwrap()
+            zwiim_platform::paths::resolve(j.repos().join("octo").join("app")).unwrap()
         );
         assert!(!j.path_of(&wt).await.is_empty());
         assert!(staging_empty(j.repos()));
@@ -1223,7 +1223,7 @@ mod tests {
         assert!(!j.calls().contains("repo clone"), "{}", j.calls());
         assert_eq!(
             std::path::Path::new(&j.path_of(job.workspace_id.as_deref().unwrap()).await),
-            dest.canonicalize().unwrap()
+            zwiim_platform::paths::resolve(&dest).unwrap()
         );
     }
 

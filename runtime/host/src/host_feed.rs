@@ -553,8 +553,8 @@ struct FeedTask {
 /// Spellings a watcher event may name `path` by: as given and canonical.
 fn root_keys(path: &str) -> Vec<String> {
     let mut keys = vec![path.to_string()];
-    if let Ok(canonical) = std::fs::canonicalize(path) {
-        let canonical = canonical.to_string_lossy().replace('\\', "/");
+    if let Ok(canonical) = zwiim_platform::paths::resolve(path) {
+        let canonical = zwiim_platform::paths::with_slashes(&canonical.to_string_lossy()).into_owned();
         if canonical != path {
             keys.push(canonical);
         }
@@ -1839,7 +1839,7 @@ mod tests {
         let data_dir = dir.path().join("data");
         std::fs::create_dir(&data_dir).unwrap();
         let db = crate::db::init_database(&data_dir, "test").await.unwrap();
-        let root = repo.canonicalize().unwrap().to_string_lossy().into_owned();
+        let root = zwiim_platform::paths::resolve(&repo).unwrap().to_string_lossy().into_owned();
         let folder_id = seed_folder(&db, &root).await;
         let mut state = AppState::new_for_test(db, data_dir);
         state.host_feed = Arc::new(feed);
@@ -1891,7 +1891,7 @@ mod tests {
             let tmp = self.dir.path();
             vec![
                 tmp.to_string_lossy().into_owned(),
-                tmp.canonicalize().unwrap().to_string_lossy().into_owned(),
+                zwiim_platform::paths::resolve(&tmp).unwrap().to_string_lossy().into_owned(),
             ]
         }
 
@@ -2581,7 +2581,7 @@ mod tests {
         let f = fixture().await;
         let plain = f.dir.path().join("plain");
         std::fs::create_dir(&plain).unwrap();
-        let plain = plain.canonicalize().unwrap();
+        let plain = zwiim_platform::paths::resolve(&plain).unwrap();
         let folder = seed_folder(&f.state.db, plain.to_str().unwrap()).await;
         let plain_id = workspace::workspace_id_of(&f.state.db.conn, folder)
             .await

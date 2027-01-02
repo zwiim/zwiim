@@ -79,14 +79,14 @@ pub(crate) fn xdg_config_home() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+        .or_else(|| zwiim_platform::paths::home().map(|h| h.join(".config")))
 }
 
 fn xdg_cache_home() -> Option<PathBuf> {
     std::env::var_os("XDG_CACHE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cache")))
+        .or_else(|| zwiim_platform::paths::home().map(|h| h.join(".cache")))
 }
 
 /// A plugin spec that names a local path rather than an npm package.

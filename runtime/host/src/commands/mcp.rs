@@ -694,7 +694,7 @@ fn collect_protocols_from_options(options: &[McpMarketplaceInstallOption]) -> Ve
 }
 
 fn home_dir_or_default() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    zwiim_platform::paths::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn codex_home_dir() -> PathBuf {
@@ -843,7 +843,7 @@ fn write_json_file(path: &Path, value: &Value) -> Result<(), AppCommandError> {
 /// (into a dotfiles folder, say) stays a link: the file it points at is replaced.
 /// A file its owner made read-only is left alone, as a plain write would.
 fn write_config_text(path: &Path, text: &str) -> Result<(), AppCommandError> {
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = zwiim_platform::paths::resolve(path).unwrap_or_else(|_| path.to_path_buf());
     if fs::metadata(&target).is_ok_and(|meta| meta.permissions().readonly()) {
         return Err(AppCommandError::io(std::io::ErrorKind::PermissionDenied.into())
             .with_detail(format!("{} is read-only", target.display())));
@@ -4197,7 +4197,7 @@ fn cursor_mcp_json_path() -> PathBuf {
     // user-level MCP config from a hardcoded `~/.cursor/mcp.json` (every
     // loader in the 2026.07.16 bundle joins `homedir()`), even when
     // `CURSOR_CONFIG_DIR`/`XDG_CONFIG_HOME` relocate chats + cli-config.json.
-    dirs::home_dir().unwrap_or_default().join(".cursor").join("mcp.json")
+    zwiim_platform::paths::home().unwrap_or_default().join(".cursor").join("mcp.json")
 }
 
 fn read_cursor_servers() -> Result<BTreeMap<String, Value>, AppCommandError> {

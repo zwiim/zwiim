@@ -250,7 +250,7 @@ impl Explainer {
 /// linked folder.
 fn in_workspace(root: &Path, path: &str) -> String {
     let given = Path::new(path);
-    let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let real = zwiim_platform::paths::resolve(root).unwrap_or_else(|_| root.to_path_buf());
     let inside = [root, real.as_path()].iter().find_map(|r| given.strip_prefix(r).ok());
     let path = inside.unwrap_or(given).to_string_lossy();
     names(root, &path).pop().unwrap_or_default()
@@ -262,9 +262,9 @@ fn names(root: &Path, path: &str) -> Vec<String> {
     let path = tidy(path);
     let real = || {
         let full = root.join(&path);
-        let dir = std::fs::canonicalize(full.parent()?).ok()?;
-        let dir = dir.strip_prefix(std::fs::canonicalize(root).ok()?).ok()?;
-        Some(dir.join(full.file_name()?).to_str()?.replace('\\', "/"))
+        let dir = zwiim_platform::paths::resolve(full.parent()?).ok()?;
+        let dir = dir.strip_prefix(zwiim_platform::paths::resolve(root).ok()?).ok()?;
+        Some(zwiim_platform::paths::with_slashes(dir.join(full.file_name()?).to_str()?).into_owned())
     };
     let real = real().filter(|real| *real != path);
     [Some(path), real].into_iter().flatten().collect()
@@ -272,7 +272,7 @@ fn names(root: &Path, path: &str) -> Vec<String> {
 
 /// A client's path as Git names it.
 fn tidy(path: &str) -> String {
-    let path = path.replace('\\', "/");
+    let path = zwiim_platform::paths::with_slashes(path);
     path.split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect::<Vec<_>>()

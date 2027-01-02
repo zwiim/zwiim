@@ -41,7 +41,7 @@ fn resolve_dsh_home_from(dsh_home_env: Option<OsString>, home_dir: Option<PathBu
 /// skills store, the credentials document, and (unless relocated) the session
 /// logs.
 pub(crate) fn resolve_dsh_home_dir() -> PathBuf {
-    resolve_dsh_home_from(std::env::var_os("DSH_HOME"), dirs::home_dir())
+    resolve_dsh_home_from(std::env::var_os("DSH_HOME"), zwiim_platform::paths::home())
 }
 
 /// Resolve the shared cross-agent home the way `dsh-skill-filesystem` does:
@@ -49,7 +49,7 @@ pub(crate) fn resolve_dsh_home_dir() -> PathBuf {
 /// same store Codex, pi, Cursor and OpenCode read, so a skill linked there is
 /// visible to DeepSeek too.
 pub(crate) fn resolve_dsh_agents_home_dir() -> PathBuf {
-    resolve_dsh_agents_home_from(std::env::var_os("DSH_AGENTS_HOME"), dirs::home_dir())
+    resolve_dsh_agents_home_from(std::env::var_os("DSH_AGENTS_HOME"), zwiim_platform::paths::home())
 }
 
 fn resolve_dsh_agents_home_from(
@@ -69,7 +69,7 @@ pub(crate) fn resolve_deepseek_sessions_root() -> PathBuf {
     resolve_deepseek_sessions_root_from(
         std::env::var_os("DEEPSEEK_ACP_SESSIONS_ROOT"),
         std::env::var_os("DSH_HOME"),
-        dirs::home_dir(),
+        zwiim_platform::paths::home(),
     )
 }
 

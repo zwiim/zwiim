@@ -375,7 +375,7 @@ mod tests {
             ConflictWatchConfig { policy },
             results_tx,
         );
-        let repo = repo.canonicalize().unwrap();
+        let repo = zwiim_platform::paths::resolve(&repo).unwrap();
         cmd.send(ConflictCmd::Targets(vec![ConflictTarget {
             workspace_id: "ws-root".into(),
             path: repo.to_string_lossy().into_owned(),

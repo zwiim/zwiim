@@ -321,8 +321,7 @@ impl Extensions {
             .find(|e| !off.contains(&e.id) && self.version_here(e).is_some())
             .ok_or(ExtensionError::NoFormatter)?;
         // It is told of places as the sandbox knows them.
-        let root = root
-            .canonicalize()
+        let root = zwiim_platform::paths::resolve(root)
             .map_err(|e| ExtensionError::Disk(e.to_string()))?;
         let request = Request {
             path: root.join(path),

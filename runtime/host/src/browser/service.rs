@@ -4401,7 +4401,7 @@ fn cache_mirror(home: &std::path::Path, dir: &std::path::Path) -> Option<std::pa
 /// Remove a sign-in profile and Chrome's cache mirror of it.
 fn remove_signin_dir(dir: &std::path::Path) {
     let _ = std::fs::remove_dir_all(dir);
-    if let Some(mirror) = dirs::home_dir().and_then(|home| cache_mirror(&home, dir)) {
+    if let Some(mirror) = zwiim_platform::paths::home().and_then(|home| cache_mirror(&home, dir)) {
         let _ = std::fs::remove_dir_all(mirror);
     }
 }
@@ -4419,7 +4419,7 @@ fn new_signin_dir(root: &std::path::Path) -> std::io::Result<std::path::PathBuf>
 /// what a Host that stopped mid-sign-in, or a sign-in that could not be
 /// brought in, left. Run at Host start.
 pub fn sweep_signins(root: &std::path::Path) {
-    let mirror = dirs::home_dir().and_then(|home| cache_mirror(&home, root));
+    let mirror = zwiim_platform::paths::home().and_then(|home| cache_mirror(&home, root));
     for folder in std::iter::once(root.to_path_buf()).chain(mirror) {
         let Ok(entries) = std::fs::read_dir(&folder) else {
             continue;

@@ -512,11 +512,11 @@ async fn chosen_files(
     let root = files_root(state, owner, workspace_id).await?;
     let root = root.as_path();
     let not_found = || ZwiimError::not_found("File not found");
-    let canonical_root = root.canonicalize().map_err(|_| not_found())?;
+    let canonical_root = zwiim_platform::paths::resolve(&root).map_err(|_| not_found())?;
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
         let joined = crate::commands::folders::resolve_tree_path(root, path)?;
-        let target = joined.canonicalize().map_err(|_| not_found())?;
+        let target = zwiim_platform::paths::resolve(&joined).map_err(|_| not_found())?;
         if !target.starts_with(&canonical_root)
             || !target.is_file()
             || super::http::link_reaches_hidden(&canonical_root, &target, path)
@@ -909,8 +909,7 @@ pub async fn downloads_set_location(
             if !path.is_absolute() {
                 return Err(ZwiimError::invalid_input("Choose a folder by its full path"));
             }
-            let folder = path
-                .canonicalize()
+            let folder = zwiim_platform::paths::resolve(path)
                 .ok()
                 .filter(|f| f.is_dir())
                 .ok_or_else(|| ZwiimError::not_found("Folder not found"))?;

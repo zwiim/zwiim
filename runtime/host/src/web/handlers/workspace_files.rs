@@ -98,8 +98,8 @@ fn resolve_relative_path(root: &Path, rel: &str) -> Result<PathBuf, AppCommandEr
 /// Strict confinement, for the upload path: a write that resolves outside the
 /// root leaves a file there, so an unvetted symlink must never be followed.
 fn ensure_inside_root(root: &Path, target: &Path) -> Result<(), AppCommandError> {
-    let canonical_root = std::fs::canonicalize(root).map_err(AppCommandError::io)?;
-    let canonical_target = std::fs::canonicalize(target).map_err(AppCommandError::io)?;
+    let canonical_root = zwiim_platform::paths::resolve(root).map_err(AppCommandError::io)?;
+    let canonical_target = zwiim_platform::paths::resolve(target).map_err(AppCommandError::io)?;
     if !crate::commands::folders::is_within_workspace(&canonical_root, &canonical_target) {
         return Err(AppCommandError::invalid_input(
             "Resolved path escapes workspace root",
@@ -132,7 +132,7 @@ fn resolve_upload_chain(root: &Path, target: &Path) -> Result<PathBuf, AppComman
     let rel = target
         .strip_prefix(root)
         .map_err(|_| AppCommandError::invalid_input("Target path is not under workspace root"))?;
-    let canonical_root = std::fs::canonicalize(root).map_err(AppCommandError::io)?;
+    let canonical_root = zwiim_platform::paths::resolve(root).map_err(AppCommandError::io)?;
     let mut current = root.to_path_buf();
     // Once a component is missing, everything below it is missing too — there is
     // nothing left for `create_dir_all` to follow into, so the remaining
@@ -155,7 +155,7 @@ fn resolve_upload_chain(root: &Path, target: &Path) -> Result<PathBuf, AppComman
         match std::fs::symlink_metadata(&current) {
             Ok(md) => {
                 if md.file_type().is_symlink() {
-                    let resolved = std::fs::canonicalize(&current).map_err(AppCommandError::io)?;
+                    let resolved = zwiim_platform::paths::resolve(&current).map_err(AppCommandError::io)?;
                     if !crate::folder_links::is_allowed(&canonical_root, &resolved) {
                         return Err(AppCommandError::invalid_input(
                             "Upload path traverses a symlink; refuse to follow it",
@@ -193,7 +193,7 @@ fn sanitize_segment(raw: &str) -> String {
     if trimmed.is_empty() || trimmed.chars().all(|c| c == '.') {
         "file".to_string()
     } else {
-        trimmed.to_string()
+        zwiim_platform::paths::storable_name(trimmed).into_owned()
     }
 }
 
@@ -314,7 +314,7 @@ pub async fn upload_workspace_file(
                         "Workspace folder does not exist",
                     ));
                 }
-                let canonical_root = std::fs::canonicalize(&root).map_err(AppCommandError::io)?;
+                let canonical_root = zwiim_platform::paths::resolve(&root).map_err(AppCommandError::io)?;
 
                 let file_name_hint = field
                     .file_name()
@@ -345,7 +345,7 @@ pub async fn upload_workspace_file(
                                 .with_detail(e.to_string())
                         })?;
                     let canonical_parent =
-                        std::fs::canonicalize(&resolved_parent).map_err(AppCommandError::io)?;
+                        zwiim_platform::paths::resolve(&resolved_parent).map_err(AppCommandError::io)?;
                     if !crate::commands::folders::is_within_workspace(
                         &canonical_root,
                         &canonical_parent,
@@ -831,7 +831,7 @@ async fn write_zip_archive_to_stream(
         if rel.as_os_str().is_empty() {
             continue;
         }
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        let rel_str = zwiim_platform::paths::with_slashes(&rel.to_string_lossy()).into_owned();
         let file_type = entry.file_type();
         if file_type.is_symlink() {
             symlinks_skipped = symlinks_skipped.saturating_add(1);
@@ -1099,8 +1099,8 @@ mod tests {
         let linked = tempfile::tempdir().expect("tempdir linked");
         symlink(linked.path(), root.path().join("api")).expect("symlink");
 
-        let canonical_root = std::fs::canonicalize(root.path()).expect("canon root");
-        let canonical_target = std::fs::canonicalize(linked.path()).expect("canon target");
+        let canonical_root = zwiim_platform::paths::resolve(root.path()).expect("canon root");
+        let canonical_target = zwiim_platform::paths::resolve(linked.path()).expect("canon target");
         crate::folder_links::register(root.path(), &canonical_target);
 
         // The caller must receive the resolved path: re-walking the original

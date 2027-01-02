@@ -64,7 +64,7 @@ const GROK_SUBAGENT_PREVIEW_CAP: usize = 500;
 /// CLI's own `GROK_HOME` override). The transcript store lives under the
 /// `sessions/` subdirectory of this path.
 pub(crate) fn resolve_grok_home_dir() -> PathBuf {
-    resolve_grok_home_from(std::env::var_os("GROK_HOME"), dirs::home_dir())
+    resolve_grok_home_from(std::env::var_os("GROK_HOME"), zwiim_platform::paths::home())
 }
 
 fn resolve_grok_home_from(grok_home_env: Option<OsString>, home_dir: Option<PathBuf>) -> PathBuf {

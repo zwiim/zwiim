@@ -319,10 +319,12 @@ impl Discovery<'_> {
                 entries(items.iter().map(String::as_str)),
                 "list".to_string(),
             ),
-            Source::File { path } => match std::fs::read_to_string(expand_home(path)) {
-                Ok(text) => (entries(text.lines()), format!("file {path}")),
-                Err(e) => (Vec::new(), format!("file {path} could not be read: {e}")),
-            },
+            Source::File { path } => {
+                match std::fs::read_to_string(zwiim_platform::paths::expand_home(path)) {
+                    Ok(text) => (entries(text.lines()), format!("file {path}")),
+                    Err(e) => (Vec::new(), format!("file {path} could not be read: {e}")),
+                }
+            }
             Source::Search { url } => self.search(doc, url).await?,
         };
         if found.len() > MAX_CANDIDATES {
@@ -568,13 +570,6 @@ fn entries<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Candidate> {
             text: String::new(),
         })
         .collect()
-}
-
-fn expand_home(path: &str) -> std::path::PathBuf {
-    match (path.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest),
-        _ => std::path::PathBuf::from(path),
-    }
 }
 
 /// What a judgment batch is told: the rules and the list text only.

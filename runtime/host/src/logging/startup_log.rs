@@ -127,7 +127,7 @@ pub fn read(dir: &Path, prefix: &str) -> String {
         Ok(text) => text,
         Err(e) => return format!("The Host's log couldn't be read: {e}"),
     };
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
+    let home = zwiim_platform::paths::home().map(|h| h.to_string_lossy().into_owned());
     // Runs of one line fold into it and a count.
     let mut lines: Vec<(String, usize)> = Vec::new();
     for raw in text.lines().filter(|l| !l.trim().is_empty()) {

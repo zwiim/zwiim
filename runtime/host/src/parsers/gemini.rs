@@ -917,7 +917,7 @@ impl GeminiParser {
 }
 
 pub(crate) fn resolve_gemini_base_dir() -> PathBuf {
-    resolve_gemini_base_dir_from(std::env::var_os("GEMINI_CLI_HOME"), dirs::home_dir())
+    resolve_gemini_base_dir_from(std::env::var_os("GEMINI_CLI_HOME"), zwiim_platform::paths::home())
 }
 
 fn resolve_gemini_base_dir_from(

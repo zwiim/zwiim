@@ -306,7 +306,7 @@ pub(crate) async fn host_with_gh(http_transport: bool, body: Option<&str>) -> Ho
     let data_dir = dir.path().join("data");
     std::fs::create_dir(&data_dir).unwrap();
     let db = crate::db::init_database(&data_dir, "test").await.unwrap();
-    let root = repo.canonicalize().unwrap().to_string_lossy().into_owned();
+    let root = zwiim_platform::paths::resolve(&repo).unwrap().to_string_lossy().into_owned();
     let folder_id = seed_folder(&db, &root).await;
     let wt_dir = dir.path().join("wt");
     git(
@@ -391,7 +391,7 @@ impl Host {
         assert!(
             !text.contains(&self.root)
                 && !text.contains(tmp.to_str().unwrap())
-                && !text.contains(tmp.canonicalize().unwrap().to_str().unwrap())
+                && !text.contains(zwiim_platform::paths::resolve(&tmp).unwrap().to_str().unwrap())
                 && !text.contains(CONN),
             "{op} leaked a host path or connection id: {text}"
         );
@@ -763,7 +763,7 @@ async fn workspace_add_registers_and_revives_by_path() {
     let other = h._dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("f.txt"), "x").unwrap();
-    let other = other.canonicalize().unwrap();
+    let other = zwiim_platform::paths::resolve(&other).unwrap();
     let other_str = other.to_string_lossy().into_owned();
 
     let added = h.ok("workspace.add", json!({"path": other_str})).await;
@@ -1339,7 +1339,7 @@ fn plain_folder(h: &Host, name: &str) -> std::path::PathBuf {
     std::fs::write(folder.join("a.txt"), "a").unwrap();
     std::fs::write(folder.join(".gitignore"), "target\n").unwrap();
     std::fs::write(folder.join(".env"), "SECRET=1").unwrap();
-    folder.canonicalize().unwrap()
+    zwiim_platform::paths::resolve(&folder).unwrap()
 }
 
 /// Git output, without asserting success: some checks (a `user.*` config
@@ -1616,7 +1616,7 @@ async fn workspace_add_makes_a_plain_folder_a_repository() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("src/a.rs"), "fn main() {}\n").unwrap();
     std::fs::write(dir.join(".env"), "KEY=secret\n").unwrap();
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let added = h.ok("workspace.add", json!({"path": path})).await;
     assert_eq!(
@@ -1653,7 +1653,7 @@ async fn workspace_add_leaves_out_a_nested_repository_without_a_commit() {
     std::fs::create_dir_all(dir.join("crate")).unwrap();
     std::fs::write(dir.join("a.txt"), "a").unwrap();
     git_out(&dir.join("crate"), &["init", "-q"]);
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let added = h.ok("workspace.add", json!({"path": path})).await;
     assert_eq!(added["is_git_repo"], json!(true));
@@ -1669,7 +1669,7 @@ async fn concurrent_adds_of_a_plain_folder_make_one_repository() {
     let dir = h._dir.path().join("twice");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), "a").unwrap();
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let body = json!({"path": path});
     let (a, b, c) = tokio::join!(
@@ -1696,7 +1696,7 @@ async fn a_dropped_add_still_finishes_the_repository() {
     let dir = h._dir.path().join("dropped");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("a.txt"), "a").unwrap();
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     // The add waits on the lock; its request is dropped meanwhile.
     let held = crate::workspace::repo_init_lock().await;
@@ -1746,7 +1746,7 @@ async fn workspace_add_asks_before_a_large_first_commit() {
     for i in 0..5_001 {
         std::fs::write(dir.join(format!("f{i}")), "").unwrap();
     }
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let (status, code, details) = h.err_details("workspace.add", json!({"path": path})).await;
     assert_eq!(
@@ -1779,7 +1779,7 @@ async fn workspace_add_never_asks_for_a_folder_that_has_git() {
     for i in 0..5_001 {
         std::fs::write(dir.join(format!("f{i}")), "").unwrap();
     }
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
     let added = h.ok("workspace.add", json!({"path": path})).await;
     assert_eq!(added["is_git_repo"], true);
     assert!(!dir.join(".gitignore").exists());
@@ -1791,7 +1791,7 @@ fn unborn_repository(h: &Host, name: &str) -> std::path::PathBuf {
     std::fs::create_dir(&folder).unwrap();
     git(&folder, &["init", "-q", "-b", "trunk"]);
     std::fs::write(folder.join("a.txt"), "a").unwrap();
-    folder.canonicalize().unwrap()
+    zwiim_platform::paths::resolve(&folder).unwrap()
 }
 
 #[tokio::test]
@@ -1953,7 +1953,7 @@ async fn workspace_add_redoes_an_init_the_host_stopped_in() {
     std::fs::write(dir.join(".git/zwiim-init"), "gitignore\n").unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
     std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let added = h.ok("workspace.add", json!({"path": path})).await;
     assert_eq!(added["is_git_repo"], true);
@@ -1979,7 +1979,7 @@ async fn workspace_add_that_cannot_init_registers_nothing() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("keep.txt"), "mine").unwrap();
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let path = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+    let path = zwiim_platform::paths::resolve(&dir).unwrap().to_string_lossy().into_owned();
 
     let got = h.err("workspace.add", json!({"path": path})).await;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2061,7 +2061,7 @@ async fn a_plain_folder_is_a_full_workspace_without_git() {
     let h = host(false).await;
     let plain = h._dir.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
-    let plain = plain.canonicalize().unwrap().to_string_lossy().into_owned();
+    let plain = zwiim_platform::paths::resolve(&plain).unwrap().to_string_lossy().into_owned();
 
     // Registered before repositories were made on add (or skipped as large).
     let id = crate::db::test_helpers::seed_folder(&h.state.db, &plain).await;
@@ -5070,7 +5070,7 @@ impl Host {
         let tmp = self._dir.path();
         assert!(
             !text.contains(tmp.to_str().unwrap())
-                && !text.contains(tmp.canonicalize().unwrap().to_str().unwrap()),
+                && !text.contains(zwiim_platform::paths::resolve(&tmp).unwrap().to_str().unwrap()),
             "frame leaked a host path: {text}"
         );
         frame
@@ -8656,7 +8656,7 @@ async fn a_file_chooser_gets_files_of_its_sessions_workspace_only() {
 
     h.ok("browser.ui.answer", answer(&h.wt_workspace_id, "photo.png"))
         .await;
-    let photo = wt.join("photo.png").canonicalize().unwrap();
+    let photo = zwiim_platform::paths::resolve(wt.join("photo.png")).unwrap();
     assert_eq!(
         fake.calls("DOM.setFileInputFiles"),
         vec![json!({"files": [photo], "backendNodeId": 7})]
@@ -8725,7 +8725,7 @@ async fn files_dropped_on_a_tab_come_from_its_sessions_workspace() {
     let files = dropped[2]["data"]["files"].as_array().unwrap();
     assert_eq!(
         files[0],
-        json!(wt.join("photo.png").canonicalize().unwrap())
+        json!(zwiim_platform::paths::resolve(wt.join("photo.png")).unwrap())
     );
     assert!(files[1].as_str().unwrap().ends_with("scan.pdf"));
 }
@@ -9020,7 +9020,7 @@ async fn browser_downloads_go_to_the_worktree_or_the_chosen_root() {
         );
     }
     let chosen = tempfile::tempdir().unwrap();
-    let chosen_path = chosen.path().canonicalize().unwrap();
+    let chosen_path = zwiim_platform::paths::resolve(chosen.path()).unwrap();
     assert_eq!(
         h.ok(
             "browser.downloads.set_location",

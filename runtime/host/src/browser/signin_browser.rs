@@ -68,7 +68,7 @@ pub fn choose(default_app: Option<&Path>, folders: &[PathBuf], engine: Option<Pa
 /// Where apps are installed: `/Applications` and `~/Applications`.
 pub fn app_folders() -> Vec<PathBuf> {
     let mut folders = vec![PathBuf::from("/Applications")];
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = zwiim_platform::paths::home() {
         folders.push(home.join("Applications"));
     }
     folders

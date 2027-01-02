@@ -326,7 +326,7 @@ pub(crate) async fn busy_agents(
     except: Option<&str>,
 ) -> Result<(usize, Vec<String>), AppCommandError> {
     let path = PathBuf::from(&row.path);
-    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let canonical = zwiim_platform::paths::resolve(&path).unwrap_or_else(|_| path.clone());
     let spellings = [path.as_path(), canonical.as_path()];
     let busy = connections.busy_in_folder(row.id, &spellings, except).await;
     session_ids_of(conn, &busy)
@@ -397,7 +397,7 @@ pub(crate) async fn info(
 /// The host user's home directory, canonical; `None` when there is none.
 pub(crate) fn home_dir() -> Option<&'static Path> {
     static HOME: LazyLock<Option<PathBuf>> =
-        LazyLock::new(|| dirs::home_dir().and_then(|h| h.canonicalize().ok()));
+        LazyLock::new(|| zwiim_platform::paths::home().and_then(|h| zwiim_platform::paths::resolve(&h).ok()));
     HOME.as_deref()
 }
 
@@ -405,6 +405,7 @@ pub(crate) fn home_dir() -> Option<&'static Path> {
 fn display_path(path: &str, home: Option<&Path>) -> Option<String> {
     let rel = Path::new(path).strip_prefix(home?).ok()?;
     let rel = rel.to_string_lossy();
+    let rel = zwiim_platform::paths::with_slashes(&rel);
     Some(if rel.is_empty() {
         "~".to_string()
     } else {
@@ -449,7 +450,7 @@ pub fn workspace_for_dir(workspaces: &[WorkspaceInfo], dir: &str) -> Option<Stri
     let dir = std::path::Path::new(dir);
     workspaces
         .iter()
-        .filter(|w| !w.removed && dir.starts_with(&w.path))
+        .filter(|w| !w.removed && zwiim_platform::paths::contains(Path::new(&w.path), dir))
         .max_by_key(|w| w.path.len())
         .map(|w| w.workspace_id.clone())
 }
@@ -527,8 +528,7 @@ pub(crate) async fn canonical_for_add(db: &AppDatabase, path: &str) -> Result<Pa
     if !requested.is_absolute() {
         return Err(AppCommandError::invalid_input("Path must be absolute").into());
     }
-    let canonical = requested
-        .canonicalize()
+    let canonical = zwiim_platform::paths::resolve(requested)
         .ok()
         .filter(|p| p.is_dir())
         .ok_or_else(|| AppCommandError::not_found("Directory not found"))?;
@@ -1466,7 +1466,7 @@ async fn remove_worktree_held(
         .ok_or_else(|| ZwiimError::not_found("Root workspace not found"))?;
 
     let path = PathBuf::from(&wt.path);
-    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let canonical = zwiim_platform::paths::resolve(&path).unwrap_or_else(|_| path.clone());
     let spellings = [path.as_path(), canonical.as_path()];
     // Only a working agent refuses it, naming its sessions so a client can
     // offer to stop them; an idle one is stopped below, like a terminal.
@@ -1735,7 +1735,7 @@ async fn registration(conn: &DatabaseConnection, row: &folder::Model) -> Option<
 /// `path` canonical, by its parent when it is gone itself.
 fn spelled_canonically(path: &str) -> PathBuf {
     let path = Path::new(path);
-    if let Ok(canonical) = std::fs::canonicalize(path) {
+    if let Ok(canonical) = zwiim_platform::paths::resolve(path) {
         return canonical;
     }
     match (path.parent().map(std::fs::canonicalize), path.file_name()) {
@@ -1882,7 +1882,7 @@ pub async fn remove(
     }
 
     let path = PathBuf::from(&root.path);
-    let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let canonical = zwiim_platform::paths::resolve(&path).unwrap_or_else(|_| path.clone());
     let spellings = [path.as_path(), canonical.as_path()];
     terminals.kill_under_dir(&spellings);
     stop_idle_agents(connections, root.id, &spellings).await;

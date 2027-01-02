@@ -262,7 +262,7 @@ fn account_details(adapter: ManagedAdapter) -> (Option<String>, Option<String>) 
 fn claude_account_email(config_dir: &Path) -> Option<String> {
     let path = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|s| !s.is_empty()) {
         Some(_) => config_dir.join(".claude.json"),
-        None => dirs::home_dir()?.join(".claude.json"),
+        None => zwiim_platform::paths::home()?.join(".claude.json"),
     };
     non_empty(
         read_json(&path)?

@@ -882,7 +882,7 @@ fn write_antigravity_settings(
     value: &serde_json::Value,
 ) -> Result<(), String> {
     let body = serde_json::to_string_pretty(value).map_err(|err| err.to_string())?;
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = zwiim_platform::paths::resolve(path).unwrap_or_else(|_| path.to_path_buf());
     let parent = target.parent().unwrap_or(acp_dir);
     std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
 
@@ -1367,7 +1367,7 @@ fn prepend_agent_install_dirs_path(env: &mut Vec<(String, String)>, agent_type: 
     if dirs.is_empty() {
         return;
     }
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = zwiim_platform::paths::home() else {
         return;
     };
     let fallback = std::env::var("PATH").unwrap_or_default();
@@ -4629,7 +4629,7 @@ fn resolve_working_dir(working_dir: Option<&str>) -> PathBuf {
             }
         }
         None => std::env::current_dir()
-            .unwrap_or_else(|_| dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))),
+            .unwrap_or_else(|_| zwiim_platform::paths::home().unwrap_or_else(|| PathBuf::from("/"))),
     }
 }
 
@@ -20061,7 +20061,7 @@ mod tests {
     /// times the panel was saved.
     #[test]
     fn antigravity_settings_path_expands_a_tilde_home_the_way_the_server_does() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
         let runtime = BTreeMap::from([("GEMINI_HOME".to_string(), "~/agy-test".to_string())]);
         assert_eq!(
             antigravity_acp_dir_for_env(&runtime).expect("nameable"),

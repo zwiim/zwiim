@@ -95,13 +95,13 @@ pub fn is_allowed(canonical_root: &Path, canonical_target: &Path) -> bool {
         return false;
     }
     for entry in entries {
-        let Ok(link_target) = std::fs::canonicalize(&entry.target) else {
+        let Ok(link_target) = zwiim_platform::paths::resolve(&entry.target) else {
             continue;
         };
         if !canonical_target.starts_with(&link_target) {
             continue;
         }
-        let Ok(link_root) = std::fs::canonicalize(&entry.root) else {
+        let Ok(link_root) = zwiim_platform::paths::resolve(&entry.root) else {
             continue;
         };
         if link_root == canonical_root {
@@ -118,13 +118,13 @@ pub fn canonical_targets_for(canonical_root: &Path) -> Vec<PathBuf> {
     let entries = snapshot();
     let mut out = Vec::new();
     for entry in entries {
-        let Ok(link_root) = std::fs::canonicalize(&entry.root) else {
+        let Ok(link_root) = zwiim_platform::paths::resolve(&entry.root) else {
             continue;
         };
         if link_root != canonical_root {
             continue;
         }
-        if let Ok(link_target) = std::fs::canonicalize(&entry.target) {
+        if let Ok(link_target) = zwiim_platform::paths::resolve(&entry.target) {
             if !out.contains(&link_target) {
                 out.push(link_target);
             }

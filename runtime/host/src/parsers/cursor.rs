@@ -29,7 +29,7 @@ pub(crate) fn resolve_cursor_config_dir() -> PathBuf {
     resolve_cursor_config_from(
         std::env::var_os("CURSOR_CONFIG_DIR"),
         std::env::var_os("XDG_CONFIG_HOME"),
-        dirs::home_dir(),
+        zwiim_platform::paths::home(),
     )
 }
 

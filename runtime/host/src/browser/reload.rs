@@ -96,7 +96,7 @@ mod tests {
     #[tokio::test]
     async fn a_burst_of_saves_reloads_once_after_they_settle() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = zwiim_platform::paths::resolve(dir.path()).unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let reloads = Arc::new(AtomicUsize::new(0));
         let counted = reloads.clone();

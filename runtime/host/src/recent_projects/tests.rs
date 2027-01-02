@@ -34,7 +34,7 @@ fn codex_line(cwd: &Path) -> String {
 #[test]
 fn only_folders_that_still_exist_newest_first_each_once() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
+    let root = zwiim_platform::paths::resolve(tmp.path()).unwrap();
     let (alpha, beta, gone) = (root.join("alpha"), root.join("beta"), root.join("gone"));
     let worktrees = root.join("worktrees");
     let worktree = worktrees.join("repo").join("abc123");
@@ -105,7 +105,7 @@ fn no_history_is_no_projects_and_the_list_is_capped() {
     };
     assert!(scan(&none, tmp.path()).is_empty());
 
-    let root = tmp.path().canonicalize().unwrap();
+    let root = zwiim_platform::paths::resolve(tmp.path()).unwrap();
     let claude = root.join("claude");
     for i in 0..(MAX_PROJECTS + 5) {
         let project = root.join(format!("p{i}"));

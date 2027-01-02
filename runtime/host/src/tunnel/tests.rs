@@ -166,7 +166,7 @@ pub(crate) fn assert_clean(h: &Host, text: &str) {
     assert!(
         !text.contains(&h.root)
             && !text.contains(tmp.to_str().unwrap())
-            && !text.contains(tmp.canonicalize().unwrap().to_str().unwrap())
+            && !text.contains(zwiim_platform::paths::resolve(&tmp).unwrap().to_str().unwrap())
             && !text.contains(CONN),
         "leaked a host path or connection id: {text}"
     );

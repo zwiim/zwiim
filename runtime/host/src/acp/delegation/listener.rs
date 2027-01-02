@@ -4954,7 +4954,7 @@ pub(crate) mod tests {
         use sea_orm::EntityTrait;
 
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = zwiim_platform::paths::resolve(dir.path()).unwrap();
         let git = |args: &[&str]| {
             let done = std::process::Command::new("git").args(args).current_dir(&root).output().unwrap();
             assert!(done.status.success(), "{done:?}");

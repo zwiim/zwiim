@@ -1114,7 +1114,7 @@ impl ClaudeParser {
 }
 
 pub(crate) fn resolve_claude_config_dir() -> PathBuf {
-    resolve_claude_config_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), dirs::home_dir())
+    resolve_claude_config_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), zwiim_platform::paths::home())
 }
 
 fn resolve_claude_config_dir_from(

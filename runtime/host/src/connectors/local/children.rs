@@ -907,8 +907,12 @@ async fn make_homes(scope: &OpenScope, home: &Path, tmp: &Path) -> io::Result<(P
     tokio::fs::create_dir_all(home).await?;
     tokio::fs::create_dir_all(tmp).await?;
     Ok((
-        tokio::fs::canonicalize(home).await?,
-        tokio::fs::canonicalize(tmp).await?,
+        tokio::fs::canonicalize(home)
+            .await
+            .map(zwiim_platform::paths::plain)?,
+        tokio::fs::canonicalize(tmp)
+            .await
+            .map(zwiim_platform::paths::plain)?,
     ))
 }
 

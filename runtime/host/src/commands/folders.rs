@@ -2854,13 +2854,13 @@ pub async fn git_list_all_branches(path: String) -> Result<GitBranchList, AppCom
         Ok(output) if output.status.success() => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let canonical_path =
-                std::fs::canonicalize(&path).unwrap_or_else(|_| PathBuf::from(&path));
+                zwiim_platform::paths::resolve(&path).unwrap_or_else(|_| PathBuf::from(&path));
             let mut branches = Vec::new();
             let mut main_branch = None;
             for (index, (wt_path, branch)) in parse_worktrees(&stdout).into_iter().enumerate() {
                 let Some(branch) = branch else { continue };
                 let wt_canonical =
-                    std::fs::canonicalize(&wt_path).unwrap_or_else(|_| PathBuf::from(&wt_path));
+                    zwiim_platform::paths::resolve(&wt_path).unwrap_or_else(|_| PathBuf::from(&wt_path));
                 if wt_canonical == canonical_path {
                     continue;
                 }
@@ -2958,7 +2958,7 @@ pub async fn resolve_worktree_folder_core(
         });
     };
 
-    let canonical_wt = std::fs::canonicalize(&wt_path).unwrap_or_else(|_| PathBuf::from(&wt_path));
+    let canonical_wt = zwiim_platform::paths::resolve(&wt_path).unwrap_or_else(|_| PathBuf::from(&wt_path));
     let folder_id = folder_at_path(db, &canonical_wt).await?.map(|f| f.id);
 
     Ok(WorktreeResolution {
@@ -2980,7 +2980,7 @@ async fn folder_at_path(
         .await
         .map_err(AppCommandError::from)?;
     Ok(folders.into_iter().find(|f| {
-        let canon = std::fs::canonicalize(&f.path).unwrap_or_else(|_| PathBuf::from(&f.path));
+        let canon = zwiim_platform::paths::resolve(&f.path).unwrap_or_else(|_| PathBuf::from(&f.path));
         canon == path
     }))
 }
@@ -3044,7 +3044,7 @@ pub async fn git_remove_worktree_core(
     };
 
     if let Some(worktree_path) = hosting {
-        let canonical = std::fs::canonicalize(&worktree_path)
+        let canonical = zwiim_platform::paths::resolve(&worktree_path)
             .unwrap_or_else(|_| PathBuf::from(&worktree_path));
         if main_path.as_deref() == Some(worktree_path.as_str()) {
             return Err(
@@ -3055,7 +3055,7 @@ pub async fn git_remove_worktree_core(
         // Removing the tree the caller is working in would pull the ground out
         // from under the open session; git's own refusal is less legible.
         let canonical_repo =
-            std::fs::canonicalize(&repo_path).unwrap_or_else(|_| PathBuf::from(&repo_path));
+            zwiim_platform::paths::resolve(&repo_path).unwrap_or_else(|_| PathBuf::from(&repo_path));
         if canonical == canonical_repo {
             return Err(AppCommandError::invalid_input(
                 "The worktree currently in use cannot be removed",
@@ -3817,6 +3817,11 @@ fn validate_new_name(new_name: &str) -> Result<&str, AppCommandError> {
             "New name cannot contain path separators",
         ));
     }
+    if zwiim_platform::paths::storable_name(trimmed) != trimmed {
+        return Err(AppCommandError::invalid_input(
+            "This computer cannot store a file with that name",
+        ));
+    }
     Ok(trimmed)
 }
 
@@ -3928,7 +3933,7 @@ pub(crate) fn ensure_user_navigable_path(
 fn entry_identity(path: &Path) -> Option<(PathBuf, std::ffi::OsString)> {
     let parent = path.parent()?;
     let name = path.file_name()?;
-    Some((std::fs::canonicalize(parent).ok()?, name.to_os_string()))
+    Some((zwiim_platform::paths::resolve(parent).ok()?, name.to_os_string()))
 }
 
 /// Every symlink the configured root path is resolved through, as
@@ -4073,10 +4078,10 @@ fn ensure_entry_is_in_workspace(
     // Callers have already established that the entry exists, so a failure here
     // is an unreadable ancestor or a race — neither of which proves the path is
     // safe. Refuse rather than fall through to a destructive operation.
-    let canonical_root = std::fs::canonicalize(root).map_err(|e| {
+    let canonical_root = zwiim_platform::paths::resolve(root).map_err(|e| {
         AppCommandError::io_error("Failed to resolve workspace root").with_detail(e.to_string())
     })?;
-    let canonical_parent = std::fs::canonicalize(parent).map_err(|e| {
+    let canonical_parent = zwiim_platform::paths::resolve(parent).map_err(|e| {
         AppCommandError::io_error("Failed to resolve target directory").with_detail(e.to_string())
     })?;
     if !is_within_workspace(&canonical_root, &canonical_parent) {
@@ -4217,7 +4222,7 @@ fn entry_presents_as_dir(file_type: &std::fs::FileType, path: &Path) -> bool {
 }
 
 pub async fn get_home_directory() -> Result<String, AppCommandError> {
-    dirs::home_dir()
+    zwiim_platform::paths::home()
         .map(|p| p.to_string_lossy().to_string())
         .ok_or_else(|| AppCommandError::io_error("Could not determine home directory"))
 }
@@ -4373,7 +4378,7 @@ pub async fn list_directory_with_files(
 /// symlink that merely happens to sit in the tree — the `secrets -> ~/.ssh` a
 /// cloned repo might ship — is not one of them and stays unfollowed.
 fn authorized_links_in(root: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(canonical_root) = std::fs::canonicalize(root) else {
+    let Ok(canonical_root) = zwiim_platform::paths::resolve(root) else {
         return Vec::new();
     };
     let targets = crate::folder_links::canonical_targets_for(&canonical_root);
@@ -4392,7 +4397,7 @@ fn authorized_links_in(root: &Path) -> Vec<(String, PathBuf)> {
         if !file_type.is_symlink() {
             continue;
         }
-        let Ok(resolved) = std::fs::canonicalize(entry.path()) else {
+        let Ok(resolved) = zwiim_platform::paths::resolve(entry.path()) else {
             continue;
         };
         if !resolved.is_dir() || !targets.contains(&resolved) {
@@ -4439,7 +4444,7 @@ fn build_file_tree(
     depth: usize,
     visited: &mut HashSet<PathBuf>,
 ) -> Result<Vec<FileTreeNode>, AppCommandError> {
-    if let Ok(canonical_root) = std::fs::canonicalize(root) {
+    if let Ok(canonical_root) = zwiim_platform::paths::resolve(root) {
         visited.insert(canonical_root);
     }
 
@@ -4489,11 +4494,8 @@ fn build_file_tree(
 
         let parent = entry_path.parent().unwrap_or(root).to_path_buf();
         let name = entry.file_name().to_string_lossy().to_string();
-        let rel_path = entry_path
-            .strip_prefix(root)
-            .unwrap_or(&entry_path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel_path = entry_path.strip_prefix(root).unwrap_or(&entry_path).to_string_lossy();
+        let rel_path = zwiim_platform::paths::with_slashes(&rel_path).into_owned();
 
         if entry.file_type().is_symlink() {
             // `WalkDir` never descends through a symlink, so this entry is a
@@ -4637,7 +4639,7 @@ fn build_file_tree(
         // relative to the *linked* directory. Re-anchor them to the workspace
         // root, or the panel would resolve `inside.txt` against the root
         // instead of `api/inside.txt`.
-        let prefix = name.replace('\\', "/");
+        let prefix = name.clone();
         let children = if child_depth == 0 {
             Vec::new()
         } else {
@@ -4736,11 +4738,8 @@ pub async fn list_workspace_files(
             .file_type()
             .is_some_and(|t| entry_presents_as_dir(&t, entry_path));
         let name = entry.file_name().to_string_lossy().to_string();
-        let rel_path = entry_path
-            .strip_prefix(&root)
-            .unwrap_or(entry_path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let rel_path = entry_path.strip_prefix(&root).unwrap_or(entry_path).to_string_lossy();
+        let rel_path = zwiim_platform::paths::with_slashes(&rel_path).into_owned();
 
         entries.push(WorkspaceFileEntry {
             name,
@@ -4808,7 +4807,7 @@ fn list_files_under(root: &Path, prefix: &str) -> Vec<WorkspaceFileEntry> {
             .is_some_and(|t| entry_presents_as_dir(&t, entry_path));
         entries.push(WorkspaceFileEntry {
             name: entry.file_name().to_string_lossy().to_string(),
-            path: format!("{prefix}/{}", rel.to_string_lossy().replace('\\', "/")),
+            path: format!("{prefix}/{}", zwiim_platform::paths::with_slashes(&rel.to_string_lossy())),
             kind: if is_dir {
                 WorkspaceEntryKind::Dir
             } else {
@@ -4925,9 +4924,9 @@ pub async fn read_workspace_file_base64(
         // the canonical path), a final-component symlink swapped in after the
         // check makes the open fail, and metadata/read never re-look-up the path.
         let canonical_root =
-            std::fs::canonicalize(&root).map_err(AppCommandError::io)?;
+            zwiim_platform::paths::resolve(&root).map_err(AppCommandError::io)?;
         let canonical_target =
-            std::fs::canonicalize(&target).map_err(AppCommandError::io)?;
+            zwiim_platform::paths::resolve(&target).map_err(AppCommandError::io)?;
         if !is_within_workspace(&canonical_root, &canonical_target) {
             return Err(AppCommandError::invalid_input(
                 "Path is outside workspace root",
@@ -5206,8 +5205,8 @@ pub async fn save_file_copy(
                 AppCommandError::invalid_input("Failed to compute relative path for copy")
                     .with_detail(e.to_string())
             })?
-            .to_string_lossy()
-            .replace('\\', "/");
+            .to_string_lossy();
+        let rel_path = zwiim_platform::paths::with_slashes(&rel_path).into_owned();
 
         Ok(FileSaveResult {
             path: rel_path,
@@ -5270,9 +5269,8 @@ pub async fn rename_file_tree_entry(
             AppCommandError::invalid_input("Failed to compute relative path")
                 .with_detail(e.to_string())
         })?
-        .to_string_lossy()
-        .to_string();
-    Ok(rel)
+        .to_string_lossy();
+    Ok(zwiim_platform::paths::with_slashes(&rel).into_owned())
 }
 
 /// `a` and `b` are one entry on disk (not following a final link): the same
@@ -5372,10 +5370,10 @@ pub async fn move_file_tree_entry(
     // through its parent — otherwise a link could be used to move entries out
     // of the workspace entirely.
     {
-        let canonical_root = std::fs::canonicalize(&root).map_err(|e| {
+        let canonical_root = zwiim_platform::paths::resolve(&root).map_err(|e| {
             AppCommandError::io_error("Failed to resolve workspace root").with_detail(e.to_string())
         })?;
-        let canonical_dest = std::fs::canonicalize(&dest).map_err(|e| {
+        let canonical_dest = zwiim_platform::paths::resolve(&dest).map_err(|e| {
             AppCommandError::io_error("Failed to resolve destination directory")
                 .with_detail(e.to_string())
         })?;
@@ -5425,9 +5423,8 @@ pub async fn move_file_tree_entry(
             AppCommandError::invalid_input("Failed to compute relative path")
                 .with_detail(e.to_string())
         })?
-        .to_string_lossy()
-        .to_string();
-    Ok(rel)
+        .to_string_lossy();
+    Ok(zwiim_platform::paths::with_slashes(&rel).into_owned())
 }
 
 pub async fn delete_file_tree_entry(
@@ -5545,9 +5542,8 @@ pub async fn create_file_tree_entry(
             AppCommandError::invalid_input("Failed to compute relative path")
                 .with_detail(e.to_string())
         })?
-        .to_string_lossy()
-        .to_string();
-    Ok(rel)
+        .to_string_lossy();
+    Ok(zwiim_platform::paths::with_slashes(&rel).into_owned())
 }
 
 // A Tauri command deserializes each named arg from JS, so the query knobs stay
@@ -7947,14 +7943,10 @@ mod tests {
     /// Spell a path git printed and one we resolved ourselves the same way
     /// before comparing them. git reports the fully resolved location (on
     /// macOS `/var` is a symlink into `/private/var`) with `/` separators,
-    /// while `fs::canonicalize` on Windows hands back the verbatim
-    /// `\\?\C:\…` form of what git prints as `C:/…`. Resolve, drop the
-    /// verbatim prefix, settle on forward slashes.
+    /// on Windows too. Resolve, settle on forward slashes.
     fn comparable_path(path: &str) -> String {
-        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-        crate::paths::simplify_verbatim_path(&resolved)
-            .to_string_lossy()
-            .replace('\\', "/")
+        let resolved = zwiim_platform::paths::resolve(path).unwrap_or_else(|_| PathBuf::from(path));
+        zwiim_platform::paths::with_slashes(&resolved.to_string_lossy()).into_owned()
     }
 
     /// The bug this command exists for: git flatly refuses to delete a branch a
@@ -8547,10 +8539,10 @@ mod workspace_confinement_tests {
     /// The strict predicate, applied the way the guarded call sites apply it:
     /// canonicalize both ends, then ask whether the target is reachable.
     fn strictly_within(root: &Path, target: &Path) -> bool {
-        let Ok(canonical_root) = std::fs::canonicalize(root) else {
+        let Ok(canonical_root) = zwiim_platform::paths::resolve(root) else {
             return false;
         };
-        let Ok(canonical_target) = std::fs::canonicalize(target) else {
+        let Ok(canonical_target) = zwiim_platform::paths::resolve(target) else {
             return false;
         };
         is_within_workspace(&canonical_root, &canonical_target)
@@ -8635,7 +8627,7 @@ mod workspace_confinement_tests {
 
         // Only `api` is registered, mimicking a user-created link; `evil` is the
         // kind of symlink a cloned repo could ship.
-        let canonical_target = std::fs::canonicalize(linked.path()).expect("canon");
+        let canonical_target = zwiim_platform::paths::resolve(linked.path()).expect("canon");
         crate::folder_links::register(root.path(), &canonical_target);
 
         let nodes = get_file_tree(root.path().to_string_lossy().into_owned(), None)
@@ -8810,7 +8802,7 @@ mod workspace_confinement_tests {
             .expect("files inside the link still open");
 
         // The link entry itself lives in the workspace, so it stays removable.
-        let canonical_target = std::fs::canonicalize(stray.path()).expect("canon");
+        let canonical_target = zwiim_platform::paths::resolve(stray.path()).expect("canon");
         crate::folder_links::register(root.path(), &canonical_target);
         delete_file_tree_entry(root_arg, "kb/sub".to_string())
             .await
@@ -9345,7 +9337,7 @@ mod workspace_confinement_tests {
         std::fs::create_dir(linked.path().join("src")).expect("mkdir");
         std::fs::write(linked.path().join("src/deep.ts"), b"x").expect("write");
         symlink(linked.path(), root.path().join("api")).expect("symlink");
-        let canonical_target = std::fs::canonicalize(linked.path()).expect("canon");
+        let canonical_target = zwiim_platform::paths::resolve(linked.path()).expect("canon");
         crate::folder_links::register(root.path(), &canonical_target);
 
         let entries = list_workspace_files(root.path().to_string_lossy().into_owned())
@@ -9375,7 +9367,7 @@ mod workspace_confinement_tests {
         symlink(linked.path(), root.path().join("api")).expect("symlink");
         symlink(stray.path(), root.path().join("evil")).expect("symlink");
 
-        let canonical_target = std::fs::canonicalize(linked.path()).expect("canon");
+        let canonical_target = zwiim_platform::paths::resolve(linked.path()).expect("canon");
         crate::folder_links::register(root.path(), &canonical_target);
 
         assert!(

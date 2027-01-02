@@ -82,7 +82,7 @@ const METADATA_FILE_SUFFIX: &str = "meta";
 /// Empty counts as unset — Python treats `""` as falsy at that branch — so a
 /// blank override never resolves the home to the process's cwd.
 pub(crate) fn resolve_gemini_home() -> PathBuf {
-    resolve_gemini_home_from(std::env::var_os("GEMINI_HOME"), dirs::home_dir())
+    resolve_gemini_home_from(std::env::var_os("GEMINI_HOME"), zwiim_platform::paths::home())
 }
 
 /// The same resolution for an EXPLICIT `GEMINI_HOME`, so a caller holding a

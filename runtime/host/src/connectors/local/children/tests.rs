@@ -225,7 +225,7 @@ impl Unit {
 
     async fn with(runtimes: impl FnOnce(&Path) -> Runtimes) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = zwiim_platform::paths::resolve(tmp.path()).unwrap();
         let db = fresh_in_memory_db().await;
         let shared = Arc::new(Shared::default());
         let proxy = EgressProxy::start(Arc::new(SystemResolver), record_blocked(&db.conn, &shared))

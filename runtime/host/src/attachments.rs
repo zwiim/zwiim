@@ -33,6 +33,7 @@ pub fn clean_name(raw: &str) -> Option<String> {
         .chars()
         .filter(|c| !matches!(c, '/' | '\\') && !c.is_control())
         .collect();
+    let kept = zwiim_platform::paths::storable_name(&kept);
     let name = kept.trim().trim_start_matches('.').trim_start();
     if name.is_empty() {
         return None;

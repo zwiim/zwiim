@@ -48,7 +48,7 @@ async fn user_node_new_enough_is_used() {
     };
     assert_eq!(found.version, Version::new(24, 6, 0));
     assert!(!found.private);
-    let real = dir.path().canonicalize().unwrap();
+    let real = zwiim_platform::paths::resolve(dir.path()).unwrap();
     assert_eq!(found.bin, real.join("bin").join("node"));
     // The sandbox is given the binary, not the prefix it sits in, which for
     // `/usr/local/bin/node` would be all of `/usr/local`.
@@ -77,15 +77,24 @@ async fn a_node_in_a_shared_prefix_gets_only_its_own_file() {
     assert!(found.root.is_file());
     assert!(!found
         .root
-        .starts_with(prefix.canonicalize().unwrap().join("lib")));
-    assert_eq!(found.root, prefix.canonicalize().unwrap().join("bin/node"));
+        .starts_with(zwiim_platform::paths::resolve(&prefix).unwrap().join("lib")));
+    assert_eq!(
+        found.root,
+        zwiim_platform::paths::resolve(&prefix)
+            .unwrap()
+            .join("bin/node")
+    );
 }
 
 #[test]
 fn a_runtime_in_the_home_folder_or_the_disk_or_usr_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().canonicalize().unwrap().join("home");
-    let data = tmp.path().canonicalize().unwrap().join("zwiim-data");
+    let home = zwiim_platform::paths::resolve(tmp.path())
+        .unwrap()
+        .join("home");
+    let data = zwiim_platform::paths::resolve(tmp.path())
+        .unwrap()
+        .join("zwiim-data");
     for dir in [
         ".ssh",
         "Library/Keychains",
@@ -106,7 +115,9 @@ fn a_runtime_in_the_home_folder_or_the_disk_or_usr_is_refused() {
         &home,
         &data
     ));
-    let elsewhere = tmp.path().canonicalize().unwrap().join("opt/bin");
+    let elsewhere = zwiim_platform::paths::resolve(tmp.path())
+        .unwrap()
+        .join("opt/bin");
     std::fs::create_dir_all(&elsewhere).unwrap();
     assert!(placed_safely(&node(&elsewhere), &home, &data));
     // The home folder itself, what holds it, the disk, and `/usr`.
@@ -186,7 +197,7 @@ async fn user_uv_is_found_by_its_version_line() {
     };
     assert_eq!(found.version, Version::new(0, 9, 5));
     // A uv is one file; that is all the sandbox may execute.
-    let real = dir.path().canonicalize().unwrap();
+    let real = zwiim_platform::paths::resolve(dir.path()).unwrap();
     assert_eq!(found.root, real.join("bin").join("uv"));
 }
 
@@ -610,7 +621,9 @@ async fn private_install_unpacks_a_checked_download() {
 
     assert!(found.private);
     assert_eq!(found.version, Version::new(26, 1, 0));
-    let dir = root.path().canonicalize().unwrap().join("node-26.1.0");
+    let dir = zwiim_platform::paths::resolve(root.path())
+        .unwrap()
+        .join("node-26.1.0");
     assert_eq!(found.root, dir);
     assert_eq!(found.bin, dir.join("bin").join("node"));
     assert!(found.bin.is_file());

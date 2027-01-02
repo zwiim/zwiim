@@ -51,7 +51,7 @@ pub async fn set_root(conn: &DatabaseConnection, root: Option<&Path>) -> Result<
 pub async fn folder_for(conn: &DatabaseConnection, owner: &TabOwner) -> Option<PathBuf> {
     let session_id = match owner {
         TabOwner::Personal => {
-            return dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+            return dirs::download_dir().or_else(|| zwiim_platform::paths::home().map(|h| h.join("Downloads")))
         }
         TabOwner::Session { session_id } => session_id,
         // Files reach a lane's pages through `playbook_attach_file` only.
@@ -165,8 +165,9 @@ fn safe_component(name: &str) -> Option<String> {
         })
         .take(MAX_NAME)
         .collect();
-    let cleaned = cleaned.trim().to_string();
-    (!cleaned.is_empty() && cleaned != "." && cleaned != "..").then_some(cleaned)
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty() && cleaned != "." && cleaned != "..")
+        .then(|| zwiim_platform::paths::storable_name(cleaned).into_owned())
 }
 
 /// A path in `dir` for the page's file name `suggested` that nothing uses

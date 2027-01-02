@@ -172,7 +172,10 @@ async fn a_chosen_folder_and_the_keys_are_kept_where_they_belong() {
     let folders = store::folders(&rig.db.conn, &created.id).await.unwrap();
     assert_eq!(folders.len(), 1);
     assert_eq!(folders[0].name, "notes");
-    assert_eq!(folders[0].path, notes.path().canonicalize().unwrap());
+    assert_eq!(
+        folders[0].path,
+        zwiim_platform::paths::resolve(notes.path()).unwrap()
+    );
     assert!(folders[0].write);
 
     let connector = store::connector(&rig.db.conn, &created.id)
@@ -202,7 +205,7 @@ async fn a_chosen_folder_and_the_keys_are_kept_where_they_belong() {
 #[tokio::test]
 async fn a_folder_that_cannot_be_given_creates_nothing() {
     let rig = Rig::new(Some(OsString::new()), true).await;
-    let home = dirs::home_dir().unwrap();
+    let home = zwiim_platform::paths::home().unwrap();
     let err = rig
         .connectors
         .create_local(server(|_| {}), "Default", choices(Some(home)))

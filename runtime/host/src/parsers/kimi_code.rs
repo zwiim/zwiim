@@ -23,7 +23,7 @@ use crate::parsers::{
 /// (mirrors `resolve_codebuddy_config_dir`). The transcript store lives under
 /// the `sessions/` subdirectory of this path.
 pub(crate) fn resolve_kimi_code_home_dir() -> PathBuf {
-    resolve_kimi_code_home_from(std::env::var_os("KIMI_CODE_HOME"), dirs::home_dir())
+    resolve_kimi_code_home_from(std::env::var_os("KIMI_CODE_HOME"), zwiim_platform::paths::home())
 }
 
 fn resolve_kimi_code_home_from(

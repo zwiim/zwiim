@@ -2643,7 +2643,7 @@ pub(crate) struct SkillStorageSpec {
 }
 
 fn home_dir_or_default() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    zwiim_platform::paths::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub(crate) fn codex_home_dir() -> PathBuf {
@@ -5787,12 +5787,11 @@ pub struct PiProjectResource {
 }
 
 /// pi keys `trust.json` by the directory's realpath. Mirror `realpathSync` with
-/// `fs::canonicalize`, dropping Windows' verbatim (`\\?\`) prefix — Node never
-/// emits that form, so leaving it on would produce keys pi can't match.
+/// [`zwiim_platform::paths::resolve`], which spells it as Node does.
 /// Falls back to the path as given when it can't be resolved (e.g. missing dir),
 /// which keeps this usable for display.
 fn pi_canonical_path(path: &Path) -> PathBuf {
-    crate::paths::simplify_verbatim_path(&fs::canonicalize(path).unwrap_or_else(|_| path.into()))
+    zwiim_platform::paths::resolve(path).unwrap_or_else(|_| path.into())
 }
 
 /// List the repo-shipped pi resources in `cwd` that pi will only load once the
@@ -6882,7 +6881,7 @@ pub(crate) fn resolve_pi_command_path(command: &str) -> Option<PathBuf> {
         if pi_path_is_executable(candidate) {
             // Canonicalize to an absolute path; fall back to the raw path if the
             // FS rejects canonicalization (e.g. permissions) but it is executable.
-            Some(fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf()))
+            Some(zwiim_platform::paths::resolve(candidate).unwrap_or_else(|_| candidate.to_path_buf()))
         } else {
             None
         }

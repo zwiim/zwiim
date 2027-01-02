@@ -769,7 +769,7 @@ pub enum FolderError {
 /// `~/.gemini`), Zwiim's data, the system, or any folder that holds one of
 /// those, or lies inside one.
 pub fn approve_folder(path: &Path) -> Result<PathBuf, FolderError> {
-    let home = dirs::home_dir().ok_or(FolderError::Refused)?;
+    let home = zwiim_platform::paths::home().ok_or(FolderError::Refused)?;
     approve_folder_in(path, &home, &zwiim_data_dirs())
 }
 
@@ -778,8 +778,8 @@ pub(crate) fn zwiim_data_dirs() -> Vec<PathBuf> {
     let mut data = vec![crate::paths::zwiim_home_dir()];
     data.extend(std::env::var_os("ZWIIM_DATA_DIR").map(PathBuf::from));
     // Where the desktop app and a headless Host keep it by default.
-    data.extend(dirs::data_local_dir().map(|d| d.join("app.zwiim")));
-    data.extend(dirs::data_dir().map(|d| d.join("com.zwiim.app")));
+    data.extend(zwiim_platform::paths::data_dir().map(|d| d.join("app.zwiim")));
+    data.extend(zwiim_platform::paths::data_dir().map(|d| d.join("com.zwiim.app")));
     data
 }
 
@@ -802,12 +802,12 @@ pub(crate) fn approve_folder_in(
     if !expanded.is_absolute() {
         return Err(FolderError::Missing);
     }
-    let folder = expanded.canonicalize().map_err(|_| FolderError::Missing)?;
+    let folder = zwiim_platform::paths::resolve(&expanded).map_err(|_| FolderError::Missing)?;
     if !folder.is_dir() {
         return Err(FolderError::NotAFolder);
     }
     // A path that doesn't exist (yet) is compared as written.
-    let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
+    let real = |p: PathBuf| zwiim_platform::paths::resolve(&p).unwrap_or(p);
     let home = real(home.to_path_buf());
     let sealed: Vec<PathBuf> = SEALED_IN_HOME
         .iter()

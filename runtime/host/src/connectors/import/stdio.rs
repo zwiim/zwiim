@@ -355,10 +355,7 @@ fn map_paths(value: &str, folders: &mut Vec<PlannedFolder>) -> String {
 
 /// `(folder, file name)` when `path` is a file that exists.
 fn as_file(path: &str) -> Option<(String, String)> {
-    let expanded = match path.strip_prefix('~') {
-        Some(rest) => dirs::home_dir()?.join(rest.trim_start_matches('/')),
-        None => path.into(),
-    };
+    let expanded = zwiim_platform::paths::expand_home(path);
     if !expanded.is_file() {
         return None;
     }

@@ -38,7 +38,7 @@ impl Rig {
     /// its definition, `limits` the memory watch.
     async fn start(edit: impl FnOnce(&mut Value), limits: Option<Limits>) -> Option<Self> {
         let tmp = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(tmp.path()).unwrap();
+        let base = zwiim_platform::paths::resolve(tmp.path()).unwrap();
         let bytes = tarball(&[
             (
                 "package.json",
@@ -408,7 +408,7 @@ async fn revoking_during_a_call_ends_the_call_with_an_error() {
 #[tokio::test]
 async fn a_child_over_its_memory_cap_is_killed_and_refuses_calls() {
     let dir = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let base = zwiim_platform::paths::resolve(dir.path()).unwrap();
     let runtimes = Runtimes::new(base.join("runtimes"), std::env::var_os("PATH"));
     let RuntimeState::Ready(node) = runtimes.state(RuntimeKind::Node).await else {
         eprintln!("skipped: no Node at the minimum version on PATH");

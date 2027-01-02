@@ -428,7 +428,7 @@ impl AgentParser for HermesParser {
 /// own `get_hermes_home` does NOT expand `~`), defaults to `~/.hermes`, falls
 /// back to `.` when the home dir is unknown.
 pub(crate) fn resolve_hermes_home_dir() -> PathBuf {
-    resolve_hermes_home(std::env::var("HERMES_HOME").ok(), dirs::home_dir())
+    resolve_hermes_home(std::env::var("HERMES_HOME").ok(), zwiim_platform::paths::home())
 }
 
 fn resolve_hermes_home(env: Option<String>, home: Option<PathBuf>) -> PathBuf {

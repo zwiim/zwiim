@@ -212,7 +212,7 @@ pub(crate) fn cline_data_dir() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    dirs::home_dir()
+    zwiim_platform::paths::home()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".cline")
         .join("data")
