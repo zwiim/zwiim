@@ -186,9 +186,6 @@ protocol::tests::local::a_runtime_that_is_there_is_ready_and_installing_it_start
 protocol::tests::local::create_package_without_folder_approval_is_folders_needed  # BCN-23
 protocol::tests::local::folders_are_approved_after_and_the_connector_shows_them  # BCN-23
 
-# 1: CORE-08: a read-only file handle cannot be flushed
-db::schema_guard::tests::restoring_a_snapshot_rolls_the_database_back  # CORE-08
-
 # 29: FGT-38: text comes back with CRLF
 git_harness::checkpoint_tests::abort_operation_aborts_a_rebase_in_progress  # FGT-38
 git_harness::checkpoint_tests::materialize_writes_a_checkpoint_into_another_worktree  # FGT-38

@@ -11,6 +11,7 @@ use sacp::schema::{
     ReadTextFileRequest, ReadTextFileResponse, WriteTextFileRequest, WriteTextFileResponse,
 };
 use tokio::sync::Semaphore;
+use zwiim_platform::files;
 
 use crate::models::agent::AgentType;
 use crate::parsers::expand_home_prefix;
@@ -950,8 +951,8 @@ fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), FileSystemRuntimeE
                 .map_err(|err| map_io_error("set permissions", &temp_path, err))?;
         }
 
-        replace_file(&temp_path, path)?;
-        sync_directory(parent)?;
+        files::replace(&temp_path, path).map_err(|err| map_io_error("replace", path, err))?;
+        files::flush_dir(parent).map_err(|err| map_io_error("sync directory", parent, err))?;
 
         Ok(())
     })();
@@ -961,63 +962,6 @@ fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), FileSystemRuntimeE
     }
 
     write_result
-}
-
-#[cfg(unix)]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    std::fs::rename(temp_path, target_path).map_err(|err| map_io_error("replace", target_path, err))
-}
-
-#[cfg(target_os = "windows")]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    fn to_wide(path: &Path) -> Vec<u16> {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    let src = to_wide(temp_path);
-    let dst = to_wide(target_path);
-
-    // SAFETY: pointers are valid, null-terminated UTF-16 buffers alive for the call.
-    let ok = unsafe {
-        MoveFileExW(
-            src.as_ptr(),
-            dst.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-
-    if ok == 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(map_io_error("atomically replace", target_path, err));
-    }
-
-    Ok(())
-}
-
-#[cfg(not(any(unix, target_os = "windows")))]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    std::fs::rename(temp_path, target_path).map_err(|err| map_io_error("replace", target_path, err))
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), FileSystemRuntimeError> {
-    let dir = File::open(path).map_err(|err| map_io_error("sync directory", path, err))?;
-    dir.sync_all()
-        .map_err(|err| map_io_error("sync directory", path, err))
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    Ok(())
 }
 
 /// Gate a path against a root list. An EMPTY list means unrestricted — and it
