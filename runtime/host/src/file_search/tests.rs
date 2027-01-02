@@ -402,7 +402,7 @@ fn a_scope_must_stay_inside_the_workspace() {
     for bad in ["../", "/etc", "away", "src/../..", "missing", "README.md"] {
         assert!(scope_dir(root, Some(bad)).is_err(), "{bad}");
     }
-    let real = root.canonicalize().unwrap();
+    let real = zwiim_platform::paths::resolve(&root).unwrap();
     assert_eq!(
         scope_dir(root, Some("src")).unwrap(),
         (real.clone(), real.join("src"))
@@ -416,6 +416,6 @@ fn a_scope_must_stay_inside_the_workspace() {
     std::os::unix::fs::symlink(root.join("src"), root.join("alias")).unwrap();
     assert_eq!(
         scope_dir(root, Some("alias")).unwrap().1,
-        root.canonicalize().unwrap().join("src")
+        zwiim_platform::paths::resolve(&root).unwrap().join("src")
     );
 }

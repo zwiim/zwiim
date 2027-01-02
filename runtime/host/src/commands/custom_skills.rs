@@ -806,7 +806,7 @@ mod tests {
         };
         let agent = crate::models::agent::AgentType::custom("skills-matrix-agent").unwrap();
         // Absolute on every platform — a unix literal would not be on Windows.
-        let dedicated = dirs::home_dir()
+        let dedicated = zwiim_platform::paths::home()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("zwiim-dedicated-skills");
 

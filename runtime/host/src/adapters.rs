@@ -138,7 +138,7 @@ pub fn root() -> PathBuf {
     let data = std::env::var_os("ZWIIM_DATA_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .or_else(|| dirs::data_local_dir().map(|d| d.join("app.zwiim")))
+        .or_else(|| zwiim_platform::paths::data_dir().map(|d| d.join("app.zwiim")))
         .unwrap_or_else(|| PathBuf::from("."));
     data.join("adapters")
 }
@@ -609,7 +609,11 @@ pub(crate) fn claude_config_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".claude"))
+        .unwrap_or_else(|| {
+            zwiim_platform::paths::home()
+                .unwrap_or_default()
+                .join(".claude")
+        })
 }
 
 #[cfg(target_os = "macos")]

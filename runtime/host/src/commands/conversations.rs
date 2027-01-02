@@ -4789,7 +4789,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let repo_id = seed_folder(&db, &repo.to_string_lossy()).await;
 
@@ -4833,7 +4833,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
 
         let summaries = vec![
@@ -4888,7 +4888,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let outer_id = seed_folder(&db, "/tmp/outer-root").await;
         let repo_id = folder_service::add_folder_with_parent(
@@ -4937,7 +4937,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let worktree_id = seed_folder(&db, &worktree.to_string_lossy()).await;
         let repo_id = folder_service::add_folder_with_parent(
@@ -4988,7 +4988,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let worktree_id = seed_folder(&db, &worktree.to_string_lossy()).await;
         let middle_id = folder_service::add_folder_with_parent(
@@ -5052,7 +5052,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let repo_id = seed_folder(&db, &repo.to_string_lossy()).await;
         let worktree_id = seed_folder(&db, &worktree.to_string_lossy()).await;
@@ -5107,7 +5107,7 @@ mod tests {
         use sea_orm::EntityTrait;
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (_repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
 
         let summaries = vec![scan_summary(
@@ -5140,7 +5140,7 @@ mod tests {
         use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
         let db = fresh_in_memory_db().await;
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(temp.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(temp.path()).expect("canonicalize root");
         let (repo, worktree) = crate::git_repo::fixture_linked_worktree(&root);
         let repo_id = seed_folder(&db, &repo.to_string_lossy()).await;
 

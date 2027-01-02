@@ -235,7 +235,7 @@ fn quote(path: &Path) -> Option<String> {
 /// The path with symlinks resolved, which is what the sandbox checks; a path
 /// that doesn't exist yet stays as it is.
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    zwiim_platform::paths::resolve(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// A filter matching the file itself or everything below the folder.

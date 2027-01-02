@@ -257,7 +257,7 @@ impl Runtimes {
             crate::paths::zwiim_runtimes_root(),
             Some(search_path(
                 std::env::var_os("PATH"),
-                dirs::home_dir().as_deref(),
+                zwiim_platform::paths::home().as_deref(),
             )),
         )
     }
@@ -705,12 +705,18 @@ impl Runtimes {
 
     async fn find_private(&self, kind: RuntimeKind) -> Option<FoundRuntime> {
         let dir = self.private_dir(kind);
-        let bin = tokio::fs::canonicalize(kind.bin_in(&dir)).await.ok()?;
+        let bin = tokio::fs::canonicalize(kind.bin_in(&dir))
+            .await
+            .map(zwiim_platform::paths::plain)
+            .ok()?;
         Some(FoundRuntime {
             kind,
             version: self.pin(kind).version.clone(),
             bin,
-            root: tokio::fs::canonicalize(&dir).await.ok()?,
+            root: tokio::fs::canonicalize(&dir)
+                .await
+                .map(zwiim_platform::paths::plain)
+                .ok()?,
             private: true,
         })
     }
@@ -719,7 +725,7 @@ impl Runtimes {
     /// file of: not the disk, `/usr`, the home folder or what holds it, and
     /// not the user's keys or Zwiim's data.
     fn placed_safely(&self, bin: &Path) -> bool {
-        let Some(home) = dirs::home_dir() else {
+        let Some(home) = zwiim_platform::paths::home() else {
             return false;
         };
         placed_safely(
@@ -734,7 +740,10 @@ impl Runtimes {
     async fn find_user(&self, kind: RuntimeKind) -> Option<(FoundRuntime, bool)> {
         let mut first = None;
         for dir in std::env::split_paths(self.path_env.as_deref()?) {
-            let Ok(bin) = tokio::fs::canonicalize(dir.join(kind.name())).await else {
+            let Ok(bin) = tokio::fs::canonicalize(dir.join(kind.name()))
+                .await
+                .map(zwiim_platform::paths::plain)
+            else {
                 continue;
             };
             let Some(version) = run_version(kind, &bin).await else {

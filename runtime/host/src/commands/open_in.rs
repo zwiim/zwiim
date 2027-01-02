@@ -134,7 +134,7 @@ fn known_vscode_binaries() -> Vec<PathBuf> {
         ));
         paths.push(PathBuf::from("/usr/local/bin/code"));
         paths.push(PathBuf::from("/opt/homebrew/bin/code"));
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = zwiim_platform::paths::home() {
             paths.push(
                 home.join("Applications")
                     .join("Visual Studio Code.app")
@@ -149,7 +149,7 @@ fn known_vscode_binaries() -> Vec<PathBuf> {
         paths.push(PathBuf::from("/usr/share/code/bin/code"));
         paths.push(PathBuf::from("/usr/share/code/code"));
         paths.push(PathBuf::from("/snap/bin/code"));
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = zwiim_platform::paths::home() {
             paths.push(home.join(".local").join("bin").join("code"));
         }
     }
@@ -160,7 +160,7 @@ fn known_vscode_binaries() -> Vec<PathBuf> {
 #[cfg(target_os = "macos")]
 fn macos_app_candidates() -> Vec<PathBuf> {
     let mut apps = vec![PathBuf::from("/Applications/Visual Studio Code.app")];
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = zwiim_platform::paths::home() {
         apps.push(home.join("Applications").join("Visual Studio Code.app"));
     }
     apps

@@ -214,7 +214,7 @@ pub fn ensure_node_in_path() {
         return;
     }
 
-    let home = dirs::home_dir();
+    let home = zwiim_platform::paths::home();
     if home.is_none() {
         tracing::info!("[PATH] HOME not set; env-var-only Node.js search (no home-relative paths)");
     }
@@ -467,7 +467,7 @@ pub(crate) fn node_bin_dir_candidates(home: Option<&std::path::Path>) -> Vec<Pat
         &[],
     )
     .or_else(|| {
-        dirs::data_dir()
+        zwiim_platform::paths::data_dir()
             .or_else(|| home.map(|h| h.join(".local").join("share")))
             .map(|d| d.join("mise"))
     });
@@ -620,7 +620,7 @@ pub(crate) fn gh_last_on_path(path: &OsStr, dir: &std::path::Path) -> OsString {
 /// Used as a fallback when `npm install -g` fails with EACCES because the
 /// system global prefix (e.g. `/usr/local/lib/node_modules/`) is not writable.
 pub(crate) fn user_npm_prefix() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".zwiim").join("npm-global"))
+    zwiim_platform::paths::home().map(|h| h.join(".zwiim").join("npm-global"))
 }
 
 /// Ensure the user-local npm prefix `bin/` directory is in `PATH` so that

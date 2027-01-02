@@ -65,7 +65,7 @@ fn host_data_dir() -> PathBuf {
     std::env::var_os("ZWIIM_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            dirs::data_dir()
+            zwiim_platform::paths::data_dir()
                 .map(|d| d.join("zwiim"))
                 .unwrap_or_else(|| PathBuf::from(".zwiim-data"))
         })

@@ -93,7 +93,9 @@ impl Rig {
     }
 
     fn worktree(&self, name: &str) -> PathBuf {
-        self.tmp.path().canonicalize().unwrap().join(name)
+        zwiim_platform::paths::resolve(self.tmp.path())
+            .unwrap()
+            .join(name)
     }
 
     async fn ask(

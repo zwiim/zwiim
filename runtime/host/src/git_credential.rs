@@ -283,15 +283,15 @@ fn resolve_app_data_dir() -> Option<std::path::PathBuf> {
     // On Windows: %APPDATA%/app.zwiim
     #[cfg(target_os = "macos")]
     {
-        dirs::data_dir().map(|d| d.join("app.zwiim"))
+        zwiim_platform::paths::data_dir().map(|d| d.join("app.zwiim"))
     }
     #[cfg(target_os = "linux")]
     {
-        dirs::data_dir().map(|d| d.join("app.zwiim"))
+        zwiim_platform::paths::data_dir().map(|d| d.join("app.zwiim"))
     }
     #[cfg(target_os = "windows")]
     {
-        dirs::data_dir().map(|d| d.join("app.zwiim"))
+        zwiim_platform::paths::data_dir().map(|d| d.join("app.zwiim"))
     }
 }
 

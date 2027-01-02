@@ -256,7 +256,7 @@ fn validate_target(
         return Err(FolderLinkRejection::NotFound);
     }
     let canonical =
-        std::fs::canonicalize(trimmed).map_err(|_| FolderLinkRejection::NotFound)?;
+        zwiim_platform::paths::resolve(trimmed).map_err(|_| FolderLinkRejection::NotFound)?;
     if !canonical.is_dir() {
         return Err(FolderLinkRejection::NotADirectory);
     }
@@ -378,7 +378,7 @@ fn read_link_target(link: &Path) -> Option<PathBuf> {
     if !metadata.file_type().is_symlink() {
         return None;
     }
-    std::fs::canonicalize(link).ok()
+    zwiim_platform::paths::resolve(link).ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -394,15 +394,15 @@ fn read_link_target(link: &Path) -> Option<PathBuf> {
 /// `<repo>/<name>` instead. A leading `/` anchors it so only that one entry is
 /// matched.
 fn git_exclude_line(toplevel: &Path, root: &Path, name: &str) -> String {
-    let rel = std::fs::canonicalize(root)
+    let rel = zwiim_platform::paths::resolve(root)
         .ok()
         .and_then(|canonical_root| {
-            std::fs::canonicalize(toplevel)
+            zwiim_platform::paths::resolve(toplevel)
                 .ok()
                 .and_then(|top| canonical_root.strip_prefix(&top).map(Path::to_path_buf).ok())
         })
         .unwrap_or_default();
-    let prefix = rel.to_string_lossy().replace('\\', "/");
+    let prefix = zwiim_platform::paths::with_slashes(&rel.to_string_lossy()).into_owned();
     if prefix.is_empty() {
         format!("/{name}")
     } else {
@@ -508,10 +508,10 @@ fn link_status(root: &Path, name: &str, target: &str) -> FolderLinkStatus {
     if !metadata.file_type().is_symlink() {
         return FolderLinkStatus::Conflicted;
     }
-    let Ok(resolved) = std::fs::canonicalize(&link_path) else {
+    let Ok(resolved) = zwiim_platform::paths::resolve(&link_path) else {
         return FolderLinkStatus::Broken;
     };
-    match std::fs::canonicalize(target) {
+    match zwiim_platform::paths::resolve(target) {
         Ok(expected) if expected == resolved => FolderLinkStatus::Ok,
         Ok(_) => FolderLinkStatus::Conflicted,
         Err(_) => FolderLinkStatus::Broken,
@@ -547,7 +547,7 @@ pub async fn preview_folder_links_core(
     paths: Vec<String>,
 ) -> Result<Vec<FolderLinkPlan>, AppCommandError> {
     let root = load_root(db, folder_id).await?;
-    let canonical_root = std::fs::canonicalize(&root)
+    let canonical_root = zwiim_platform::paths::resolve(&root)
         .map_err(|_| AppCommandError::not_found("Workspace folder does not exist"))?;
     let existing = folder_link_service::list_by_folder(&db.conn, folder_id)
         .await
@@ -580,7 +580,7 @@ pub async fn preview_folder_links_core(
         // Same directory already linked here (compared canonically, so `~/a`
         // and a symlinked route to it count as one).
         let duplicate = existing.iter().find(|link| {
-            std::fs::canonicalize(&link.target_path)
+            zwiim_platform::paths::resolve(&link.target_path)
                 .map(|p| p == validated.canonical)
                 .unwrap_or(false)
         });
@@ -637,7 +637,7 @@ pub async fn create_folder_links_core(
     git_exclude: bool,
 ) -> Result<Vec<FolderLinkDetail>, AppCommandError> {
     let root = load_root(db, folder_id).await?;
-    let canonical_root = std::fs::canonicalize(&root)
+    let canonical_root = zwiim_platform::paths::resolve(&root)
         .map_err(|_| AppCommandError::not_found("Workspace folder does not exist"))?;
     let existing = folder_link_service::list_by_folder(&db.conn, folder_id)
         .await
@@ -653,7 +653,7 @@ pub async fn create_folder_links_core(
     // submitted twice in one call links once instead of becoming `api` + `api-2`.
     let mut linked_targets: Vec<PathBuf> = existing
         .iter()
-        .filter_map(|link| std::fs::canonicalize(&link.target_path).ok())
+        .filter_map(|link| zwiim_platform::paths::resolve(&link.target_path).ok())
         .collect();
 
     let mut created = Vec::new();
@@ -824,7 +824,7 @@ pub async fn repair_folder_link_core(
     let root = load_root(db, row.folder_id).await?;
     let link_path = root.join(&row.name);
 
-    let target = std::fs::canonicalize(&row.target_path).map_err(|_| {
+    let target = zwiim_platform::paths::resolve(&row.target_path).map_err(|_| {
         AppCommandError::not_found("The linked folder no longer exists")
             .with_detail(row.target_path.clone())
     })?;
@@ -1066,7 +1066,7 @@ mod unix_tests {
         std::fs::create_dir(&root).expect("mkdir root");
         let inner = root.join("inner");
         std::fs::create_dir(&inner).expect("mkdir inner");
-        let canonical_root = std::fs::canonicalize(&root).expect("canon");
+        let canonical_root = zwiim_platform::paths::resolve(&root).expect("canon");
 
         assert_eq!(
             validate_target(&canonical_root, &root.to_string_lossy()).err(),
@@ -1085,7 +1085,7 @@ mod unix_tests {
     #[test]
     fn validate_rejects_missing_and_non_directories() {
         let root = tempfile::tempdir().expect("root");
-        let canonical_root = std::fs::canonicalize(root.path()).expect("canon");
+        let canonical_root = zwiim_platform::paths::resolve(root.path()).expect("canon");
         let file = root.path().join("../a-file.txt");
         std::fs::write(&file, b"x").expect("write");
 
@@ -1345,8 +1345,8 @@ mod lifecycle_tests {
         // authorized it — authorization is per (root, target), not per target.
         std::os::unix::fs::symlink(linked.path(), root_b.path().join(&name)).expect("symlink");
 
-        let canonical_b = std::fs::canonicalize(root_b.path()).expect("canon b");
-        let canonical_target = std::fs::canonicalize(linked.path()).expect("canon target");
+        let canonical_b = zwiim_platform::paths::resolve(root_b.path()).expect("canon b");
+        let canonical_target = zwiim_platform::paths::resolve(linked.path()).expect("canon target");
         assert!(
             !crate::folder_links::is_allowed(&canonical_b, &canonical_target.join("secret.txt")),
             "another workspace's link must not grant access here"

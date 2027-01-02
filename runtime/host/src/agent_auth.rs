@@ -262,7 +262,7 @@ fn account_details(adapter: ManagedAdapter) -> (Option<String>, Option<String>) 
 fn claude_account_email(config_dir: &Path) -> Option<String> {
     let path = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|s| !s.is_empty()) {
         Some(_) => config_dir.join(".claude.json"),
-        None => dirs::home_dir()?.join(".claude.json"),
+        None => zwiim_platform::paths::home()?.join(".claude.json"),
     };
     non_empty(
         read_json(&path)?
@@ -483,10 +483,7 @@ fn write_key(store: &Store, adapter: ManagedAdapter, key: Option<&str>) -> Resul
             };
             let raw = Zeroizing::new(serde_json::to_vec(&keys).unwrap_or_default());
             keys.values_mut().for_each(zeroize::Zeroize::zeroize);
-            // Write-then-rename so a crash never leaves a truncated file.
-            let tmp = unique_tmp(path);
-            crate::identity::device::write_private(&tmp, &raw)
-                .and_then(|()| std::fs::rename(&tmp, path))
+            zwiim_platform::files::write_private(path, &raw)
                 .map_err(|e| AuthError::Store(e.to_string()))
         }
         Store::Memory => Ok(()),

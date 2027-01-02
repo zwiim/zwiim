@@ -100,7 +100,7 @@ pub(super) fn model(id: &str) -> Result<&'static ModelInfo, String> {
 }
 
 pub(super) fn models_dir() -> Result<PathBuf, String> {
-    dirs::data_dir()
+    zwiim_platform::paths::data_dir()
         .map(|d| d.join("com.zwiim.app/speech-models"))
         .ok_or_else(|| "Zwiim can't find its app data folder.".into())
 }

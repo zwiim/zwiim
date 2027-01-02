@@ -62,7 +62,7 @@ pub(crate) fn resolve_qoder_config_dir() -> PathBuf {
         std::env::var_os("QODER_CONFIG_DIR"),
         std::env::var_os("QODER_CLI_HOME").or_else(|| std::env::var_os("GEMINI_CLI_HOME")),
         std::env::var_os("QODER_CONFIG_DIR_NAME"),
-        dirs::home_dir(),
+        zwiim_platform::paths::home(),
     )
 }
 
@@ -78,7 +78,7 @@ pub(crate) fn resolve_qoder_home() -> PathBuf {
         .or_else(|| std::env::var_os("GEMINI_CLI_HOME"))
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(dirs::home_dir)
+        .or_else(zwiim_platform::paths::home)
         .unwrap_or_default()
 }
 

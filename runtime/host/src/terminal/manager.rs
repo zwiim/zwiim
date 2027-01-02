@@ -711,7 +711,7 @@ impl TerminalManager {
                 .iter()
                 .filter(|(_, instance)| {
                     let wd = std::path::Path::new(&instance.working_dir);
-                    dirs.iter().any(|dir| wd.starts_with(dir))
+                    dirs.iter().any(|dir| zwiim_platform::paths::contains(dir, wd))
                 })
                 .map(|(id, _)| id.clone())
                 .collect();

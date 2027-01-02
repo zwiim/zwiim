@@ -283,7 +283,7 @@ pub fn build_delegation_stack(
 pub fn default_worktrees_dir() -> Option<PathBuf> {
     match std::env::var_os("ZWIIM_WORKTREES_DIR") {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => dirs::home_dir().map(|home| home.join("zwiim").join("worktrees")),
+        _ => zwiim_platform::paths::home().map(|home| home.join("zwiim").join("worktrees")),
     }
 }
 
@@ -299,7 +299,7 @@ pub fn default_instructions_path() -> PathBuf {
 pub fn default_repos_dir() -> Option<PathBuf> {
     match std::env::var_os("ZWIIM_REPOS_DIR") {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => dirs::home_dir().map(|home| home.join("zwiim").join("repos")),
+        _ => zwiim_platform::paths::home().map(|home| home.join("zwiim").join("repos")),
     }
 }
 

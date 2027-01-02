@@ -605,7 +605,7 @@ fn has_env_ref(value: &str) -> bool {
 /// folder as `~`. A parser's later lines can quote the file.
 fn scrub(message: &str) -> String {
     let mut line = message.lines().next().unwrap_or_default().to_string();
-    if let Some(home) = dirs::home_dir().and_then(|h| h.to_str().map(str::to_string)) {
+    if let Some(home) = zwiim_platform::paths::home().and_then(|h| h.to_str().map(str::to_string)) {
         if !home.is_empty() && home != "/" {
             line = line.replace(&home, "~");
         }

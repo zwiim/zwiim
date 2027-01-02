@@ -583,7 +583,7 @@ impl Home {
 #[test]
 fn an_ordinary_folder_is_approved_as_its_real_path() {
     let home = Home::new();
-    let real = home.path("notes").canonicalize().unwrap();
+    let real = zwiim_platform::paths::resolve(home.path("notes")).unwrap();
     assert_eq!(home.approve(&home.path("notes")), Ok(real.clone()));
     // `~` is the home folder given, and a symlink to a plain folder is fine.
     assert_eq!(home.approve(Path::new("~/notes")), Ok(real.clone()));

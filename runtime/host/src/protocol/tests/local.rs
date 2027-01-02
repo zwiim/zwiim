@@ -357,7 +357,8 @@ async fn a_package_is_added_by_itself_and_every_part_is_checked_first() {
         (
             "home as the folder",
             with(|b| {
-                b["folders"] = json!([{ "name": "notes", "path": dirs::home_dir().unwrap() }])
+                b["folders"] =
+                    json!([{ "name": "notes", "path": zwiim_platform::paths::home().unwrap() }])
             }),
         ),
         (
@@ -426,7 +427,10 @@ async fn folders_are_approved_after_and_the_connector_shows_them() {
     let folder = &approved["connector"]["local"]["folders"][0];
     assert_eq!(
         folder["path"],
-        notes.path().canonicalize().unwrap().to_str().unwrap()
+        zwiim_platform::paths::resolve(notes.path())
+            .unwrap()
+            .to_str()
+            .unwrap()
     );
     assert_eq!(
         (&folder["write"], &folder["can_write"]),
@@ -460,7 +464,7 @@ async fn a_folder_that_cannot_be_approved_says_why_and_changes_nothing() {
         )
         .await;
     for folders in [
-        json!([{ "name": "notes", "path": dirs::home_dir().unwrap() }]),
+        json!([{ "name": "notes", "path": zwiim_platform::paths::home().unwrap() }]),
         json!([{ "name": "notes", "path": "/" }]),
         json!([{ "name": "notes", "path": "/no/such/folder" }]),
         json!([{ "name": "other", "path": notes.path() }]),
@@ -791,7 +795,7 @@ async fn a_catalog_server_waits_for_its_folder_and_takes_only_its_own_fields() {
     // A folder the entry doesn't ask for, or one that can't be given.
     for body in [
         json!({ "catalog_id": "filesystem", "label": "Two", "folders": [{ "name": "other", "path": "/tmp" }] }),
-        json!({ "catalog_id": "filesystem", "label": "Two", "folders": [{ "name": "files", "path": dirs::home_dir().unwrap() }] }),
+        json!({ "catalog_id": "filesystem", "label": "Two", "folders": [{ "name": "files", "path": zwiim_platform::paths::home().unwrap() }] }),
         json!({ "catalog_id": "linear", "folders": [{ "name": "files" }] }),
         json!({ "catalog_id": "filesystem", "url": "https://x.example/mcp" }),
         json!({ "catalog_id": "filesystem", "args": ["x"] }),

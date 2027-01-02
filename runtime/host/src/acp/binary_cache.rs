@@ -37,7 +37,7 @@ pub(crate) fn cache_dir() -> Result<PathBuf, AcpError> {
     if let Some(data) = std::env::var_os("ZWIIM_DATA_DIR").filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(data).join("acp-binaries"));
     }
-    let base = dirs::data_local_dir()
+    let base = zwiim_platform::paths::data_dir()
         .ok_or_else(|| AcpError::DownloadFailed("cannot determine data directory".into()))?;
     Ok(base.join("app.zwiim").join("acp-binaries"))
 }

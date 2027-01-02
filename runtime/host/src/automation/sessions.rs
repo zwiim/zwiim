@@ -326,10 +326,7 @@ impl EngineSessions {
                 }
             ));
         };
-        let path = match path.strip_prefix("~/") {
-            Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
-            None => PathBuf::from(path),
-        };
+        let path = zwiim_platform::paths::expand_home(path);
         if !path.is_file() {
             return Err(format!(
                 "Refused: file_missing; the playbook's file '{name}' is not on this computer. \

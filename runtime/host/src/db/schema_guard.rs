@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use sea_orm_migration::MigratorTrait;
+use zwiim_platform::files;
 
 use super::error::DbError;
 
@@ -185,7 +186,7 @@ pub async fn snapshot(
     let literal = part.to_string_lossy().replace('\'', "''");
     conn.execute_unprepared(&format!("VACUUM INTO '{literal}'"))
         .await?;
-    std::fs::rename(&part, &path)?;
+    files::replace(&part, &path)?;
     prune(&dir, SNAPSHOT_KEEP);
     Ok(path)
 }
@@ -229,12 +230,12 @@ pub fn restore(data_dir: &Path, db_file: &str, snapshot: &Path) -> io::Result<Op
     // A complete copy next to the live file first, so the swap is a rename.
     let incoming = data_dir.join(format!("{db_file}.restoring"));
     std::fs::copy(snapshot, &incoming)?;
-    std::fs::File::open(&incoming)?.sync_all()?;
+    files::flush(&incoming)?;
 
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
     let aside = dir.join(format!("{stamp}-replaced.db"));
     let replaced = if live.exists() {
-        std::fs::rename(&live, &aside)?;
+        files::replace(&live, &aside)?;
         Some(aside.clone())
     } else {
         None
@@ -244,11 +245,11 @@ pub fn restore(data_dir: &Path, db_file: &str, snapshot: &Path) -> io::Result<Op
     for suffix in ["-wal", "-shm"] {
         let sidecar = data_dir.join(format!("{db_file}{suffix}"));
         if sidecar.exists() {
-            std::fs::rename(&sidecar, dir.join(format!("{stamp}-replaced.db{suffix}")))?;
+            files::replace(&sidecar, &dir.join(format!("{stamp}-replaced.db{suffix}")))?;
         }
     }
-    std::fs::rename(&incoming, &live)?;
-    sync_dir(data_dir);
+    files::replace(&incoming, &live)?;
+    let _ = files::flush_dir(data_dir);
     Ok(replaced)
 }
 
@@ -281,16 +282,6 @@ fn prune(dir: &Path, keep: usize) {
         }
     }
 }
-
-#[cfg(unix)]
-fn sync_dir(dir: &Path) {
-    if let Ok(d) = std::fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}
 
 #[cfg(test)]
 mod tests;

@@ -119,7 +119,7 @@ pub async fn hydrate_prompt_blocks(
         // carry markers pay for it. A missing root means the referenced
         // upload cannot exist either.
         if canonical_root.is_none() {
-            canonical_root = Some(tokio::fs::canonicalize(uploads_root).await.map_err(|e| {
+            canonical_root = Some(tokio::fs::canonicalize(uploads_root).await.map(zwiim_platform::paths::plain).map_err(|e| {
                 AcpError::protocol(format!(
                     "image attachment unavailable: uploads directory not accessible ({e})"
                 ))
@@ -129,7 +129,7 @@ pub async fn hydrate_prompt_blocks(
 
         // Canonicalize the target so symlinks / `..` segments can't sneak a
         // read outside the jail.
-        let canonical = tokio::fs::canonicalize(&path).await.map_err(|e| {
+        let canonical = tokio::fs::canonicalize(&path).await.map(zwiim_platform::paths::plain).map_err(|e| {
             AcpError::protocol(format!(
                 "image attachment unavailable: {} ({e})",
                 path.display()

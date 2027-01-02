@@ -1238,7 +1238,7 @@ pub async fn workspace_browse(
     let listing = tokio::task::spawn_blocking(move || {
         let known = live
             .iter()
-            .filter_map(|p| std::path::Path::new(p).canonicalize().ok())
+            .filter_map(|p| zwiim_platform::paths::resolve(p).ok())
             .collect();
         workspace_browse::browse(home, &p.path, &known)
     })
@@ -1819,7 +1819,7 @@ pub async fn files_download(
     let root = std::path::Path::new(&root);
     let joined = folder_commands::resolve_tree_path(root, &p.path)?;
     let not_found = || ZwiimError::not_found("File not found");
-    let (Ok(root), Ok(target)) = (root.canonicalize(), joined.canonicalize()) else {
+    let (Ok(root), Ok(target)) = (zwiim_platform::paths::resolve(&root), zwiim_platform::paths::resolve(&joined)) else {
         return Err(not_found());
     };
     if !target.starts_with(&root) || !target.is_file() {
@@ -2021,7 +2021,7 @@ pub async fn files_create(
     let made = format!("{}/{}", p.path, p.name.trim());
     let create = folder_commands::create_file_tree_entry(root, p.path, p.name, p.kind);
     let path = state.reviews().write(&folder, &[&made], create).await?;
-    Ok(Json(json!({ "path": path.replace('\\', "/") })))
+    Ok(Json(json!({ "path": zwiim_platform::paths::with_slashes(&path) })))
 }
 
 /// A Git repository's own files, which no file operation may touch.
@@ -2055,13 +2055,13 @@ pub async fn files_rename(
     refuse_git_dir(&p.path)?;
     refuse_git_dir(p.new_name.trim())?;
     let from = p.path.clone();
-    let to = match from.replace('\\', "/").rsplit_once('/') {
+    let to = match zwiim_platform::paths::with_slashes(&from).rsplit_once('/') {
         Some((dir, _)) => format!("{dir}/{}", p.new_name.trim()),
         None => p.new_name.trim().to_string(),
     };
     let rename = folder_commands::rename_file_tree_entry(root, p.path, p.new_name);
     let path = state.reviews().rename(&folder, &from, &to, rename).await?;
-    Ok(Json(json!({ "path": path.replace('\\', "/") })))
+    Ok(Json(json!({ "path": zwiim_platform::paths::with_slashes(&path) })))
 }
 
 #[derive(Deserialize)]

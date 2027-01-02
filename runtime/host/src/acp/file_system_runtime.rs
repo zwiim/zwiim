@@ -11,6 +11,7 @@ use sacp::schema::{
     ReadTextFileRequest, ReadTextFileResponse, WriteTextFileRequest, WriteTextFileResponse,
 };
 use tokio::sync::Semaphore;
+use zwiim_platform::files;
 
 use crate::models::agent::AgentType;
 use crate::parsers::expand_home_prefix;
@@ -443,7 +444,7 @@ fn is_over_broad_root(root: &Path, runtime_env: &BTreeMap<String, String>) -> bo
     if canonical.parent().is_none() || canonical == Path::new("/") {
         return true;
     }
-    [child_home_dir(runtime_env), dirs::home_dir()]
+    [child_home_dir(runtime_env), zwiim_platform::paths::home()]
         .into_iter()
         .flatten()
         .any(|home| canonical_root(&home) == canonical)
@@ -503,7 +504,7 @@ pub(crate) fn child_home_dir(runtime_env: &BTreeMap<String, String>) -> Option<P
                 );
                 return None;
             }
-            dirs::home_dir()?
+            zwiim_platform::paths::home()?
         }
     };
 
@@ -711,7 +712,7 @@ fn canonical_root(root: &Path) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_default().join(root)
     };
-    std::fs::canonicalize(&absolute).unwrap_or(absolute)
+    zwiim_platform::paths::resolve(&absolute).unwrap_or(absolute)
 }
 
 #[derive(Clone)]
@@ -950,8 +951,8 @@ fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), FileSystemRuntimeE
                 .map_err(|err| map_io_error("set permissions", &temp_path, err))?;
         }
 
-        replace_file(&temp_path, path)?;
-        sync_directory(parent)?;
+        files::replace(&temp_path, path).map_err(|err| map_io_error("replace", path, err))?;
+        files::flush_dir(parent).map_err(|err| map_io_error("sync directory", parent, err))?;
 
         Ok(())
     })();
@@ -961,63 +962,6 @@ fn atomic_write_text(path: &Path, bytes: &[u8]) -> Result<(), FileSystemRuntimeE
     }
 
     write_result
-}
-
-#[cfg(unix)]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    std::fs::rename(temp_path, target_path).map_err(|err| map_io_error("replace", target_path, err))
-}
-
-#[cfg(target_os = "windows")]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    use std::os::windows::ffi::OsStrExt;
-
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    fn to_wide(path: &Path) -> Vec<u16> {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
-    }
-
-    let src = to_wide(temp_path);
-    let dst = to_wide(target_path);
-
-    // SAFETY: pointers are valid, null-terminated UTF-16 buffers alive for the call.
-    let ok = unsafe {
-        MoveFileExW(
-            src.as_ptr(),
-            dst.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-
-    if ok == 0 {
-        let err = std::io::Error::last_os_error();
-        return Err(map_io_error("atomically replace", target_path, err));
-    }
-
-    Ok(())
-}
-
-#[cfg(not(any(unix, target_os = "windows")))]
-fn replace_file(temp_path: &Path, target_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    std::fs::rename(temp_path, target_path).map_err(|err| map_io_error("replace", target_path, err))
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), FileSystemRuntimeError> {
-    let dir = File::open(path).map_err(|err| map_io_error("sync directory", path, err))?;
-    dir.sync_all()
-        .map_err(|err| map_io_error("sync directory", path, err))
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), FileSystemRuntimeError> {
-    Ok(())
 }
 
 /// Gate a path against a root list. An EMPTY list means unrestricted — and it
@@ -1052,7 +996,7 @@ fn ensure_path_allowed(
 
 fn canonical_target_path(path: &Path, for_write: bool) -> Result<PathBuf, FileSystemRuntimeError> {
     if !for_write || path.exists() {
-        return std::fs::canonicalize(path).map_err(|err| map_io_error("access", path, err));
+        return zwiim_platform::paths::resolve(path).map_err(|err| map_io_error("access", path, err));
     }
 
     let parent = path.parent().ok_or_else(|| {
@@ -1069,7 +1013,7 @@ fn canonical_target_path(path: &Path, for_write: bool) -> Result<PathBuf, FileSy
         )));
     }
 
-    std::fs::canonicalize(parent).map_err(|err| map_io_error("access", parent, err))
+    zwiim_platform::paths::resolve(parent).map_err(|err| map_io_error("access", parent, err))
 }
 
 fn map_io_error(action: &str, path: &Path, err: std::io::Error) -> FileSystemRuntimeError {
@@ -1546,7 +1490,7 @@ mod tests {
     /// per-candidate, not global.
     #[test]
     fn relocation_never_expands_tilde_into_home() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
         let cases = [
             (AgentType::Grok, "GROK_HOME"),
             (AgentType::Codex, "CODEX_HOME"),
@@ -1590,7 +1534,7 @@ mod tests {
     /// went through `child_home_dir`; this makes the override branch agree.
     #[test]
     fn tilde_expands_against_the_childs_home_not_zwiims() {
-        let zwiim_home = dirs::home_dir().expect("home dir");
+        let zwiim_home = zwiim_platform::paths::home().expect("home dir");
         // Platform-native: `child_home_dir` refuses a relative home, and a
         // unix-style `/srv/agy` is NOT absolute on Windows (no drive prefix),
         // so a shared literal would make this pass on unix and fail in the
@@ -1622,7 +1566,7 @@ mod tests {
     /// credentials.
     #[test]
     fn an_over_broad_root_is_refused_after_canonicalization() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
         if agent_relocated_by_process_env(AgentType::Antigravity) {
             return;
         }
@@ -1667,7 +1611,7 @@ mod tests {
     /// agent's credentials.
     #[test]
     fn relocation_expands_tilde_only_for_the_agents_that_do() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
         for (agent_type, key) in [
             (AgentType::Antigravity, "GEMINI_HOME"),
             (AgentType::DeepSeek, "DSH_HOME"),
@@ -1702,7 +1646,7 @@ mod tests {
     fn hermes_blank_relocation_falls_back_to_default_home() {
         let runtime_env = BTreeMap::from([("HERMES_HOME".to_string(), "   ".to_string())]);
         let roots = agent_data_roots(AgentType::Hermes, &runtime_env);
-        let expected = dirs::home_dir().expect("home dir").join(".hermes");
+        let expected = zwiim_platform::paths::home().expect("home dir").join(".hermes");
         assert_eq!(roots, vec![expected]);
     }
 
@@ -1768,7 +1712,7 @@ mod tests {
     /// never opens, re-breaking the writes this change exists to allow.
     #[test]
     fn blank_runtime_value_falls_back_to_the_agents_default_not_our_env() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
 
         // Deterministic regardless of this machine's env: blank short-circuits
         // before any process-env lookup.
@@ -1921,7 +1865,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn home_relative_defaults_follow_the_childs_home() {
-        let zwiim_home = dirs::home_dir().expect("home dir");
+        let zwiim_home = zwiim_platform::paths::home().expect("home dir");
         let isolated = PathBuf::from("/tmp/zwiim-isolated-home");
         let runtime_env =
             BTreeMap::from([("HOME".to_string(), isolated.to_string_lossy().to_string())]);
@@ -1976,7 +1920,7 @@ mod tests {
     #[test]
     fn removed_child_home_refuses_the_slot() {
         let runtime_env = BTreeMap::from([("HOME".to_string(), String::new())]);
-        let zwiim_home = dirs::home_dir().expect("home dir");
+        let zwiim_home = zwiim_platform::paths::home().expect("home dir");
 
         for agent_type in ALL_AGENT_TYPES {
             if agent_relocated_by_process_env(agent_type) {
@@ -2214,7 +2158,7 @@ mod tests {
     /// since a tilde-expanding bug would only show up in the latter.
     #[test]
     fn no_agent_data_root_is_the_home_dir_or_filesystem_root() {
-        let home = dirs::home_dir().expect("home dir");
+        let home = zwiim_platform::paths::home().expect("home dir");
 
         let tilde_env: BTreeMap<String, String> = ALL_AGENT_TYPES
             .iter()

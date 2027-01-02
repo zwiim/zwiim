@@ -137,11 +137,11 @@ pub fn source_in(root: &Path, path: &str) -> Option<String> {
     if !IMAGE_EXTS.contains(&ext.as_str()) {
         return None;
     }
-    let real = root.join(rel).canonicalize().ok()?;
-    if !real.starts_with(root.canonicalize().ok()?) || !real.is_file() {
+    let real = zwiim_platform::paths::resolve(root.join(rel)).ok()?;
+    if !real.starts_with(zwiim_platform::paths::resolve(&root).ok()?) || !real.is_file() {
         return None;
     }
-    Some(rel.to_str()?.replace('\\', "/"))
+    Some(zwiim_platform::paths::with_slashes(rel.to_str()?).into_owned())
 }
 
 /// One image as a block: from its source file when that is in the

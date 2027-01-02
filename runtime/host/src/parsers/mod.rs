@@ -254,7 +254,7 @@ pub fn external_transcript_sources() -> Vec<ExternalSource> {
             include_top: None,
         },
     ];
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = zwiim_platform::paths::home() {
         sources.push(ExternalSource {
             agent: "openclaw",
             root: home.join(".openclaw").join("agents"),

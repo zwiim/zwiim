@@ -82,7 +82,7 @@ fn selector(root: &Path, patterns: &[String]) -> Option<Gitignore> {
 }
 
 fn copy_listed(root: &Path, worktree: &Path, listing: &[u8], selected: &Gitignore) {
-    let inside = match worktree.canonicalize() {
+    let inside = match zwiim_platform::paths::resolve(&worktree) {
         Ok(inside) => inside,
         Err(e) => {
             tracing::warn!(
@@ -154,11 +154,11 @@ fn copy_one(from: &Path, inside: &Path, rel: &Path) -> std::io::Result<()> {
             None => return Ok(()),
         }
     }
-    if !ancestor.canonicalize()?.starts_with(inside) {
+    if !zwiim_platform::paths::resolve(&ancestor)?.starts_with(inside) {
         return Ok(());
     }
     std::fs::create_dir_all(parent)?;
-    if !parent.canonicalize()?.starts_with(inside) {
+    if !zwiim_platform::paths::resolve(&parent)?.starts_with(inside) {
         return Ok(());
     }
     std::fs::copy(from, &to).map(|_| ())

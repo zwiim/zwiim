@@ -363,7 +363,7 @@ impl WatchEventBatch {
 }
 
 fn normalize_slash_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    zwiim_platform::paths::with_slashes(&path.to_string_lossy()).into_owned()
 }
 
 fn is_git_metadata_rel_path(path: &str) -> bool {
@@ -378,7 +378,7 @@ fn is_gitignore_rel_path(path: &str) -> bool {
 }
 
 fn canonicalize_watch_root(root: &Path) -> Result<(PathBuf, String), AppCommandError> {
-    let canonical = std::fs::canonicalize(root).map_err(|e| {
+    let canonical = zwiim_platform::paths::resolve(root).map_err(|e| {
         AppCommandError::not_found("Unable to resolve workspace root").with_detail(e.to_string())
     })?;
     let key = normalize_slash_path(&canonical);
@@ -741,7 +741,7 @@ fn resolve_worktree_git_watch_dirs(root_canonical: &Path) -> Vec<GitWatchDir> {
     } else {
         root_canonical.join(private)
     };
-    let Ok(private) = std::fs::canonicalize(&private) else {
+    let Ok(private) = zwiim_platform::paths::resolve(&private) else {
         return Vec::new();
     };
     // A git dir nested inside the working tree is already watched by the root.
@@ -772,7 +772,7 @@ fn resolve_worktree_git_watch_dirs(root_canonical: &Path) -> Vec<GitWatchDir> {
     } else {
         private.join(common)
     };
-    if let Ok(common_refs) = std::fs::canonicalize(common.join("refs")) {
+    if let Ok(common_refs) = zwiim_platform::paths::resolve(common.join("refs")) {
         // Skip if it somehow lands inside an already-watched root.
         if !common_refs.starts_with(root_canonical) && !common_refs.starts_with(&private) {
             dirs.push(GitWatchDir {
@@ -793,7 +793,7 @@ fn should_emit_watch_event(kind: &EventKind) -> bool {
 }
 
 fn normalize_git_status_path(path: &str) -> String {
-    let normalized = path.trim().replace('\\', "/");
+    let normalized = zwiim_platform::paths::with_slashes(path.trim());
     if let Some(index) = normalized.rfind(" -> ") {
         return normalized[index + 4..]
             .trim()
@@ -804,7 +804,7 @@ fn normalize_git_status_path(path: &str) -> String {
 }
 
 fn normalize_numstat_path(path: &str) -> String {
-    let trimmed = path.trim().replace('\\', "/");
+    let trimmed = zwiim_platform::paths::with_slashes(path.trim()).into_owned();
 
     if let (Some(open), Some(close)) = (trimmed.find('{'), trimmed.rfind('}')) {
         if open < close {
@@ -2107,7 +2107,7 @@ mod tests {
 
         let worktree = root.join("wt");
         std::fs::create_dir_all(&worktree).expect("worktree dir");
-        let private_canon = std::fs::canonicalize(&private).expect("canon private");
+        let private_canon = zwiim_platform::paths::resolve(&private).expect("canon private");
         std::fs::write(
             worktree.join(".git"),
             format!("gitdir: {}\n", private_canon.display()),
@@ -2115,16 +2115,16 @@ mod tests {
         .expect("gitdir pointer");
 
         (
-            std::fs::canonicalize(&worktree).expect("canon worktree"),
+            zwiim_platform::paths::resolve(&worktree).expect("canon worktree"),
             private_canon,
-            std::fs::canonicalize(common.join("refs")).expect("canon common refs"),
+            zwiim_platform::paths::resolve(common.join("refs")).expect("canon common refs"),
         )
     }
 
     #[test]
     fn resolve_worktree_git_watch_dirs_returns_private_and_common_refs() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         let (worktree, private, common_refs) = make_worktree_layout(&root);
 
         let dirs = resolve_worktree_git_watch_dirs(&worktree);
@@ -2146,7 +2146,7 @@ mod tests {
     #[test]
     fn resolve_worktree_git_watch_dirs_is_empty_for_normal_repo() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         // A normal repo: `.git` is a directory, already covered by the root watch.
         std::fs::create_dir_all(root.join(".git")).expect("create .git dir");
         assert!(resolve_worktree_git_watch_dirs(&root).is_empty());
@@ -2155,7 +2155,7 @@ mod tests {
     #[test]
     fn resolve_worktree_git_watch_dirs_is_empty_without_dot_git() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         assert!(resolve_worktree_git_watch_dirs(&root).is_empty());
     }
 
@@ -2165,11 +2165,11 @@ mod tests {
         // `commondir` marker (and its own `objects/`), so it must be excluded to
         // avoid recursively watching an object store.
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
 
         let module_git = root.join("super/.git/modules/sub");
         std::fs::create_dir_all(module_git.join("objects")).expect("module objects");
-        let module_git = std::fs::canonicalize(&module_git).expect("canon module git");
+        let module_git = zwiim_platform::paths::resolve(&module_git).expect("canon module git");
 
         let submodule = root.join("sub");
         std::fs::create_dir_all(&submodule).expect("submodule dir");
@@ -2178,7 +2178,7 @@ mod tests {
             format!("gitdir: {}\n", module_git.display()),
         )
         .expect("gitdir pointer");
-        let submodule = std::fs::canonicalize(&submodule).expect("canon submodule");
+        let submodule = zwiim_platform::paths::resolve(&submodule).expect("canon submodule");
 
         assert!(resolve_worktree_git_watch_dirs(&submodule).is_empty());
     }

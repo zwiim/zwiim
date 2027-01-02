@@ -12,7 +12,7 @@ use crate::app_error::{
     AppCommandError, UPLOAD_I18N_KEY_QUOTA_EXCEEDED, UPLOAD_I18N_KEY_TOO_LARGE,
 };
 use crate::commands::folders as folder_commands;
-use crate::paths::{zwiim_uploads_root, simplify_verbatim_path};
+use crate::paths::zwiim_uploads_root;
 
 use super::upload_jail;
 
@@ -592,7 +592,7 @@ fn sanitize_upload_filename(raw: &str) -> String {
     if limited.is_empty() || limited.chars().all(|c| c == '.') {
         "file".to_string()
     } else {
-        limited
+        zwiim_platform::paths::storable_name(&limited).into_owned()
     }
 }
 
@@ -710,10 +710,10 @@ async fn ensure_path_inside(
     candidate: &std::path::Path,
     root: &std::path::Path,
 ) -> Result<std::path::PathBuf, AppCommandError> {
-    let candidate_canon = tokio::fs::canonicalize(candidate).await.map_err(|e| {
+    let candidate_canon = tokio::fs::canonicalize(candidate).await.map(zwiim_platform::paths::plain).map_err(|e| {
         AppCommandError::io_error("Failed to canonicalize upload path").with_detail(e.to_string())
     })?;
-    let root_canon = tokio::fs::canonicalize(root).await.map_err(|e| {
+    let root_canon = tokio::fs::canonicalize(root).await.map(zwiim_platform::paths::plain).map_err(|e| {
         AppCommandError::io_error("Failed to canonicalize uploads root").with_detail(e.to_string())
     })?;
     if !candidate_canon.starts_with(&root_canon) {
@@ -1026,7 +1026,7 @@ async fn stream_and_finalize(
     // canonical value above is what the jail check ran against, and it is a
     // no-op on every non-Windows host.
     Ok(UploadAttachmentResult {
-        path: simplify_verbatim_path(&canon).to_string_lossy().to_string(),
+        path: canon.to_string_lossy().to_string(),
         name: final_name,
         size: written,
         mime_type,

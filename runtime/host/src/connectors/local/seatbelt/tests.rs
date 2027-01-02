@@ -255,7 +255,7 @@ mod real {
         /// `None`, with the reason printed, when there is no Node to use.
         async fn new() -> Option<Self> {
             let dir = tempfile::tempdir().unwrap();
-            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let root = zwiim_platform::paths::resolve(dir.path()).unwrap();
             let runtimes = Runtimes::new(root.join("runtimes"), std::env::var_os("PATH"));
             let RuntimeState::Ready(node) = runtimes.state(RuntimeKind::Node).await else {
                 eprintln!("skipped: no Node at the minimum version on PATH");
@@ -450,7 +450,7 @@ mod real {
         std::fs::create_dir(&beside).unwrap();
         std::fs::write(beside.join("file.txt"), "x").unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let elsewhere = std::fs::canonicalize(outside.path()).unwrap();
+        let elsewhere = zwiim_platform::paths::resolve(outside.path()).unwrap();
         std::fs::write(elsewhere.join("secret.txt"), "x").unwrap();
         let mut refused = vec![
             beside.join("file.txt"),
@@ -879,7 +879,7 @@ mod real {
             eprintln!("skipped: no node on PATH");
             return;
         };
-        let node = std::fs::canonicalize(node).unwrap();
+        let node = zwiim_platform::paths::resolve(node).unwrap();
         let libraries = linked_libraries(&node);
         // Whatever it lists exists, and none is a system library.
         for library in &libraries {

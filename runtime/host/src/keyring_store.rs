@@ -1,5 +1,6 @@
 // Modified from upstream Apache-2.0 source; see NOTICE.
 use crate::constants::KEYCHAIN_SERVICE as SERVICE_NAME;
+use zwiim_platform::files;
 
 fn token_key(account_id: &str) -> String {
     format!("github-token:{}", account_id)
@@ -33,7 +34,7 @@ fn tokens_file_path() -> std::path::PathBuf {
 /// env state.
 fn tokens_file_path_for(env_value: Option<&str>) -> std::path::PathBuf {
     let dir = env_value.map(std::path::PathBuf::from).unwrap_or_else(|| {
-        dirs::data_dir()
+        zwiim_platform::paths::data_dir()
             .map(|d| d.join("zwiim"))
             .unwrap_or_else(|| std::path::PathBuf::from(".zwiim-data"))
     });
@@ -63,18 +64,11 @@ fn read_tokens_at(path: &std::path::Path) -> std::collections::HashMap<String, S
 fn read_tokens_at_checked(
     path: &std::path::Path,
 ) -> Result<std::collections::HashMap<String, String>, String> {
-    #[cfg(unix)]
     if path.exists() {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(err) =
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        {
+        if let Err(err) = files::make_private(path) {
             // Keep reading (a read-only mount is not made worse), but make the
             // failed hardening observable instead of silently world-readable.
-            tracing::warn!(
-                "[tokens] could not tighten {} to 0600: {err}",
-                path.display()
-            );
+            tracing::warn!("[tokens] could not tighten {} to 0600: {err}", path.display());
         }
     }
     match std::fs::read_to_string(path) {
@@ -93,12 +87,7 @@ fn write_tokens(tokens: &std::collections::HashMap<String, String>) -> Result<()
 }
 
 /// Persist the token map without ever exposing a wide-permission file, even
-/// transiently. A plain `fs::write` + chmod leaves a window (and a permanent
-/// 0644 file if the process dies between the two), so on Unix the content goes
-/// into a same-directory temp file created with mode `0600`, is fsynced, and
-/// then atomically renamed over the store. The explicit `set_permissions`
-/// after creation pins the bits exactly even under an exotic umask (umask can
-/// only clear bits at open time; chmod is not masked).
+/// transiently, or a part of one.
 fn write_tokens_at(
     path: &std::path::Path,
     tokens: &std::collections::HashMap<String, String>,
@@ -111,44 +100,8 @@ fn write_tokens_at(
     let json = serde_json::to_string_pretty(tokens)
         .map_err(|e| format!("failed to serialize tokens: {e}"))?;
 
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-        let tmp = parent.join(format!(
-            ".tokens.json.tmp-{}-{}",
-            std::process::id(),
-            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)
-            .map_err(|e| format!("failed to create token store temp file: {e}"))?;
-        let write_result = file
-            .write_all(json.as_bytes())
-            .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o600)))
-            .and_then(|()| file.sync_all())
-            .map_err(|e| format!("failed to write token store: {e}"))
-            .and_then(|()| {
-                std::fs::rename(&tmp, path)
-                    .map_err(|e| format!("failed to persist token store: {e}"))
-            });
-        if write_result.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        write_result
-    }
-
-    #[cfg(not(unix))]
-    {
-        // Non-Unix server builds are outside the supported surface; keep the
-        // plain write rather than pretending NTFS ACL hardening exists here.
-        std::fs::write(path, json).map_err(|e| format!("failed to write token store: {e}"))
-    }
+    files::write_private(path, json.as_bytes())
+        .map_err(|e| format!("failed to write token store: {e}"))
 }
 
 /// Whether credentials live in the OS keychain. This is the choice the Host's

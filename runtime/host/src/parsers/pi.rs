@@ -49,7 +49,7 @@ pub(crate) fn resolve_pi_sessions_dir() -> PathBuf {
     resolve_pi_sessions_dir_from(
         std::env::var_os("PI_CODING_AGENT_SESSION_DIR"),
         std::env::var_os("PI_CODING_AGENT_DIR"),
-        dirs::home_dir(),
+        zwiim_platform::paths::home(),
     )
 }
 
@@ -73,7 +73,7 @@ fn resolve_pi_agent_dir_from(agent_dir_env: Option<OsString>, home_dir: Option<&
 fn resolve_pi_agent_dir() -> PathBuf {
     resolve_pi_agent_dir_from(
         std::env::var_os("PI_CODING_AGENT_DIR"),
-        dirs::home_dir().as_deref(),
+        zwiim_platform::paths::home().as_deref(),
     )
 }
 

@@ -1029,7 +1029,7 @@ mod tests {
     async fn forkable() -> Fixture {
         let db = fresh_in_memory_db().await;
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = zwiim_platform::paths::resolve(dir.path()).unwrap();
         let root = base.join("repo");
         let wt = base.join("wt");
         let worktrees = base.join("worktrees");

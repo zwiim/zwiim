@@ -64,10 +64,10 @@ pub fn resolve_home_path(home: &Path, segments: &[String]) -> Result<PathBuf, Ap
     for segment in segments {
         check_segment(segment)?;
     }
-    segments
+    let path = segments
         .iter()
-        .fold(home.to_path_buf(), |path, segment| path.join(segment))
-        .canonicalize()
+        .fold(home.to_path_buf(), |path, segment| path.join(segment));
+    zwiim_platform::paths::resolve(path)
         .ok()
         .filter(|path| path.is_dir() && path.starts_with(home))
         .ok_or_else(|| AppCommandError::not_found("Folder not found"))
@@ -121,7 +121,7 @@ pub fn browse(
             entry.path()
         } else if kind.is_symlink() {
             // Followed only while it stays a folder inside home.
-            match entry.path().canonicalize() {
+            match zwiim_platform::paths::resolve(entry.path()) {
                 Ok(p) if p.is_dir() && p.starts_with(home) => p,
                 _ => continue,
             }
@@ -204,7 +204,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        let home = home.canonicalize().unwrap();
+        let home = zwiim_platform::paths::resolve(&home).unwrap();
         (dir, home)
     }
 

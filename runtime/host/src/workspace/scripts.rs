@@ -514,7 +514,7 @@ mod tests {
         .await;
         assert_eq!(ran.exit_code, Some(3));
         assert!(!ran.timed_out && !ran.succeeded());
-        let canonical = dir.path().canonicalize().unwrap();
+        let canonical = zwiim_platform::paths::resolve(dir.path()).unwrap();
         assert!(ran.output.contains(&*canonical.to_string_lossy()), "{}", ran.output);
         assert!(ran.output.contains("pune /repo main 40000 http://localhost:4000\n"), "{}", ran.output);
         assert!(ran.output.ends_with("oops"), "{}", ran.output);

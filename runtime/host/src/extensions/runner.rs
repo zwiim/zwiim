@@ -145,8 +145,8 @@ impl Process {
             .tempdir()
             .map_err(broken)?;
         // The sandbox goes by where things really are.
-        let at = home.path().canonicalize().map_err(broken)?;
-        let [dir, root] = [dir, root].map(|p| p.canonicalize());
+        let at = zwiim_platform::paths::resolve(home.path()).map_err(broken)?;
+        let [dir, root] = [dir, root].map(|p| zwiim_platform::paths::resolve(&p));
         let (dir, root) = (dir.map_err(broken)?, root.map_err(broken)?);
         let text = |p: &Path| p.to_string_lossy().into_owned();
         let spec = LaunchSpec {

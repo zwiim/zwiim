@@ -49,7 +49,7 @@ fn extract_working_dir(text: &str) -> Option<String> {
     }
     // Expand ~ to home directory
     if let Some(stripped) = raw_path.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = zwiim_platform::paths::home() {
             return Some(home.join(stripped).to_string_lossy().to_string());
         }
     }
@@ -351,7 +351,7 @@ impl Default for OpenClawParser {
 
 impl OpenClawParser {
     pub fn new() -> Self {
-        let base_dir = dirs::home_dir()
+        let base_dir = zwiim_platform::paths::home()
             .unwrap_or_default()
             .join(".openclaw")
             .join("agents");
@@ -1196,7 +1196,7 @@ mod tests {
         let text =
             "[Tue 2026-03-17 12:58 GMT+8] [Working directory: ~/forway/agent-workspace]\n\nHello";
         let wd = extract_working_dir(text).unwrap();
-        let expected = dirs::home_dir()
+        let expected = zwiim_platform::paths::home()
             .unwrap()
             .join("forway/agent-workspace")
             .to_string_lossy()

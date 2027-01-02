@@ -1,7 +1,7 @@
 # Cross-platform plan
 
 Built on [AUDIT.md](AUDIT.md) (281 findings). Status: **Stage A approved**
-on 2027-01-02, with decisions 1 to 3 accepted. Decisions 4 to 14 are still open.
+on 2027-01-02, and all 14 decisions are accepted.
 Row ids such as `BCN-01` point there.
 
 ## Where we stand
@@ -113,7 +113,7 @@ real dependency.
 | A2 (done) | Tests compile everywhere, through `runtime/host/src/test_support.rs`. The fake program that replaces `/bin/sh` scripts comes with the first module that needs it on Windows; A3 shows which tests those are | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
 | A3 (done) | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
 | A4 (done) | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
-| A5 (started: `process`) | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
+| A5 (started: `process`, `files`, `paths`) | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
 | A6 | Capability registry, Host OS in `host.hello` | A5 | BCN-32 to 35, REL-01 |
 | A7 | The CI check with its frozen allowlist | A5 | |
 
@@ -157,7 +157,7 @@ C1 and C2 can start early so that testers get real installers during Stage B.
 
 | # | Risk | What we do |
 |---|---|---|
-| 1 | A macOS regression while moving code | Tests before each move; no behavior change in a move commit; your live check at the end of Stage A |
+| 1 | A macOS regression while moving code | Tests before each move; no behavior change in a move commit; the live test on all systems before `master` |
 | 2 | Lost user data on macOS | No folder, database path or keychain format changes on macOS. Any migration is asked first |
 | 3 | A sandbox that looks safe but is not | Shared tests that try to escape (read `~/.ssh`, reach the network, outlive the stop). No pass, no support: it stays off with a reason |
 | 4 | No Windows or Linux machine here | CI proves build and tests only. Manual checklists are marked "not verified" until someone runs them |
@@ -172,51 +172,44 @@ names with spaces leaking part of a path to devices (BCN-30), and, before any
 Windows build is shared, a stored Git password that `cmd` could run as a command
 (FGT-20).
 
-## Decisions needed from you
+## Decisions
 
-The first five block Stage A or cannot be undone later. My recommendation comes
-first in each.
+All accepted on 2027-01-02. The goal they serve: every feature that works on
+macOS works on Windows and Linux (Ubuntu), and code outside the platform layer
+does not ask which system it runs on.
 
-1. **Platform crate.** *Accepted.* Add `runtime/platform`, shared by Host and Desktop?
-   The other way is a module in the Host and a second copy in the Desktop.
-2. **Dead code.** *Accepted.* Delete the `tauri-runtime` code that never compiles (five whole
-   modules, 6,095 lines, plus gated blocks)? Recommended: yes, as its own commits.
-3. **Host OS in the protocol.** *Accepted.* May `host.hello` tell paired devices the Host's
-   OS and arch, and why a feature is off (revision 79)? Recommended: yes.
+1. **Platform crate.** `runtime/platform`, shared by the Host and the Desktop.
+2. **Dead code.** The `tauri-runtime` code that never compiled is deleted.
+3. **Host OS in the protocol.** `host.hello` tells paired devices the Host's OS
+   and arch, and why a feature is off (revision 79).
 4. **Windows data folder.** Local AppData, not Roaming, for database, binaries
-   and voice models? Recommended: Local. Hard to change after release.
-5. **First release targets.** Windows x64 and Linux x64 first, then arm64 and
-   Intel Mac? Recommended: yes, with arm64 built in CI from the start. A
-   published release cannot gain files later.
-6. **Linux without a keyring.** Turn off account, remote access and saved keys
-   with a clear reason, and let the person choose the owner-only key file?
-   Recommended: yes, never by itself.
-7. **Local connectors on Windows.** The closest match to today's sandbox
-   (AppContainer) needs an administrator step at install so connectors can reach
-   the Host's proxy. Recommended: ship Windows first with remote connectors and
-   the formatter only, and local ones marked unsupported with a reason.
-8. **Local connectors on Linux.** Depend on `bubblewrap`, and install an AppArmor
-   profile with the deb? Recommended: yes. Where it is missing, they stay off
-   with a reason.
-9. **Linux packages.** You asked for AppImage, deb and rpm. An AppImage would
-   likely carry WebKitGTK, which is LGPL, against the no-copyleft rule.
-   Recommended: deb and rpm first, AppImage only if you grant an exception.
-10. **Signing.** Releases are signed on your Mac today, and the brief says CI
-    only. Windows also needs a paid certificate or signing service. Recommended:
-    move signing to CI, and share unsigned Windows builds with testers only.
+   and voice models. Hard to change after release.
+5. **First release targets.** Windows x64 and Linux x64, then arm64 and Intel
+   Mac. arm64 is built in CI from the start.
+6. **Linux without a keyring.** Account, remote access and saved keys are off
+   with a clear reason, and the person may choose the owner-only key file. Never
+   by itself.
+7. **Local connectors on Windows.** Built, in an AppContainer. That needs an
+   administrator step at install so connectors can reach the Host's proxy. Off
+   with a reason until the escape tests pass.
+8. **Local connectors on Linux.** `bubblewrap`, with an AppArmor profile in the
+   deb. Where it is missing, they stay off with a reason.
+9. **Linux packages.** deb and rpm first. An AppImage would likely carry
+   WebKitGTK, which is LGPL, against the no-copyleft rule.
+10. **Signing.** Moves to CI. Windows needs a paid certificate or signing service
+    before a public release; testers get unsigned builds. Buying one is asked
+    about separately.
 11. **Windows shells.** PowerShell 7, then Windows PowerShell, then cmd, for
     terminals and scripts; one optional script per OS in repository settings; Git
-    for Windows required with install help, not shipped (it is GPL)?
-    Recommended: yes.
-12. **Keys off macOS.** Ctrl+Alt shortcuts collide with AltGr, so they need new
+    for Windows required with install help, not shipped (it is GPL).
+12. **Keys off macOS.** Ctrl+Alt shortcuts collide with AltGr, so they get new
     combos. In the terminal, Ctrl+C copies only when text is selected on Windows,
-    and always interrupts on Linux. Recommended: yes; I would bring you the key
-    map before building it.
-13. **Background Host.** Add a tray icon on Windows and Linux so people can see
-    and stop the Host? Recommended: Windows yes; Linux later, since stock GNOME
+    and always interrupts on Linux. The key map is shown to the owner before it
+    is built.
+13. **Background Host.** A tray icon on Windows. Linux later, since stock GNOME
     shows no tray icons.
-14. **MCP Apps on Windows.** Keep them off until the isolation gap in ADR 0002 is
-    closed and tested? Recommended: yes.
+14. **MCP Apps on Windows.** Built, and off until the isolation gap in ADR 0002
+    is closed and tested.
 
 Assumed unless you object: clients keep using loopback TCP with the token, and
 only the companion uses a socket or pipe; the x64 browser engine runs under

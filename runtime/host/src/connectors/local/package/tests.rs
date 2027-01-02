@@ -415,7 +415,7 @@ pub(crate) mod install {
         /// `None`, with the reason printed, without a usable Node.
         async fn new() -> Option<Self> {
             let tmp = tempfile::tempdir().unwrap();
-            let base = std::fs::canonicalize(tmp.path()).unwrap();
+            let base = zwiim_platform::paths::resolve(tmp.path()).unwrap();
             let runtimes = Runtimes::new(base.join("runtimes"), std::env::var_os("PATH"));
             let RuntimeState::Ready(node) = runtimes.state(RuntimeKind::Node).await else {
                 eprintln!("skipped: no Node at the minimum version on PATH");
@@ -819,7 +819,7 @@ pub(crate) mod install {
                     rules: vec![index.origin_rule()],
                     env: vec![(
                         "UV_PYTHON".into(),
-                        std::fs::canonicalize(&python)
+                        zwiim_platform::paths::resolve(&python)
                             .unwrap()
                             .display()
                             .to_string(),

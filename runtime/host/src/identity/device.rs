@@ -16,6 +16,7 @@ use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop};
+use zwiim_platform::files;
 
 use super::pairing::{KeyPairingGrant, KeyPairingInvitation, PairingGrant};
 
@@ -239,33 +240,12 @@ impl DeviceIdentity {
         }
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        // Write-then-rename so a crash never leaves a truncated identity.
-        let tmp = path.with_extension("tmp");
-        write_private(&tmp, &json)?;
-        std::fs::rename(&tmp, path)
+        files::write_private(path, &json)
     }
 }
 
 fn new_static_secret() -> DeviceSecret {
     DeviceSecret(URL_SAFE_NO_PAD.encode(StaticSecret::random_from_rng(OsRng).to_bytes()))
-}
-
-#[cfg(unix)]
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(bytes)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::write(path, bytes)
 }
 
 #[cfg(test)]

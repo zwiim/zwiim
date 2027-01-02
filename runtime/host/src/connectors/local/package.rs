@@ -448,7 +448,10 @@ struct SavedEntry {
 /// registry or the runtime's tools, so a restart can relaunch without
 /// installing.
 pub async fn entry(dir: &ConnectorDir, rt: &FoundRuntime) -> Option<Entry> {
-    let root = tokio::fs::canonicalize(&dir.root).await.ok()?;
+    let root = tokio::fs::canonicalize(&dir.root)
+        .await
+        .map(zwiim_platform::paths::plain)
+        .ok()?;
     let pkg = root.join("pkg");
     let saved: SavedEntry =
         serde_json::from_str(&tokio::fs::read_to_string(pkg.join(ENTRY_FILE)).await.ok()?).ok()?;
@@ -461,8 +464,17 @@ pub async fn entry(dir: &ConnectorDir, rt: &FoundRuntime) -> Option<Entry> {
         return None;
     }
     let bin_path = pkg.join(&saved.bin);
-    let real = tokio::fs::canonicalize(&bin_path).await.ok()?;
-    if !real.starts_with(tokio::fs::canonicalize(&pkg).await.ok()?) || !real.is_file() {
+    let real = tokio::fs::canonicalize(&bin_path)
+        .await
+        .map(zwiim_platform::paths::plain)
+        .ok()?;
+    if !real.starts_with(
+        tokio::fs::canonicalize(&pkg)
+            .await
+            .map(zwiim_platform::paths::plain)
+            .ok()?,
+    ) || !real.is_file()
+    {
         return None;
     }
     let mut read = vec![pkg.clone()];
@@ -573,7 +585,9 @@ pub(crate) async fn install_from(
     }
 
     tokio::fs::create_dir_all(&dir.root).await?;
-    let root = tokio::fs::canonicalize(&dir.root).await?;
+    let root = tokio::fs::canonicalize(&dir.root)
+        .await
+        .map(zwiim_platform::paths::plain)?;
     remove_leftovers(&root).await;
     let cache = root.join("cache");
     // What an interrupted attempt left in these is of no use; the caches stay.
@@ -852,7 +866,7 @@ impl Job<'_> {
         // npm itself is a script of the Node runtime, run by that Node.
         let tool = self.rt.bin.parent().map(|dir| dir.join("npm"));
         let cli = tool
-            .and_then(|tool| std::fs::canonicalize(tool).ok())
+            .and_then(|tool| zwiim_platform::paths::resolve(tool).ok())
             .ok_or(PackageError::NoTool("Node"))?;
         // `<npm>/bin/npm-cli.js`; Homebrew keeps npm outside Node's folder.
         let npm_dir = cli
@@ -973,8 +987,13 @@ impl Job<'_> {
     /// The file at `rel` in the build exists and stays inside the build, so
     /// a manifest can't point the server's command anywhere else.
     async fn inside_work(&self, rel: &Path) -> Result<(), PackageError> {
-        let work = tokio::fs::canonicalize(self.work).await?;
-        let found = tokio::fs::canonicalize(self.work.join(rel)).await.ok();
+        let work = tokio::fs::canonicalize(self.work)
+            .await
+            .map(zwiim_platform::paths::plain)?;
+        let found = tokio::fs::canonicalize(self.work.join(rel))
+            .await
+            .map(zwiim_platform::paths::plain)
+            .ok();
         match found {
             Some(path) if path.starts_with(&work) && path.is_file() => Ok(()),
             _ => Err(PackageError::Mismatch(format!(

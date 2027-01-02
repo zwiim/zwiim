@@ -208,10 +208,10 @@ pub fn read_log_file_core(name: &str, max_bytes: Option<usize>) -> Result<String
 
     // Defense in depth: the resolved file's parent must be the logs dir itself,
     // so even a symlink planted under the dir can't redirect the read outside.
-    let canonical_dir = std::fs::canonicalize(&dir).map_err(|e| {
+    let canonical_dir = zwiim_platform::paths::resolve(&dir).map_err(|e| {
         AppCommandError::io_error("Log directory unavailable").with_detail(e.to_string())
     })?;
-    let canonical_file = std::fs::canonicalize(&path)
+    let canonical_file = zwiim_platform::paths::resolve(&path)
         .map_err(|e| AppCommandError::not_found("Log file not found").with_detail(e.to_string()))?;
     if canonical_file.parent() != Some(canonical_dir.as_path()) {
         return Err(AppCommandError::invalid_input(

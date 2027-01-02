@@ -46,12 +46,7 @@ pub fn write(data_dir: &Path, info: &LocalHostInfo) -> io::Result<()> {
     std::fs::create_dir_all(data_dir)?;
     let json = serde_json::to_vec_pretty(info)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    let target = path(data_dir);
-    let tmp = target.with_extension("json.tmp");
-    // A leftover temp file may carry other permissions; start fresh.
-    let _ = std::fs::remove_file(&tmp);
-    crate::identity::device::write_private(&tmp, &json)?;
-    std::fs::rename(&tmp, &target)
+    zwiim_platform::files::write_private(&path(data_dir), &json)
 }
 
 #[cfg(test)]

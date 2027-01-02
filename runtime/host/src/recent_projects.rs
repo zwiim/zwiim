@@ -66,7 +66,7 @@ pub fn scan(sources: &Sources, worktrees: &Path) -> Vec<RecentProject> {
         seen.extend(codex(dir).into_iter().map(|(p, t)| (p, t, "codex")));
     }
 
-    let home = dirs::home_dir();
+    let home = zwiim_platform::paths::home();
     let mut by_path: HashMap<PathBuf, (SystemTime, Vec<&'static str>)> = HashMap::new();
     for (path, at, agent) in seen {
         let entry = by_path.entry(path).or_insert((at, Vec::new()));
@@ -80,8 +80,10 @@ pub fn scan(sources: &Sources, worktrees: &Path) -> Vec<RecentProject> {
         .filter(|(path, _)| {
             path.is_absolute()
                 && path.is_dir()
-                && !path.starts_with(worktrees)
-                && home.as_deref() != Some(path.as_path())
+                && !zwiim_platform::paths::contains(worktrees, path)
+                && !home
+                    .as_deref()
+                    .is_some_and(|home| zwiim_platform::paths::same(home, path))
         })
         .map(|(path, (at, mut agents))| {
             agents.sort_unstable();

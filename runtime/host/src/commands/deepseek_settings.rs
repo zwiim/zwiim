@@ -602,7 +602,7 @@ fn resolve_write_target(path: &Path) -> Result<PathBuf, std::io::Error> {
         }
     }
 
-    if let Ok(resolved) = fs::canonicalize(path) {
+    if let Ok(resolved) = zwiim_platform::paths::resolve(path) {
         return Ok(resolved);
     }
     // The OS gives up around 32–40 hops; a settings document behind more than a
@@ -623,7 +623,7 @@ fn resolve_write_target(path: &Path) -> Result<PathBuf, std::io::Error> {
                 .unwrap_or(link)
         };
         // The target may itself exist (only the last hop was dangling).
-        if let Ok(resolved) = fs::canonicalize(&current) {
+        if let Ok(resolved) = zwiim_platform::paths::resolve(&current) {
             return Ok(resolved);
         }
     }

@@ -1351,7 +1351,7 @@ mod tests {
     #[tokio::test]
     async fn falls_back_to_default_cwd_when_request_omits_cwd() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let canonical = dir.path().canonicalize().expect("canonicalize");
+        let canonical = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize");
         let runtime = TerminalRuntime::with_base_env(BTreeMap::new())
             .with_default_cwd(Some(dir.path().to_path_buf()));
 
@@ -1372,7 +1372,7 @@ mod tests {
     async fn request_cwd_overrides_default_cwd() {
         let default_dir = tempfile::tempdir().expect("default dir");
         let request_dir = tempfile::tempdir().expect("request dir");
-        let request_canonical = request_dir.path().canonicalize().expect("canonicalize");
+        let request_canonical = zwiim_platform::paths::resolve(request_dir.path()).expect("canonicalize");
         let runtime = TerminalRuntime::with_base_env(BTreeMap::new())
             .with_default_cwd(Some(default_dir.path().to_path_buf()));
 
@@ -1466,7 +1466,7 @@ mod tests {
     #[tokio::test]
     async fn shell_wrapped_command_respects_cwd() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let canonical = dir.path().canonicalize().expect("canonicalize");
+        let canonical = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize");
         let runtime = TerminalRuntime::with_base_env(BTreeMap::new())
             .with_default_cwd(Some(dir.path().to_path_buf()));
 

@@ -70,7 +70,7 @@ pub struct LinkOpResult {
 // ─── Paths ──────────────────────────────────────────────────────────────
 
 fn home_dir_or_default() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    zwiim_platform::paths::home().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub(crate) fn central_experts_dir() -> PathBuf {
@@ -183,7 +183,7 @@ fn paths_equivalent(a: &Path, b: &Path) -> bool {
 /// Returns `None` if the path does not exist or cannot be resolved (e.g.
 /// dangling link).
 fn resolve_real_path(path: &Path) -> Option<PathBuf> {
-    fs::canonicalize(path).ok()
+    zwiim_platform::paths::resolve(path).ok()
 }
 
 pub(crate) fn classify_link(link_path: &Path, expected_target: &Path) -> ExpertLinkState {

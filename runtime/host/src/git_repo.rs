@@ -44,9 +44,7 @@ pub fn is_git_repo(path: &Path) -> bool {
 /// non-bare repo that shared dir is `<main working tree>/.git`, so its parent is
 /// the answer.
 ///
-/// The result is de-verbatimed ([`crate::paths::simplify_verbatim_path`]): it is
-/// compared against, and stored as, ordinary user-facing paths, never fed back
-/// into a jail check.
+/// The result is as [`zwiim_platform::paths::resolve`] spells it.
 pub fn main_worktree_root(path: &Path) -> Option<PathBuf> {
     let dot_git = path.join(".git");
     // A normal repo keeps a `.git` DIRECTORY; only a link has a file.
@@ -66,7 +64,7 @@ pub fn main_worktree_root(path: &Path) -> Option<PathBuf> {
     } else {
         path.join(private)
     };
-    let private = fs::canonicalize(&private).ok()?;
+    let private = zwiim_platform::paths::resolve(&private).ok()?;
 
     let commondir = fs::read_to_string(private.join("commondir")).ok()?;
     let commondir = commondir.trim();
@@ -79,7 +77,7 @@ pub fn main_worktree_root(path: &Path) -> Option<PathBuf> {
     } else {
         private.join(common)
     };
-    let common = fs::canonicalize(&common).ok()?;
+    let common = zwiim_platform::paths::resolve(&common).ok()?;
 
     // Only a non-bare repo keeps its shared git dir at `<root>/.git`. A bare
     // repo's is the repository directory itself, and it has no working tree to
@@ -87,7 +85,7 @@ pub fn main_worktree_root(path: &Path) -> Option<PathBuf> {
     if common.file_name()? != OsStr::new(".git") {
         return None;
     }
-    Some(crate::paths::simplify_verbatim_path(common.parent()?))
+    Some(common.parent()?.to_path_buf())
 }
 
 /// Preflight guard for git commands. Short-circuits with a typed error code
@@ -152,7 +150,7 @@ pub(crate) fn fixture_linked_worktree(root: &Path) -> (PathBuf, PathBuf) {
 
     let worktree = root.join("wt");
     fs::create_dir_all(&worktree).expect("worktree dir");
-    let private_canon = fs::canonicalize(&private).expect("canon private");
+    let private_canon = zwiim_platform::paths::resolve(&private).expect("canon private");
     fs::write(
         worktree.join(".git"),
         format!("gitdir: {}\n", private_canon.display()),
@@ -160,8 +158,8 @@ pub(crate) fn fixture_linked_worktree(root: &Path) -> (PathBuf, PathBuf) {
     .expect("gitdir pointer");
 
     (
-        crate::paths::simplify_verbatim_path(&fs::canonicalize(&main).expect("canon main")),
-        crate::paths::simplify_verbatim_path(&fs::canonicalize(&worktree).expect("canon worktree")),
+        zwiim_platform::paths::resolve(&main).expect("canon main"),
+        zwiim_platform::paths::resolve(&worktree).expect("canon worktree"),
     )
 }
 
@@ -172,7 +170,7 @@ mod tests {
     #[test]
     fn main_worktree_root_resolves_a_linked_worktree() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         let (main, worktree) = fixture_linked_worktree(&root);
 
         assert_eq!(main_worktree_root(&worktree), Some(main));
@@ -181,7 +179,7 @@ mod tests {
     #[test]
     fn main_worktree_root_is_none_for_a_normal_repo() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         std::fs::create_dir_all(root.join(".git")).expect("create .git dir");
 
         assert_eq!(main_worktree_root(&root), None);
@@ -190,7 +188,7 @@ mod tests {
     #[test]
     fn main_worktree_root_is_none_without_a_repo() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
 
         assert_eq!(main_worktree_root(&root), None);
     }
@@ -201,11 +199,11 @@ mod tests {
     #[test]
     fn main_worktree_root_is_none_for_a_submodule() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
 
         let module_git = root.join("super/.git/modules/sub");
         std::fs::create_dir_all(module_git.join("objects")).expect("module objects");
-        let module_git = std::fs::canonicalize(&module_git).expect("canon module git");
+        let module_git = zwiim_platform::paths::resolve(&module_git).expect("canon module git");
 
         let submodule = root.join("sub");
         std::fs::create_dir_all(&submodule).expect("submodule dir");
@@ -223,7 +221,7 @@ mod tests {
     #[test]
     fn main_worktree_root_is_none_for_a_bare_repo_worktree() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
 
         let common = root.join("repo.git");
         std::fs::create_dir_all(common.join("refs/heads")).expect("common refs");
@@ -233,7 +231,7 @@ mod tests {
 
         let worktree = root.join("wt");
         std::fs::create_dir_all(&worktree).expect("worktree dir");
-        let private_canon = std::fs::canonicalize(&private).expect("canon private");
+        let private_canon = zwiim_platform::paths::resolve(&private).expect("canon private");
         std::fs::write(
             worktree.join(".git"),
             format!("gitdir: {}\n", private_canon.display()),
@@ -248,7 +246,7 @@ mod tests {
     #[test]
     fn main_worktree_root_accepts_a_relative_gitdir_pointer() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let root = std::fs::canonicalize(dir.path()).expect("canonicalize root");
+        let root = zwiim_platform::paths::resolve(dir.path()).expect("canonicalize root");
         let (main, worktree) = fixture_linked_worktree(&root);
         std::fs::write(worktree.join(".git"), "gitdir: ../main/.git/worktrees/wt\n")
             .expect("relative gitdir pointer");
