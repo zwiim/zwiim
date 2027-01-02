@@ -89,8 +89,6 @@ impl WebEventBroadcaster {
 /// in tests that don't observe events.
 #[derive(Clone)]
 pub enum EventEmitter {
-    #[cfg(feature = "tauri-runtime")]
-    Tauri(tauri::AppHandle),
     /// Standalone server runtime. Carries the broadcaster (transport-bound
     /// JSON delivery to WS clients on non-ACP channels) and the internal
     /// bus (typed envelope delivery to in-process subscribers).
@@ -119,12 +117,6 @@ impl EventEmitter {
     /// treats this as "no in-process consumers wired".
     pub fn acp_event_bus(&self) -> Option<Arc<InternalEventBus>> {
         match self {
-            #[cfg(feature = "tauri-runtime")]
-            EventEmitter::Tauri(app) => {
-                use tauri::Manager;
-                app.try_state::<Arc<InternalEventBus>>()
-                    .map(|s| Arc::clone(&s))
-            }
             EventEmitter::WebOnly { bus, .. } => Some(Arc::clone(bus)),
             EventEmitter::Noop => None,
         }
@@ -411,20 +403,6 @@ pub const TOKEN_USAGE_SYNC_PROGRESS_EVENT: &str = "token-usage-sync://progress";
 /// the shared `Arc<Value>` to both the Tauri webview and the web broadcaster.
 pub fn emit_event(emitter: &EventEmitter, event: &str, payload: impl Serialize) {
     match emitter {
-        #[cfg(feature = "tauri-runtime")]
-        EventEmitter::Tauri(app) => {
-            use tauri::{Emitter, Manager};
-            let Ok(value) = serde_json::to_value(&payload) else {
-                return;
-            };
-            let shared = Arc::new(value);
-            // `&Value` is Copy, so Tauri's `Clone` bound is satisfied without
-            // copying the payload — Tauri serializes through the reference.
-            let _ = app.emit(event, shared.as_ref());
-            if let Some(web) = app.try_state::<Arc<WebEventBroadcaster>>() {
-                web.send_value(event, shared);
-            }
-        }
         EventEmitter::WebOnly { broadcaster, .. } => {
             let _ = broadcaster.send(event, &payload);
         }
@@ -553,21 +531,6 @@ fn deliver(
     // no JSON parse on the receiver side. Plus surface ring-buffer pressure
     // and bus emit-rate via metrics so operators can see when things drift.
     match emitter {
-        #[cfg(feature = "tauri-runtime")]
-        EventEmitter::Tauri(app) => {
-            use tauri::{Emitter, Manager};
-            // Tauri webview listener is the desktop frontend's only ACP path
-            // (it subscribes via `app.listen`, not the WS attach protocol).
-            let _ = app.emit("acp://event", envelope_arc.as_ref());
-            if let Some(bus) = app.try_state::<Arc<InternalEventBus>>() {
-                bus.send(Arc::clone(&envelope_arc));
-                if evicted > 0 {
-                    bus.metrics()
-                        .ring_buffer_evict_count
-                        .fetch_add(evicted as u64, Ordering::Relaxed);
-                }
-            }
-        }
         EventEmitter::WebOnly { bus, .. } => {
             bus.send(Arc::clone(&envelope_arc));
             if evicted > 0 {

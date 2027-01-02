@@ -17,9 +17,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{oneshot, watch};
+use zwiim_platform::process::Tree;
 
 use super::error::{classify_gh, GitErrorCode};
-use super::run::{self, GroupKill, GITHUB_READ};
+use super::run::{self, GITHUB_READ};
 
 /// How long a sign-in may wait for the user to enter the code.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -260,15 +261,14 @@ impl GithubSignIn {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
+        Tree::prepare(cmd.as_std_mut());
         let child = crate::process::spawn_retrying_exec_busy(|| cmd.spawn())
             .await
             .map_err(|e| {
                 tracing::warn!("[github-auth] gh did not start: {e}");
                 NOT_STARTED
             })?;
-        let group = GroupKill::new(child.id());
+        let tree = Tree::of(child.id());
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (prompt_tx, prompt_rx) = watch::channel(false);
         let generation = {
@@ -290,7 +290,7 @@ impl GithubSignIn {
             program: program.to_path_buf(),
             cwd: cwd.to_string(),
         };
-        tokio::spawn(run.drive(child, group, cancel_rx, prompt_tx, self.timeout));
+        tokio::spawn(run.drive(child, tree, cancel_rx, prompt_tx, self.timeout));
         Ok((generation, prompt_rx))
     }
 }
@@ -315,7 +315,7 @@ impl Run {
     async fn drive(
         self,
         mut child: tokio::process::Child,
-        group: GroupKill,
+        tree: Tree,
         mut cancel: oneshot::Receiver<()>,
         prompt: watch::Sender<bool>,
         timeout: Duration,
@@ -341,9 +341,9 @@ impl Run {
             }
         };
         match end {
-            End::Exited(true) => group.disarm(),
+            End::Exited(true) => tree.release(),
             _ => {
-                drop(group);
+                drop(tree);
                 let _ = child.start_kill();
             }
         }

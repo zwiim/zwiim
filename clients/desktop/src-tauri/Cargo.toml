@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# What differs between macOS, Linux and Windows, shared with the Host.
+zwiim-platform = { path = "../../../runtime/platform" }
 # Desktop self-update from signed GitHub Releases (see src/update.rs).
 tauri-plugin-updater = "2"
 # Notifications when an agent finishes (see src/notify.rs).

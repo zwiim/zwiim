@@ -1,9 +1,8 @@
 # Zwiim Host Runtime — headless core.
 #
 # Upstream-derived infrastructure (see NOTICE), built
-# headless: the `tauri-runtime` / desktop features are intentionally absent so
-# no Tauri/WebKit/desktop code compiles. All identifiers, keys and strings use
-# Zwiim naming.
+# headless: no Tauri, WebKit or desktop code. All identifiers, keys and strings
+# use Zwiim naming.
 [package]
 name = "zwiim-host"
 version = "0.2.7"
@@ -22,20 +21,10 @@ name = "zwiim_host"
 crate-type = ["rlib"]
 
 [features]
-# Headless build has no default features. `tauri-runtime` and the browser
-# desktop surface are deliberately unavailable in this crate.
 default = []
 # Exposes test scaffolding (`AppState::new_for_test`, etc.) to integration
 # tests. Uncompiled in release builds.
 test-utils = []
-
-[lints.rust]
-# Upstream code still carries `tauri-runtime` and browser cfg blocks. They
-# never compile here; declaring the values keeps them from flooding the build
-# with `unexpected cfg` warnings.
-unexpected_cfgs = { level = "warn", check-cfg = [
-  'cfg(feature, values("tauri-runtime", "browser-child", "browser-smoke"))',
-] }
 
 [[bin]]
 name = "zwiim-host"
@@ -135,6 +124,8 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 # Cloud connector (`cloud`): the wire contract only, and TLS trust for a
 # Cloud behind a private CA.
 zwiim-cloud = { path = "../cloud", default-features = false }
+# What differs between macOS, Linux and Windows.
+zwiim-platform = { path = "../platform" }
 native-tls = "0.2"
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io", "rt"] }

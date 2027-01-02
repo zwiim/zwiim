@@ -217,9 +217,6 @@ pub async fn create_file_tree_entry(
 /// loop is the authoritative boundary; the route's `DefaultBodyLimit` (this
 /// value + 64 KiB of multipart overhead, see `router.rs`) rejects grossly
 /// oversized bodies before they stream.
-///
-/// Mirrored by `UPLOAD_MAX_BYTES` in `commands/remote_proxy.rs` and
-/// `src/lib/api.ts` — keep the three in lockstep.
 pub const UPLOAD_MAX_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Env-controlled cap on the *total* bytes resident under
@@ -925,9 +922,7 @@ async fn stream_and_finalize(
                 })? {
                     let new_total = written.saturating_add(chunk.len() as u64);
                     if new_total > UPLOAD_MAX_BYTES {
-                        // Symmetric with the proxy's pre/post-decode caps
-                        // in `commands/remote_proxy.rs`: any of the three
-                        // layers can fire first depending on how the
+                        // Any layer can fire first depending on how the
                         // request reached us (web direct, Tauri-proxied,
                         // or local path read), and they all surface as
                         // the same i18n key so the toast text in the UI

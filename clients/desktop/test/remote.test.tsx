@@ -798,7 +798,8 @@ describe("devices", () => {
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
     await screen.findAllByText("repo-w-local");
-    fireEvent.click(openMenu().getByText("Sign in"));
+    // Offered once the app knows nobody is signed in.
+    fireEvent.click(await openMenu().findByText("Sign in"));
     const enrolls = () => env.local.calls.filter((c) => c.op === "cloud.enroll").map((c) => c.params);
     await waitFor(() => expect(enrolls()).toEqual([{ cloud_url: env.cloud.origin, enrollment_token: "enroll-1" }]));
     await new Promise((r) => setTimeout(r, 50));
@@ -821,7 +822,8 @@ describe("devices", () => {
     vi.stubGlobal("WebSocket", env.cloud.WebSocket);
     mount(env);
     await screen.findAllByText("repo-w-local");
-    fireEvent.click(openMenu().getByText("Sign in"));
+    // Offered once the app knows nobody is signed in.
+    fireEvent.click(await openMenu().findByText("Sign in"));
     await waitFor(() => expect(env.local.calls.some((c) => c.op === "cloud.status")).toBe(true));
     await new Promise((r) => setTimeout(r, 50));
     expect(env.local.calls.filter((c) => c.op === "cloud.enroll")).toEqual([]);

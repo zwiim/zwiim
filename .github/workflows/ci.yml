@@ -110,7 +110,9 @@ jobs:
       - name: rustfmt (Zwiim-owned files)
         run: grep -v '^#' .github/rustfmt-owned.txt | xargs rustfmt --edition 2021 --check
       - name: clippy
-        run: cargo clippy -p zwiim-host -p zwiim-cloud -p zwiim-desktop --all-targets -- -D clippy::correctness -D clippy::suspicious
+        run: cargo clippy -p zwiim-platform -p zwiim-host -p zwiim-cloud -p zwiim-desktop --all-targets -- -D clippy::correctness -D clippy::suspicious
+      - name: Platform layer
+        run: cargo test -p zwiim-platform
       - name: Automation reason-code docs are current
         run: node scripts/automation-docs.mjs
       - name: Host unit + protocol + compatibility + update tests
@@ -172,7 +174,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build --workspace clients/desktop
+      - name: Platform layer
+        run: cargo test -p zwiim-platform
       - name: Host
+        if: ${{ !cancelled() }}
         run: node scripts/ci/cargo-tests.mjs "$KNOWN_FAILURES" -p zwiim-host --lib --test '*'
       - name: Cloud
         if: ${{ !cancelled() }}

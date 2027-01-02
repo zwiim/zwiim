@@ -39,7 +39,7 @@ use super::sites::{self, Actor, Verdict};
 use super::snapshot::{self, Snapshot};
 use super::store::{self, TabOwner, TabRecord};
 use super::ui::{self, UiAnswer, UiKind, UiRequest};
-use crate::acp::scratch_dir::{probe_pid, PidState};
+use zwiim_platform::process;
 
 const EVENT_BUFFER: usize = 256;
 
@@ -4450,7 +4450,7 @@ fn window_alive(dir: &std::path::Path) -> bool {
     else {
         return false;
     };
-    probe_pid(pid) != PidState::Dead
+    process::state(pid) != process::State::Gone
 }
 
 /// Load `url` in the tab of `session` without waiting for the server: a

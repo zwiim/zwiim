@@ -8,9 +8,6 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::path::Path;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 /// How long to keep retrying a spawn the kernel refuses with `ETXTBSY`.
 /// Generous on purpose: the window it covers is another thread's fork→exec gap,
 /// which is microseconds wide when idle but can stretch on a loaded machine.
@@ -19,11 +16,7 @@ const EXEC_BUSY_RETRY_BUDGET: Duration = Duration::from_secs(1);
 const EXEC_BUSY_MAX_BACKOFF: Duration = Duration::from_millis(25);
 
 pub fn configure_std_command(command: &mut Command) -> &mut Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    zwiim_platform::process::hide_window(command);
     set_utf8_env(command);
     command
 }
@@ -40,10 +33,7 @@ where
 pub fn configure_tokio_command(
     command: &mut tokio::process::Command,
 ) -> &mut tokio::process::Command {
-    #[cfg(windows)]
-    {
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    zwiim_platform::process::hide_window(command.as_std_mut());
     set_utf8_env(command);
     command
 }

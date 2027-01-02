@@ -3917,7 +3917,9 @@ mod tests {
             .unwrap()
             .set_modified(now - Duration::from_secs(600))
             .unwrap();
-        ws.epoch = Some(now);
+        // Well clear of `now`: Windows stamps files with a coarser clock, so a
+        // write made right after `now` can carry an earlier time.
+        ws.epoch = Some(now - Duration::from_secs(60));
 
         tick_now(&mut ws, &ledger);
         assert!(drain_usage(&mut ws).is_empty());

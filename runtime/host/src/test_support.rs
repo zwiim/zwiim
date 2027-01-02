@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::acp::scratch_dir::{probe_pid, PidState};
+use zwiim_platform::process;
 
 /// Let the script at `path` be run. Windows has no such permission: Git runs
 /// its hooks and helpers there by their `#!` line, and nothing else does.
@@ -31,7 +31,7 @@ pub(crate) fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) {
 
 /// Whether process `pid` still exists.
 pub(crate) fn process_exists(pid: u32) -> bool {
-    probe_pid(pid) == PidState::Alive
+    process::state(pid) == process::State::Running
 }
 
 /// Ask process `pid`, which the test started, to end; on Windows, end it.

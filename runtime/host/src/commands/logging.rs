@@ -10,12 +10,8 @@
 
 use sea_orm::DatabaseConnection;
 use serde::Serialize;
-#[cfg(feature = "tauri-runtime")]
-use tauri::State;
 
 use crate::app_error::AppCommandError;
-#[cfg(feature = "tauri-runtime")]
-use crate::db::AppDatabase;
 use crate::db::service::app_metadata_service;
 use crate::logging::hub::{level_rank, log_hub, LogRecord};
 use crate::logging::{
@@ -255,47 +251,6 @@ pub fn read_log_file_core(name: &str, max_bytes: Option<usize>) -> Result<String
 // ---------------------------------------------------------------------------
 // Tauri command wrappers (desktop only)
 // ---------------------------------------------------------------------------
-
-#[cfg(feature = "tauri-runtime")]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
-pub async fn get_log_settings(
-    db: State<'_, AppDatabase>,
-) -> Result<LogSettingsView, AppCommandError> {
-    get_log_settings_core(&db.conn).await
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
-pub async fn set_log_settings(
-    settings: LogSettings,
-    db: State<'_, AppDatabase>,
-    app: tauri::AppHandle,
-) -> Result<LogSettings, AppCommandError> {
-    let emitter = EventEmitter::Tauri(app);
-    set_log_settings_core(&db.conn, settings, &emitter).await
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
-pub async fn get_recent_logs(
-    limit: usize,
-    min_level: Option<LogLevel>,
-    search: Option<String>,
-) -> Result<Vec<LogRecord>, AppCommandError> {
-    Ok(get_recent_logs_core(limit, min_level, search.as_deref()))
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
-pub async fn list_log_files() -> Result<Vec<LogFileInfo>, AppCommandError> {
-    Ok(list_log_files_core())
-}
-
-#[cfg(feature = "tauri-runtime")]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
-pub async fn open_logs_dir() -> Result<String, AppCommandError> {
-    open_logs_dir_core()
-}
 
 #[cfg(test)]
 mod tests {

@@ -111,9 +111,9 @@ real dependency.
 |---|---|---|---|
 | A1 (done) | Compile everywhere: the three lines, the icon, power helper on macOS only, `.gitattributes` | none | BCN-01, CMP-01, CORE-01, DSK-01, 03, REL-17, 26 |
 | A2 (done) | Tests compile everywhere, through `runtime/host/src/test_support.rs`. The fake program that replaces `/bin/sh` scripts comes with the first module that needs it on Windows; A3 shows which tests those are | A1 | CMP-02, 03, CORE-35, FGT-45, BCN-41, AGT-52 |
-| A3 | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
-| A4 | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
-| A5 | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
+| A3 (done) | CI on three systems. Tests known to fail off macOS are listed with a reason, not skipped silently | A2 | REL-25, DSK-61 |
+| A4 (done) | Remove dead `tauri-runtime` code | none | FGT-46, CORE-37, AGT-50, BCN-40 |
+| A5 (started: `process`) | The platform crate. macOS code moves first, one module per commit, tests before the move | A3 | table above |
 | A6 | Capability registry, Host OS in `host.hello` | A5 | BCN-32 to 35, REL-01 |
 | A7 | The CI check with its frozen allowlist | A5 | |
 
@@ -126,7 +126,7 @@ real dependency.
 | B3 | Host lifecycle: start, stop, supervise, login start, single instance | B1 | CORE-02, 03, 04, 15; DSK-07, 09, 11 to 14 | The supervisor must leave the install folder |
 | B4 | Companion endpoint | A5 | AGT-16 to 18 | Access limited to the current user |
 | B5 | Terminal and shells | A5 | FGT-03 to 12 | Exit detection with ConPTY; scripts on Windows |
-| B6 | Files, watcher, Git, worktrees | B1 | FGT-13 to 39 | Linux watch limit; locked files on Windows |
+| B6 | Files, watcher, Git, worktrees | B1 | FGT-13 to 39; RUN-01, 03 | Linux watch limit; locked files on Windows |
 | B7 | Agents | B1, B5 | AGT-01 to 08, 22, 23, 31 to 41 | Managed install on Windows; Codex with an API key |
 | B8 | Agent instructions | A6 | AGT-25 to 27 | Screen capture on Wayland needs a Host tool |
 | B9 | Browser | A5 | BCN-02 to 19 | Windows launcher; Chrome's sandbox on Ubuntu |

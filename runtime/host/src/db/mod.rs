@@ -32,11 +32,7 @@ pub fn startup_migration() -> Option<&'static schema_guard::MigrationOutcome> {
 }
 
 pub(crate) fn database_file_name() -> &'static str {
-    if cfg!(all(debug_assertions, feature = "tauri-runtime")) {
-        "zwiim-dev.db"
-    } else {
-        "zwiim.db"
-    }
+    "zwiim.db"
 }
 
 pub async fn init_database(

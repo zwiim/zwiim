@@ -405,7 +405,7 @@ fn sweep_dead_staging(staging_root: &Path) {
         // that number: this runs before this process stages anything, and
         // migration runs once per process.
         if pid != ours
-            && crate::acp::scratch_dir::probe_pid(pid) != crate::acp::scratch_dir::PidState::Dead
+            && zwiim_platform::process::state(pid) != zwiim_platform::process::State::Gone
         {
             continue;
         }
@@ -1337,8 +1337,8 @@ mod tests {
         // stops holding that pid: "the survivor was deleted" reads as a bug in
         // the sweep, which would be the wrong place to look.
         assert_ne!(
-            crate::acp::scratch_dir::probe_pid(LIVE_PID),
-            crate::acp::scratch_dir::PidState::Dead,
+            zwiim_platform::process::state(LIVE_PID),
+            zwiim_platform::process::State::Gone,
             "pid {LIVE_PID} must not probe as dead, or this test proves nothing"
         );
 

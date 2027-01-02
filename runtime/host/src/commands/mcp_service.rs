@@ -25,7 +25,7 @@
 
 // Only the Tauri command signatures (and the tests) name `Arc` directly; the
 // `_core` helpers take plain references so both transports can share them.
-#[cfg(any(test, feature = "tauri-runtime"))]
+#[cfg(test)]
 use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
@@ -357,37 +357,14 @@ pub async fn start_zwiim_mcp_service_core() -> Result<(), AppCommandError> {
 
 // -------- Tauri commands -----------------------------------------------------
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_zwiim_mcp_service_status(
-    #[cfg(feature = "tauri-runtime")] broker: tauri::State<'_, Arc<DelegationBroker>>,
-    #[cfg(feature = "tauri-runtime")] tokens: tauri::State<'_, Arc<TokenRegistry>>,
-    #[cfg(feature = "tauri-runtime")] feedback: tauri::State<'_, FeedbackRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] question: tauri::State<'_, QuestionRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] session_info: tauri::State<'_, SessionInfoRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] authoring: tauri::State<'_, ChatAuthoringRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] browser: tauri::State<'_, BrowserToolsRuntimeConfig>,
 ) -> Result<ZwiimMcpServiceStatus, AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        Ok(zwiim_mcp_service_status_core(ZwiimMcpStatusSources {
-            broker: broker.inner(),
-            tokens: tokens.inner(),
-            feedback: feedback.inner(),
-            question: question.inner(),
-            session_info: session_info.inner(),
-            authoring: authoring.inner(),
-            browser: browser.inner(),
-        })
-        .await)
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         // Server mode reaches this via the web handler, not this command.
         Err(AppCommandError::configuration_invalid("tauri-only command"))
     }
 }
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn start_zwiim_mcp_service() -> Result<(), AppCommandError> {
     start_zwiim_mcp_service_core().await
 }
@@ -396,41 +373,10 @@ pub async fn start_zwiim_mcp_service() -> Result<(), AppCommandError> {
 // Tauri injects managed state positionally, so these cannot be bundled the way
 // `ZwiimMcpToolGroupTargets` bundles them for the `_core` helper below.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn set_zwiim_mcp_tool_group(
-    #[cfg(feature = "tauri-runtime")] app: tauri::AppHandle,
-    #[cfg(feature = "tauri-runtime")] db: tauri::State<'_, crate::db::AppDatabase>,
-    #[cfg(feature = "tauri-runtime")] broker: tauri::State<'_, Arc<DelegationBroker>>,
-    #[cfg(feature = "tauri-runtime")] feedback: tauri::State<'_, FeedbackRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] question: tauri::State<'_, QuestionRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] session_info: tauri::State<'_, SessionInfoRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] authoring: tauri::State<'_, ChatAuthoringRuntimeConfig>,
-    #[cfg(feature = "tauri-runtime")] browser: tauri::State<'_, BrowserToolsRuntimeConfig>,
     key: String,
     enabled: bool,
 ) -> Result<(), AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        // `app.emit` fans out to every window, so the settings window's own
-        // switch for this group converges with the one just flipped here.
-        let emitter = EventEmitter::Tauri(app);
-        set_zwiim_mcp_tool_group_core(
-            &db.conn,
-            ZwiimMcpToolGroupTargets {
-                broker: broker.inner(),
-                feedback: feedback.inner(),
-                question: question.inner(),
-                session_info: session_info.inner(),
-                authoring: authoring.inner(),
-                browser: browser.inner(),
-            },
-            &emitter,
-            &key,
-            enabled,
-        )
-        .await
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         let _ = (key, enabled);
         Err(AppCommandError::configuration_invalid("tauri-only command"))

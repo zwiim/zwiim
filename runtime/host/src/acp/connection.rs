@@ -5769,8 +5769,7 @@ async fn companion_feature_flags(
         taskboard: authoring.work_tasks_enabled,
         // The Host browser's tabs (design 10.2).
         browser: injection.browser.is_enabled().await,
-        browser_eval: cfg!(feature = "tauri-runtime")
-            && injection.browser.is_eval_enabled().await,
+        browser_eval: false,
         // The Git Harness runs git and gh on the user's machine, outside an
         // agent's own sandbox, so `agent` withholds it for the same reason it
         // withholds delegation.

@@ -399,33 +399,16 @@ pub async fn set_session_info_settings_core(
 
 // -------- Tauri commands -----------------------------------------------------
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn get_session_info_settings(
-    #[cfg(feature = "tauri-runtime")] db: tauri::State<'_, crate::db::AppDatabase>,
 ) -> Result<SessionInfoSettings, AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        Ok(load_session_info_settings(&db.conn).await)
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         Err(AppCommandError::configuration_invalid("tauri-only command"))
     }
 }
 
-#[cfg_attr(feature = "tauri-runtime", tauri::command)]
 pub async fn set_session_info_settings(
-    #[cfg(feature = "tauri-runtime")] app: tauri::AppHandle,
-    #[cfg(feature = "tauri-runtime")] db: tauri::State<'_, crate::db::AppDatabase>,
-    #[cfg(feature = "tauri-runtime")] config: tauri::State<'_, SessionInfoRuntimeConfig>,
     settings: SessionInfoSettings,
 ) -> Result<SessionInfoSettings, AppCommandError> {
-    #[cfg(feature = "tauri-runtime")]
-    {
-        let emitter = EventEmitter::Tauri(app);
-        set_session_info_settings_core(&db.conn, &config, &emitter, settings).await
-    }
-    #[cfg(not(feature = "tauri-runtime"))]
     {
         let _ = settings;
         Err(AppCommandError::configuration_invalid("tauri-only command"))

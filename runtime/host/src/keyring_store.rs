@@ -18,35 +18,8 @@ fn secret_key(name: &str) -> String {
 
 // ── Tauri mode: OS keyring ──
 
-#[cfg(feature = "tauri-runtime")]
-pub fn set_token(account_id: &str, token: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &token_key(account_id))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    entry
-        .set_password(token)
-        .map_err(|e| format!("keyring set error: {e}"))
-}
-
-#[cfg(feature = "tauri-runtime")]
-pub fn get_token(account_id: &str) -> Option<String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &token_key(account_id)).ok()?;
-    entry.get_password().ok()
-}
-
-#[cfg(feature = "tauri-runtime")]
-pub fn delete_token(account_id: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &token_key(account_id))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("keyring delete error: {e}")),
-    }
-}
-
 // ── Host: OS keychain, or the file store a headless Host opts into ──
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn tokens_file_path() -> std::path::PathBuf {
     tokens_file_path_for(std::env::var("ZWIIM_DATA_DIR").ok().as_deref())
 }
@@ -58,7 +31,6 @@ fn tokens_file_path() -> std::path::PathBuf {
 /// don't end up looking for `tokens.json` in the user's repo. Factored
 /// out so tests can exercise path resolution without poking at process
 /// env state.
-#[cfg(not(feature = "tauri-runtime"))]
 fn tokens_file_path_for(env_value: Option<&str>) -> std::path::PathBuf {
     let dir = env_value.map(std::path::PathBuf::from).unwrap_or_else(|| {
         dirs::data_dir()
@@ -68,7 +40,6 @@ fn tokens_file_path_for(env_value: Option<&str>) -> std::path::PathBuf {
     crate::git_credential::absolutize(&dir).join("tokens.json")
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn read_tokens() -> std::collections::HashMap<String, String> {
     read_tokens_at(&tokens_file_path())
 }
@@ -80,7 +51,6 @@ fn read_tokens() -> std::collections::HashMap<String, String> {
 /// code path ever handles token bytes from a world-readable file it could have
 /// fixed. Best-effort: if chmod fails the read will usually fail too, and a
 /// read-only mount is not made worse by proceeding.
-#[cfg(not(feature = "tauri-runtime"))]
 fn read_tokens_at(path: &std::path::Path) -> std::collections::HashMap<String, String> {
     read_tokens_at_checked(path).unwrap_or_default()
 }
@@ -90,7 +60,6 @@ fn read_tokens_at(path: &std::path::Path) -> std::collections::HashMap<String, S
 /// entry" and "the file would not open" lead to opposite decisions on the way
 /// out — write nothing, versus refuse to write at all — and collapsing them
 /// turns a transient read failure into a permanent deletion.
-#[cfg(not(feature = "tauri-runtime"))]
 fn read_tokens_at_checked(
     path: &std::path::Path,
 ) -> Result<std::collections::HashMap<String, String>, String> {
@@ -119,7 +88,6 @@ fn read_tokens_at_checked(
     }
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn write_tokens(tokens: &std::collections::HashMap<String, String>) -> Result<(), String> {
     write_tokens_at(&tokens_file_path(), tokens)
 }
@@ -131,7 +99,6 @@ fn write_tokens(tokens: &std::collections::HashMap<String, String>) -> Result<()
 /// then atomically renamed over the store. The explicit `set_permissions`
 /// after creation pins the bits exactly even under an exotic umask (umask can
 /// only clear bits at open time; chmod is not masked).
-#[cfg(not(feature = "tauri-runtime"))]
 fn write_tokens_at(
     path: &std::path::Path,
     tokens: &std::collections::HashMap<String, String>,
@@ -187,30 +154,20 @@ fn write_tokens_at(
 /// Whether credentials live in the OS keychain. This is the choice the Host's
 /// own keys make: the keychain, unless `ZWIIM_HOST_KEY_STORE=file` opts a
 /// headless Host into `tokens.json`. Unit tests never touch the real keychain.
-#[cfg(not(feature = "tauri-runtime"))]
 fn uses_keychain() -> bool {
     let selected = std::env::var(crate::identity::host_keys::KEY_STORE_ENV).ok();
     !cfg!(test) && selected.as_deref().map(str::trim) != Some("file")
 }
 
 /// Whether secrets go to the plaintext `tokens.json` rather than the keychain.
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn uses_file_store() -> bool {
     !uses_keychain()
 }
 
-/// The desktop app always keeps secrets in the keychain.
-#[cfg(feature = "tauri-runtime")]
-pub fn uses_file_store() -> bool {
-    false
-}
-
-#[cfg(not(feature = "tauri-runtime"))]
 fn keychain_entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(SERVICE_NAME, key).map_err(|e| format!("keyring init error: {e}"))
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn keychain_get(key: &str) -> Result<Option<String>, String> {
     match keychain_entry(key)?.get_password() {
         Ok(value) => Ok(Some(value)),
@@ -219,14 +176,12 @@ fn keychain_get(key: &str) -> Result<Option<String>, String> {
     }
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn keychain_set(key: &str, value: &str) -> Result<(), String> {
     keychain_entry(key)?
         .set_password(value)
         .map_err(|e| format!("keyring set error: {e}"))
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn keychain_delete(key: &str) -> Result<(), String> {
     match keychain_entry(key)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -235,7 +190,6 @@ fn keychain_delete(key: &str) -> Result<(), String> {
 }
 
 /// Drop `key` from `tokens.json`, without creating the file when it has none.
-#[cfg(not(feature = "tauri-runtime"))]
 fn remove_from_file(key: &str) -> Result<(), String> {
     let path = tokens_file_path();
     let mut tokens = read_tokens_at_checked(&path)?;
@@ -248,7 +202,6 @@ fn remove_from_file(key: &str) -> Result<(), String> {
 /// The keychain first, then `tokens.json`: a credential stays readable until
 /// [`migrate_file_store`] has moved it, even if the keychain refuses it. A
 /// keychain failure is only reported when the file has no answer either.
-#[cfg(not(feature = "tauri-runtime"))]
 fn store_get(key: &str) -> Result<Option<String>, String> {
     let keychain = if uses_keychain() { keychain_get(key) } else { Ok(None) };
     if matches!(keychain, Ok(Some(_))) {
@@ -258,7 +211,6 @@ fn store_get(key: &str) -> Result<Option<String>, String> {
     from_file.map_or(keychain, |value| Ok(Some(value)))
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn store_set(key: &str, value: &str) -> Result<(), String> {
     if uses_keychain() {
         keychain_set(key, value)?;
@@ -269,7 +221,6 @@ fn store_set(key: &str, value: &str) -> Result<(), String> {
     write_tokens(&tokens)
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 fn store_delete(key: &str) -> Result<(), String> {
     if uses_keychain() {
         keychain_delete(key)?;
@@ -278,7 +229,6 @@ fn store_delete(key: &str) -> Result<(), String> {
 }
 
 /// Offer every entry to `put`; what it refuses stays behind.
-#[cfg(not(feature = "tauri-runtime"))]
 fn move_entries(
     tokens: std::collections::HashMap<String, String>,
     mut put: impl FnMut(&str, &str) -> Result<(), String>,
@@ -296,7 +246,6 @@ fn move_entries(
 }
 
 /// `tokens.json` after a move: gone once empty, so no credential file lingers.
-#[cfg(not(feature = "tauri-runtime"))]
 fn write_remaining(
     path: &std::path::Path,
     remaining: &std::collections::HashMap<String, String>,
@@ -314,7 +263,6 @@ fn write_remaining(
 /// Move what an older Host left in `tokens.json` into the keychain. An entry
 /// leaves the file only once the keychain reads it back, so a denied prompt
 /// loses nothing and the next start tries again.
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn migrate_file_store() {
     if !uses_keychain() {
         return;
@@ -337,17 +285,14 @@ pub fn migrate_file_store() {
     }
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn set_token(account_id: &str, token: &str) -> Result<(), String> {
     store_set(&token_key(account_id), token)
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn get_token(account_id: &str) -> Option<String> {
     store_get(&token_key(account_id)).ok().flatten()
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn delete_token(account_id: &str) -> Result<(), String> {
     store_delete(&token_key(account_id))
 }
@@ -355,43 +300,14 @@ pub fn delete_token(account_id: &str) -> Result<(), String> {
 // ── Chat channel token helpers ──
 // Reuse the same storage mechanism (keyring or file) with a different key prefix.
 
-#[cfg(feature = "tauri-runtime")]
-pub fn set_channel_token(channel_id: i32, token: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &channel_token_key(channel_id))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    entry
-        .set_password(token)
-        .map_err(|e| format!("keyring set error: {e}"))
-}
-
-#[cfg(feature = "tauri-runtime")]
-pub fn get_channel_token(channel_id: i32) -> Option<String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &channel_token_key(channel_id)).ok()?;
-    entry.get_password().ok()
-}
-
-#[cfg(feature = "tauri-runtime")]
-pub fn delete_channel_token(channel_id: i32) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &channel_token_key(channel_id))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("keyring delete error: {e}")),
-    }
-}
-
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn set_channel_token(channel_id: i32, token: &str) -> Result<(), String> {
     store_set(&channel_token_key(channel_id), token)
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn get_channel_token(channel_id: i32) -> Option<String> {
     store_get(&channel_token_key(channel_id)).ok().flatten()
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn delete_channel_token(channel_id: i32) -> Result<(), String> {
     store_delete(&channel_token_key(channel_id))
 }
@@ -401,58 +317,19 @@ pub fn delete_channel_token(channel_id: i32) -> Result<(), String> {
 // a headless Host opts into), for credentials that belong to a feature rather
 // than to an account: the config-sync WebDAV password and snapshot passphrase.
 
-#[cfg(feature = "tauri-runtime")]
-pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &secret_key(name))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    entry
-        .set_password(value)
-        .map_err(|e| format!("keyring set error: {e}"))
-}
-
-/// `Ok(None)` is "nothing stored under that name"; `Err` is "the store would not
-/// open". Unlike [`get_token`], which collapses both into `None`, a secret's
-/// reader has to keep them apart: an empty value means "delete this entry" when
-/// it travels back through [`set_secret`]/[`delete_secret`], so a denied
-/// keychain prompt read as "absent" would erase the secret at the next save.
-#[cfg(feature = "tauri-runtime")]
-pub fn get_secret(name: &str) -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &secret_key(name))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("keyring get error: {e}")),
-    }
-}
-
-#[cfg(feature = "tauri-runtime")]
-pub fn delete_secret(name: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(SERVICE_NAME, &secret_key(name))
-        .map_err(|e| format!("keyring init error: {e}"))?;
-    match entry.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(format!("keyring delete error: {e}")),
-    }
-}
-
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn set_secret(name: &str, value: &str) -> Result<(), String> {
     store_set(&secret_key(name), value)
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn get_secret(name: &str) -> Result<Option<String>, String> {
     store_get(&secret_key(name))
 }
 
-#[cfg(not(feature = "tauri-runtime"))]
 pub fn delete_secret(name: &str) -> Result<(), String> {
     store_delete(&secret_key(name))
 }
 
-#[cfg(all(test, not(feature = "tauri-runtime")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
