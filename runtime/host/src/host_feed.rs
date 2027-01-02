@@ -3859,6 +3859,8 @@ esac
         // A merge stops on the conflict, then the user resolves and commits.
         let out = std::process::Command::new("git")
             .args(["merge", "-q", "origin/main"])
+            .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.com")])
+            .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.com")])
             .current_dir(wt_path)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()

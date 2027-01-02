@@ -308,6 +308,8 @@ mod tests {
     fn merge_base(dir: &Path) -> bool {
         std::process::Command::new("git")
             .args(["merge", "-q", "origin/main"])
+            .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.com")])
+            .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.com")])
             .current_dir(dir)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -773,6 +775,8 @@ mod tests {
         // The user started the merge and it stopped on conflicts.
         let merge = std::process::Command::new("git")
             .args(["merge", "-q", "origin/main"])
+            .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.com")])
+            .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.com")])
             .current_dir(&r.dir)
             .output()
             .unwrap();

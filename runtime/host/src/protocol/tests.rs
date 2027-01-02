@@ -299,6 +299,9 @@ pub(crate) async fn host_with_gh(http_transport: bool, body: Option<&str>) -> Ho
     let repo = dir.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
+    // The Host commits as the user; Git on Linux has no default for who that is.
+    git(&repo, &["config", "user.name", "t"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
     let data_dir = dir.path().join("data");
     std::fs::create_dir(&data_dir).unwrap();

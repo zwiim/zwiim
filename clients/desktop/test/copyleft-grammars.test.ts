@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
 import { COPYLEFT_GRAMMARS } from "@/lib/copyleft-grammars";
@@ -6,8 +7,8 @@ import noGrammar from "@/lib/no-grammar";
 
 it("leaves the grammars under a copyleft license out of the app, and only those", async () => {
   const server = await createServer({
-    configFile: new URL("../vite.config.ts", import.meta.url).pathname,
-    root: new URL("..", import.meta.url).pathname,
+    configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+    root: fileURLToPath(new URL("..", import.meta.url)),
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true, ws: false, watch: null },
   });
